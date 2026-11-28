@@ -187,7 +187,7 @@ static inline const char* gateName(uint8_t gate) {
     case GATE_BLOCKED: return "blocked";
     case GATE_VERSION: return "version_disabled";
     case GATE_PAUSED: return "paused";
-    default: return "";
+    default: return "none";
   }
 }
 

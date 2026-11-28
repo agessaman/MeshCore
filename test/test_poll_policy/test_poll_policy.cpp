@@ -192,7 +192,7 @@ TEST(PollPolicy, GateOrderIsBlockedThenVersionThenPause) {
   p.version_ok = true;
   EXPECT_EQ(poll::GATE_PAUSED, poll::policyGate(p, "9.9.9", 1'000'000));
   EXPECT_STREQ("paused", poll::gateName(poll::GATE_PAUSED));
-  EXPECT_STREQ("", poll::gateName(poll::GATE_OPEN));
+  EXPECT_STREQ("none", poll::gateName(poll::GATE_OPEN));
 }
 
 TEST(PollPolicy, VersionOkIsForTheBuildThatAsked) {
