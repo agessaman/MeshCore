@@ -558,7 +558,7 @@ public:
   void pollNodePub(uint8_t* out) override { memcpy(out, self_id.pub_key, PUB_KEY_SIZE); }
   const char* pollNodeName() override { return _prefs.node_name; }
   const char* pollFirmwareVersion() override { return FIRMWARE_VERSION; }
-  void pollSignRegistration(uint8_t* sig, const uint8_t* msg, size_t len) override { self_id.sign(sig, msg, (int)len); }
+  void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) override { self_id.sign(sig, msg, (int)len); }
   bool pollRequestControl(const poll::ControlRequest& req) override { return bridge && bridge->requestPollControl(req); }
   bool pollTakeControlResult(poll::ControlResult& out) override { return bridge && bridge->takePollControlResult(out); }
   bool pollRequestClaim(const char* json, size_t len, uint8_t slot, bool automatic,

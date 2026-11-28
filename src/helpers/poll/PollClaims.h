@@ -87,7 +87,12 @@ struct ClaimOptions {
   uint8_t max_slots = 0;             // poll.limit; 0 leaves the field out
   uint16_t poll_interval_min = 0;    // poll.interval, a floor under the policy window; 0 leaves it out
   const char* poll_url = nullptr;    // poll.url; written as its lowercase host[:port], null or blank leaves it out
+  const uint8_t* claim_sig = nullptr;  // node-key Ed25519 signature over buildClaimSigMessage; null leaves "sig" out
 };
+
+static const size_t kClaimSigSize = 64;
+// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|" + 8 node ids and commas.
+static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 1 + kMaxTargets * 65 + 1;
 
 // The key kind a claim names; a target password wins over the own polling key.
 static inline uint8_t claimKeyFor(const ClaimNode& n) {
@@ -96,18 +101,25 @@ static inline uint8_t claimKeyFor(const ClaimNode& n) {
   return CLAIM_KEY_SHARED;
 }
 
-// The lowercase host[:port] of a base URL: the scheme and anything from the first '/', '?' or '#' are dropped.
+// The lowercase host[:port] of a base URL: the scheme and anything from the first '/', '?' or '#' are
+// dropped. A host with any byte outside [a-z0-9.-:[]] yields "", so it never reaches a signed claim.
 static inline size_t claimUrlHost(char* out, size_t cap, const char* url) {
   if (!out || cap == 0) return 0;
   size_t n = 0;
-  if (url) {
-    const char* sep = strstr(url, "://");
-    const char* p = sep ? sep + 3 : url;
-    for (; *p && *p != '/' && *p != '?' && *p != '#' && n + 1 < cap; p++) {
-      char c = *p;
-      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-      out[n++] = c;
+  out[0] = '\0';
+  if (!url) return 0;
+  const char* sep = strstr(url, "://");
+  const char* p = sep ? sep + 3 : url;
+  for (; *p && *p != '/' && *p != '?' && *p != '#'; p++) {
+    char c = *p;
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' ||
+                    c == '[' || c == ']';
+    if (!ok || n + 1 >= cap) {
+      out[0] = '\0';
+      return 0;
     }
+    out[n++] = c;
   }
   out[n] = '\0';
   return n;
@@ -341,6 +353,43 @@ static inline void jsonTimestamp(Out& o, uint32_t epoch) {
 
 }  // namespace detail
 
+// The bytes a JSON claim's "sig" covers, rebuilt by a verifier from the claim's own fields:
+// corescope-claim/v1|<origin_id lower hex>|<poll_url>|<timestamp>|<node_ids, sorted, comma-joined>
+// Field-based, so it survives a rebroadcaster re-encoding the JSON. Returns 0 with no host.
+static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t observer_pub[kPubKeySize],
+                                          const char* poll_url, uint32_t now_epoch,
+                                          const ClaimNode* nodes, uint8_t count) {
+  if (!out || cap == 0 || !observer_pub) return 0;
+  if (count > kMaxTargets || (count > 0 && !nodes)) return 0;
+  char host[kControlUrlMax];
+  if (claimUrlHost(host, sizeof(host), poll_url) == 0) return 0;
+  uint8_t order[kMaxTargets];
+  for (uint8_t i = 0; i < count; i++) order[i] = i;
+  // Byte order equals lowercase-hex string order.
+  for (uint8_t i = 1; i < count; i++) {
+    const uint8_t v = order[i];
+    uint8_t j = i;
+    while (j > 0 && memcmp(nodes[order[j - 1]].node, nodes[v].node, kPubKeySize) > 0) {
+      order[j] = order[j - 1];
+      j--;
+    }
+    order[j] = v;
+  }
+  detail::Out o(out, cap);
+  o.lit("corescope-claim/v1|");
+  detail::hex(o, observer_pub, kPubKeySize, false);
+  o.ch('|');
+  o.lit(host);
+  o.ch('|');
+  detail::jsonTimestamp(o, now_epoch);
+  o.ch('|');
+  for (uint8_t i = 0; i < count; i++) {
+    if (i) o.ch(',');
+    detail::hex(o, nodes[order[i]].node, kPubKeySize, false);
+  }
+  return o.ok ? o.len : 0;
+}
+
 static inline size_t buildClaimJson(char* out, size_t cap, const char* origin,
                                     const uint8_t observer_pub[kPubKeySize],
                                     uint32_t now_epoch, const char* plugin_tag,
@@ -429,7 +478,13 @@ static inline size_t buildClaimJson(char* out, size_t cap, const char* origin,
     }
     o.ch('}');
   }
-  o.lit("]}");
+  o.ch(']');
+  if (opts.extended && opts.claim_sig) {
+    o.lit(", \"sig\": \"");
+    detail::hex(o, opts.claim_sig, kClaimSigSize, false);
+    o.ch('"');
+  }
+  o.ch('}');
   return o.ok ? o.len : 0;
 }
 
