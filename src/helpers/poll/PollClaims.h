@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "PollControlTypes.h"
 #include "PollTypes.h"
 
 namespace poll {
@@ -85,6 +86,7 @@ struct ClaimOptions {
   uint8_t request_slots = 0;         // target entries still free, clamped to 0..8
   uint8_t max_slots = 0;             // poll.limit; 0 leaves the field out
   uint16_t poll_interval_min = 0;    // poll.interval, a floor under the policy window; 0 leaves it out
+  const char* poll_url = nullptr;    // poll.url; written as its lowercase host[:port], null or blank leaves it out
 };
 
 // The key kind a claim names; a target password wins over the own polling key.
@@ -92,6 +94,23 @@ static inline uint8_t claimKeyFor(const ClaimNode& n) {
   if (n.key == CLAIM_KEY_PASSWORD) return CLAIM_KEY_PASSWORD;
   if (n.key == CLAIM_KEY_OWN || n.personal_key) return CLAIM_KEY_OWN;
   return CLAIM_KEY_SHARED;
+}
+
+// The lowercase host[:port] of a base URL: the scheme and anything from the first '/', '?' or '#' are dropped.
+static inline size_t claimUrlHost(char* out, size_t cap, const char* url) {
+  if (!out || cap == 0) return 0;
+  size_t n = 0;
+  if (url) {
+    const char* sep = strstr(url, "://");
+    const char* p = sep ? sep + 3 : url;
+    for (; *p && *p != '/' && *p != '?' && *p != '#' && n + 1 < cap; p++) {
+      char c = *p;
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+      out[n++] = c;
+    }
+  }
+  out[n] = '\0';
+  return n;
 }
 
 static const uint32_t kClaimEverySec = 30UL * 60UL;
@@ -355,6 +374,11 @@ static inline size_t buildClaimJson(char* out, size_t cap, const char* origin,
       o.lit(", \"poll_interval\": ");
       detail::writeUint(o, opts.poll_interval_min);
     }
+    char host[kControlUrlMax];
+    if (claimUrlHost(host, sizeof(host), opts.poll_url)) {
+      o.lit(", \"poll_url\": ");
+      detail::jsonString(o, host);
+    }
   }
   o.lit(", \"nodes\": [");
   for (uint8_t i = 0; i < count; i++) {
@@ -473,6 +497,9 @@ static inline uint32_t claimSignature(const ClaimNode* nodes, uint8_t count, boo
     h = (h ^ (opts.accepts_requests ? 1u : 0u)) * 16777619u;
     h = (h ^ opts.max_slots) * 16777619u;
     h = (h ^ opts.poll_interval_min) * 16777619u;
+    char host[kControlUrlMax];
+    claimUrlHost(host, sizeof(host), opts.poll_url);
+    for (const char* c = host; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
   }
   return h;
 }

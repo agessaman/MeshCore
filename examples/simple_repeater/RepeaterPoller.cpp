@@ -1703,6 +1703,7 @@ void RepeaterPoller::initControl() {
   gated_at_ = 0;
   url_hash_ = 0;
   has_url_ = false;
+  url_host_[0] = '\0';
   local_ = false;
   community_ = true;
   slot_setting_ = 0;
@@ -1761,6 +1762,7 @@ void RepeaterPoller::readControlSettings(const PollSettings& s) {
   community_ = s.community;
   requests_ = s.requests;
   url_https_ = poll::pollUrlIsHttps(s.url);
+  poll::claimUrlHost(url_host_, sizeof(url_host_), s.url);
   slot_setting_ = s.slot;
   const uint32_t h = fnv(s.url);
   if (h != url_hash_) {
@@ -2080,6 +2082,7 @@ poll::ClaimOptions RepeaterPoller::claimOptions() const {
   o.request_slots = o.accepts_requests ? poll::requestFreeSlots(local_count_, requests_store_ ? requests_store_->table.count : 0, limit_) : 0;
   o.max_slots = limit_;
   o.poll_interval_min = interval_min_;
+  o.poll_url = url_host_;
   return o;
 }
 

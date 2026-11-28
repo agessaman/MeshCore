@@ -93,7 +93,8 @@ Notes:
   their passwords. A password an analyzer sends you is readable by your node: treat it as
   shared with volunteer observers, which is why only guest passwords are accepted.
 - In JSON reading mode the claim also reports `accepts_requests`, `request_slots` (free
-  seats), `max_slots` (`poll.limit`) and `poll_interval` (`poll.interval`, in minutes).
+  seats), `max_slots` (`poll.limit`), `poll_interval` (`poll.interval`, in minutes) and
+  `poll_url` (the host of `poll.url`, e.g. `live.meshcore.ca`).
 
 ## Safety rules (all modes)
 
