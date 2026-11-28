@@ -38,11 +38,17 @@ size_t build(char* out, size_t cap, const char* origin, uint32_t ts, const char*
 
 size_t buildExtended(char* out, size_t cap, const char* origin, uint32_t ts, const char* policy,
                      bool community, const poll::ClaimNode* nodes, uint8_t count,
-                     bool accepts_requests, uint8_t request_slots, const char* plugin = kPlugin) {
+                     bool accepts_requests, uint8_t request_slots, const char* plugin = kPlugin,
+                     uint8_t max_slots = 0, uint16_t interval_min = 0, const char* poll_url = nullptr,
+                     const uint8_t* claim_sig = nullptr) {
   poll::ClaimOptions opts{};
   opts.extended = true;
   opts.accepts_requests = accepts_requests;
   opts.request_slots = request_slots;
+  opts.max_slots = max_slots;
+  opts.poll_interval_min = interval_min;
+  opts.poll_url = poll_url;
+  opts.claim_sig = claim_sig;
   return poll::buildClaimJson(out, cap, origin, g_observer, ts, plugin, policy, community,
                               nodes, count, opts);
 }
@@ -479,6 +485,113 @@ TEST(PollClaims, ExtendedClaimReportsLimitAndInterval) {
   EXPECT_EQ(std::string::npos, std::string(buf, plain).find("max_slots"));
 }
 
+TEST(PollClaims, ExtendedClaimReportsPollUrlHost) {
+  initKeys();
+  const std::string expected =
+      R"json({"v": 2, "origin": "Cadham Village", "origin_id": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F", "timestamp": "2023-11-14T22:13:20.000000+00:00", "plugin": "openhop.corescope_observer_plus/0.11.1", "policy_version": "", "community": true, "accepts_requests": false, "request_slots": 0, "poll_url": "live.meshcore.ca", "nodes": []})json";
+  poll::ClaimOptions opts{};
+  opts.extended = true;
+  opts.poll_url = "https://Live.MeshCore.ca/api/v1?x=1";
+  char buf[1024];
+  size_t len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "",
+                                    true, nullptr, 0, opts);
+  ASSERT_EQ(expected.size(), len);
+  EXPECT_EQ(expected, std::string(buf, len));
+
+  char host[poll::kControlUrlMax];
+  EXPECT_EQ(13u, poll::claimUrlHost(host, sizeof(host), "http://10.0.0.5:8080/"));
+  EXPECT_STREQ("10.0.0.5:8080", host);
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), ""));
+  // A host byte that could split the signed message or need JSON escaping drops the field.
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "https://a|b.example"));
+  EXPECT_STREQ("", host);
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "https://a\"b.example"));
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "https://user@a.example"));
+  EXPECT_EQ(5u, poll::claimUrlHost(host, sizeof(host), "http://[::1]/"));
+  EXPECT_EQ(0u, poll::claimUrlHost(host, 4, "https://abcd"));
+
+  // A new server is sent at once; blank, null and the plain v2 claim leave the field out.
+  poll::ClaimOptions other = opts;
+  other.poll_url = "https://dev.meshcore.ca";
+  EXPECT_NE(poll::claimSignature(nullptr, 0, true, opts), poll::claimSignature(nullptr, 0, true, other));
+  other.poll_url = "";
+  len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "", true, nullptr, 0, other);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("poll_url"));
+  other.poll_url = nullptr;
+  len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "", true, nullptr, 0, other);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("poll_url"));
+  opts.extended = false;
+  len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "", true, nullptr, 0, opts);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("poll_url"));
+}
+
+TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
+  initKeys();
+  poll::ClaimNode nodes[3] = {makeNode(0xcd, 0, false, 0, false, 0), makeNode(0x0a, 0, false, 0, false, 0),
+                              makeNode(0xab, 0, false, 0, false, 0)};
+  char msg[poll::kClaimSigMessageMax];
+  const size_t len = poll::buildClaimSigMessage(msg, sizeof(msg), g_observer, "https://Live.MeshCore.ca/x", kTs,
+                                                nodes, 3);
+  std::string want = "corescope-claim/v1|000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+                     "|live.meshcore.ca|2023-11-14T22:13:20.000000+00:00|";
+  std::string a, b, c;
+  for (int i = 0; i < 32; i++) { a += "0a"; b += "ab"; c += "cd"; }
+  want += a + "," + b + "," + c;
+  ASSERT_EQ(want.size(), len);
+  EXPECT_EQ(want, std::string(msg, len));
+
+  // The order the targets are listed in does not change the message.
+  poll::ClaimNode swapped[3] = {nodes[2], nodes[0], nodes[1]};
+  char msg2[poll::kClaimSigMessageMax];
+  ASSERT_EQ(len, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "https://live.meshcore.ca", kTs,
+                                            swapped, 3));
+  EXPECT_EQ(0, memcmp(msg, msg2, len));
+
+  // An empty claim ends with the separator; no host, no message; a short buffer is refused.
+  const std::string empty = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "https://live.meshcore.ca",
+                                                       kTs, nullptr, 0) ? std::string(msg2) : std::string();
+  EXPECT_EQ('|', empty.back());
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "", kTs, nodes, 3));
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, nullptr, kTs, nodes, 3));
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, len, g_observer, "https://live.meshcore.ca", kTs, nodes, 3));
+
+  // The longest host and a full target list fit the declared maximum.
+  poll::ClaimNode full[poll::kMaxTargets];
+  for (uint8_t i = 0; i < poll::kMaxTargets; i++) full[i] = makeNode((uint8_t)(0xf0 + i), 0, false, 0, false, 0);
+  const std::string url = "http://" + std::string(poll::kControlUrlMax - 1 - 7, 'h');
+  EXPECT_LT(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, url.c_str(), 4294967295u, full,
+                                           poll::kMaxTargets));
+}
+
+TEST(PollClaims, ExtendedClaimEndsWithNodeSignature) {
+  initKeys();
+  uint8_t sig[poll::kClaimSigSize];
+  for (size_t i = 0; i < sizeof(sig); i++) sig[i] = (uint8_t)i;
+  std::string sig_hex;
+  static const char kHex[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof(sig); i++) { sig_hex += kHex[sig[i] >> 4]; sig_hex += kHex[sig[i] & 15]; }
+  const std::string expected =
+      R"json({"v": 2, "origin": "Cadham Village", "origin_id": "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F", "timestamp": "2023-11-14T22:13:20.000000+00:00", "plugin": "openhop.corescope_observer_plus/0.11.1", "policy_version": "", "community": true, "accepts_requests": false, "request_slots": 0, "poll_url": "live.meshcore.ca", "nodes": [], "sig": ")json" +
+      sig_hex + "\"}";
+  poll::ClaimOptions opts{};
+  opts.extended = true;
+  opts.poll_url = "https://live.meshcore.ca";
+  opts.claim_sig = sig;
+  char buf[1024];
+  size_t len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "",
+                                    true, nullptr, 0, opts);
+  ASSERT_EQ(expected.size(), len);
+  EXPECT_EQ(expected, std::string(buf, len));
+
+  // The signature changes every claim, so it never makes one due; the plain v2 claim never carries it.
+  poll::ClaimOptions unsigned_opts = opts;
+  unsigned_opts.claim_sig = nullptr;
+  EXPECT_EQ(poll::claimSignature(nullptr, 0, true, opts), poll::claimSignature(nullptr, 0, true, unsigned_opts));
+  opts.extended = false;
+  len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "", true, nullptr, 0, opts);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("sig"));
+}
+
 TEST(PollClaims, ExtendedEmptyClaimStillCarriesTheEnvelope) {
   initKeys();
   const std::string expected =
@@ -790,7 +903,12 @@ TEST(PollClaims, ExtendedWorstCaseFitsClaimBuffer) {
   // 31 origin bytes, each one written as a six-byte \u00XX escape.
   const std::string origin(31, '\x01');
   const std::string plugin = "meshcore.observer_fw/" + std::string(poll::kPluginTagMax - 22, 'p');
-  const std::string policy(15, 'v');
+  // A 15-byte policy version the parser accepts, each byte escaped as \u00XX.
+  const std::string policy(15, '\x01');
+  // The longest poll.url the setting holds, all of it host.
+  const std::string url = "http://" + std::string(poll::kControlUrlMax - 1 - 7, 'h');
+  uint8_t sig[poll::kClaimSigSize];
+  memset(sig, 0xee, sizeof(sig));
   ASSERT_EQ((size_t)poll::kPluginTagMax - 1, plugin.size());
 
   poll::ClaimNode nodes[poll::kMaxTargets];
@@ -807,8 +925,8 @@ TEST(PollClaims, ExtendedWorstCaseFitsClaimBuffer) {
   std::vector<char> buf(poll::kClaimJsonMax + 1, 'X');
   const size_t len = buildExtended(buf.data(), buf.size(), origin.c_str(), 4294967295u,
                                    policy.c_str(), false, nodes, poll::kMaxTargets, true, 8,
-                                   plugin.c_str());
-  ASSERT_EQ(2961u, len);
+                                   plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig);
+  ASSERT_EQ(3318u, len);
   EXPECT_LE(len, (size_t)poll::kClaimJsonMax);
   EXPECT_EQ(0u, poll::kClaimJsonMax % 64);
   EXPECT_LT((size_t)poll::kClaimJsonMax - len, 64u);
@@ -819,13 +937,13 @@ TEST(PollClaims, ExtendedWorstCaseFitsClaimBuffer) {
   std::vector<char> tight(len, 'X');
   EXPECT_EQ(0u, buildExtended(tight.data(), tight.size(), origin.c_str(), 4294967295u,
                               policy.c_str(), false, nodes, poll::kMaxTargets, true, 8,
-                              plugin.c_str()));
+                              plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig));
 
   // One more byte is enough for the terminator.
   std::vector<char> exact(len + 1, 'X');
   EXPECT_EQ(len, buildExtended(exact.data(), exact.size(), origin.c_str(), 4294967295u,
                                policy.c_str(), false, nodes, poll::kMaxTargets, true, 8,
-                               plugin.c_str()));
+                               plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig));
   EXPECT_EQ(0, memcmp(buf.data(), exact.data(), len));
 }
 

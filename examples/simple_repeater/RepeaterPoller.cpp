@@ -77,6 +77,7 @@ const uint8_t kNoteClaimRefused = 4;
 const uint8_t kNoteClaimsHeld = 8;
 const uint8_t kNoteNoSlot = 16;
 const uint8_t kNoteNoReadingMem = 32;
+const uint8_t kNoteClaimUnsigned = 64;
 
 void wipe(void* p, size_t n) {
   poll::detail::wipe(p, n);
@@ -1687,6 +1688,7 @@ void RepeaterPoller::initControl() {
   owners_ok_at_ = 0;
   memset(&claim_, 0, sizeof(claim_));
   claim_pending_ = false;
+  claim_stale_ = false;
   claim_pending_community_ = false;
   claim_pending_listed_ = false;
   claim_pending_sig_ = 0;
@@ -1703,6 +1705,7 @@ void RepeaterPoller::initControl() {
   gated_at_ = 0;
   url_hash_ = 0;
   has_url_ = false;
+  url_host_[0] = '\0';
   local_ = false;
   community_ = true;
   slot_setting_ = 0;
@@ -1739,6 +1742,7 @@ void RepeaterPoller::resetCorescope() {
   owners_ok_at_ = 0;
   memset(&claim_, 0, sizeof(claim_));
   claim_sent_at_ = 0;
+  claim_stale_ = claim_pending_;   // its result belongs to the old server
   memset(&reg_, 0, sizeof(reg_));
   has_shared_ = false;
   shared_renew_failed_ = false;
@@ -1761,6 +1765,7 @@ void RepeaterPoller::readControlSettings(const PollSettings& s) {
   community_ = s.community;
   requests_ = s.requests;
   url_https_ = poll::pollUrlIsHttps(s.url);
+  poll::claimUrlHost(url_host_, sizeof(url_host_), s.url);
   slot_setting_ = s.slot;
   const uint32_t h = fnv(s.url);
   if (h != url_hash_) {
@@ -1949,6 +1954,10 @@ void RepeaterPoller::takeClaim(uint32_t now) {
     r = poll::CLAIM_FAILED;
   }
   claim_pending_ = false;
+  if (claim_stale_) {
+    claim_stale_ = false;
+    return;
+  }
   if (r == poll::CLAIM_PUBLISHED) {
     poll::claimSent(claim_, claim_pending_sig_, claim_pending_community_, claim_pending_listed_, now);
     claim_sent_at_ = now;
@@ -2030,8 +2039,21 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   uint8_t self_pub[poll::kPubKeySize];
   snprintf(tag, sizeof(tag), "meshcore.observer_fw/%s", host_->pollFirmwareVersion());
   host_->pollNodePub(self_pub);
+  poll::ClaimOptions signed_opts = opts;
+  uint8_t claim_sig[poll::kClaimSigSize];
+  if (opts.extended && url_host_[0]) {
+    // A claim naming the analyzer is always signed; one that fails its own check is not sent.
+    if (!signClaim(json, n ? nodes : nullptr, n, now, claim_sig)) {
+      poll::claimFailed(claim_, now);
+      if (!(ctl_note_ & kNoteClaimUnsigned)) POLL_LOG("claim signature failed its own check; retry in %lus", (unsigned long)poll::kClaimRetrySec);
+      ctl_note_ |= kNoteClaimUnsigned;
+      return;
+    }
+    signed_opts.claim_sig = claim_sig;
+    ctl_note_ &= (uint8_t)~kNoteClaimUnsigned;
+  }
   const size_t len = poll::buildClaimJson(json, kJsonBufSize, host_->pollNodeName(), self_pub, now, tag,
-                                          policy_.version, community_, n ? nodes : nullptr, n, opts);
+                                          policy_.version, community_, n ? nodes : nullptr, n, signed_opts);
   if (len == 0) {
     poll::claimFailed(claim_, now);
     POLL_LOG("claim not built (too long)");
@@ -2080,6 +2102,7 @@ poll::ClaimOptions RepeaterPoller::claimOptions() const {
   o.request_slots = o.accepts_requests ? poll::requestFreeSlots(local_count_, requests_store_ ? requests_store_->table.count : 0, limit_) : 0;
   o.max_slots = limit_;
   o.poll_interval_min = interval_min_;
+  o.poll_url = url_host_;
   return o;
 }
 
@@ -2264,7 +2287,7 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
   uint8_t sig[SIGNATURE_SIZE];
   const size_t mlen = poll::buildRegistrationMessage(msg, sizeof(msg), req.observer_pub, poll_id_.pub_key, now);
   if (mlen == 0) return false;
-  host_->pollSignRegistration(sig, (const uint8_t*)msg, mlen);
+  host_->pollSignWithNodeKey(sig, (const uint8_t*)msg, mlen);
   mesh::Identity node(req.observer_pub);
   if (!node.verify(sig, (const uint8_t*)msg, (int)mlen)) return false;
   uint8_t keys[PRV_KEY_SIZE + PUB_KEY_SIZE];
@@ -2273,6 +2296,21 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
                                                            poll_id_.pub_key, keys, PRV_KEY_SIZE, now, sig);
   wipe(keys, sizeof(keys));
   return req.reg_body_len != 0;
+}
+
+// Binds the claim to this node, the poll.url host, its timestamp and its target list. The message
+// is built in the claim buffer (scratch is the JSON buffer, overwritten by the claim right after).
+__attribute__((noinline)) bool RepeaterPoller::signClaim(char* scratch, const poll::ClaimNode* nodes, uint8_t count,
+                                                         uint32_t now, uint8_t sig[poll::kClaimSigSize]) {
+  static_assert(poll::kClaimSigMessageMax <= kJsonBufSize, "claim buffer holds the signed message");
+  char* msg = scratch;
+  uint8_t self_pub[poll::kPubKeySize];
+  host_->pollNodePub(self_pub);
+  const size_t mlen = poll::buildClaimSigMessage(msg, poll::kClaimSigMessageMax, self_pub, url_host_, now, nodes, count);
+  if (mlen == 0) return false;
+  host_->pollSignWithNodeKey(sig, (const uint8_t*)msg, mlen);
+  mesh::Identity node(self_pub);
+  return node.verify(sig, (const uint8_t*)msg, (int)mlen);
 }
 
 __attribute__((noinline)) void RepeaterPoller::fileControl(uint32_t now, bool registering, bool want_shared) {

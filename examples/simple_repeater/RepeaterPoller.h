@@ -80,8 +80,8 @@ public:
   virtual void pollEnvelopeSecret(uint8_t* out, const uint8_t* epk) = 0;
   virtual const char* pollNodeName() = 0;
   virtual const char* pollFirmwareVersion() = 0;
-  // Signs the polling key's registration with the node key; nothing else is ever signed with it.
-  virtual void pollSignRegistration(uint8_t* sig, const uint8_t* msg, size_t len) = 0;
+  // Signs with the node key: the polling key's registration and JSON claims; the key itself never leaves.
+  virtual void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) = 0;
   // The bridge's CoreScope hand-offs; none block, all refuse while the bridge is stopped or busy.
   virtual bool pollRequestControl(const poll::ControlRequest& req) = 0;
   virtual bool pollTakeControlResult(poll::ControlResult& out) = 0;
@@ -341,6 +341,7 @@ private:
   uint32_t owners_ok_at_;
   poll::ClaimTiming claim_;
   bool     claim_pending_;
+  bool     claim_stale_;             // the pending claim was filed for a poll.url since replaced
   bool     claim_pending_community_;
   bool     claim_pending_listed_;    // the claim in flight names nodes
   uint32_t claim_pending_sig_;
@@ -358,6 +359,7 @@ private:
   uint32_t gated_at_;                // last time the gate was seen closed
   uint32_t url_hash_;                // a new CoreScope starts its state over
   bool     has_url_;
+  char     url_host_[poll::kControlUrlMax];   // poll.url's host, reported as the claim's poll_url
   bool     local_;                    // poll::localModeActive: no CoreScope, readings on poll.slot
   bool     community_;
   uint8_t  slot_setting_;            // poll.slot as the operator set it, 0 = unset
@@ -400,6 +402,8 @@ private:
   void fileControl(uint32_t now, bool registering, bool want_shared);
   void copyUrl(char* out, size_t cap);
   bool buildRegistration(poll::ControlRequest& req, uint32_t now);
+  bool signClaim(char* scratch, const poll::ClaimNode* nodes, uint8_t count, uint32_t now,
+                 uint8_t sig[poll::kClaimSigSize]);
   void maybeFileControl(uint32_t now);
   void takeClaim(uint32_t now);
   void maybeClaim(uint32_t now);
