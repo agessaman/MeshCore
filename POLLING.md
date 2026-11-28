@@ -100,6 +100,7 @@ Notes:
   `corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<node_ids sorted, comma-joined>`.
   The message is rebuilt from the claim's fields, so re-encoded claims still verify; a valid
   signature proves the node named that analyzer, not that the analyzer accepted the node.
+  Only `origin_id`, `poll_url`, `timestamp` and the target IDs are signed; other fields are advisory.
   `scripts/verify_poll_claim.py` is a reference verifier.
 
 ## Safety rules (all modes)

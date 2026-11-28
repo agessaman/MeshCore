@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from verify_poll_claim import claim_message, verify_claim  # noqa: E402
+from verify_poll_claim import ReplayGuard, claim_message, verify_claim  # noqa: E402
 
 # Built by buildClaimSigMessage/buildClaimJson and signed with lib/ed25519 on the host.
 FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": false, "request_slots": 0, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}], "sig": "b42af674e19b5a82608e0b1d8684ab0a04966eb77b9d5f9e92d1c329a461c8a287115ee2070dcfe52bd289f4dcee46f69824c347390821ce405bfcc71a937d03"}""")
@@ -24,7 +24,7 @@ class VerifyPollClaimTest(unittest.TestCase):
         c = json.loads(json.dumps(FIRMWARE_CLAIM, separators=(",", ":")))
         c["nodes"].reverse()
         c["origin_id"] = c["origin_id"].lower()
-        assert verify_claim(c) is None
+        assert verify_claim(c, now=NOW) is None
 
     def test_message_sorts_targets(self):
         assert claim_message(FIRMWARE_CLAIM).endswith(
@@ -34,17 +34,17 @@ class VerifyPollClaimTest(unittest.TestCase):
         for field, value in (("poll_url", "dev.meshcore.ca"), ("timestamp", "2025-11-28T14:26:41.000000+00:00")):
             c = copy.deepcopy(FIRMWARE_CLAIM)
             c[field] = value
-            assert verify_claim(c) == "signature does not match"
+            assert verify_claim(c, now=NOW) == "signature does not match"
         c = copy.deepcopy(FIRMWARE_CLAIM)
         c["nodes"].pop()
-        assert verify_claim(c) == "signature does not match"
+        assert verify_claim(c, now=NOW) == "signature does not match"
 
     def test_host_age_and_missing_fields(self):
-        assert "is not" in verify_claim(FIRMWARE_CLAIM, host="dev.meshcore.ca")
+        assert "is not" in verify_claim(FIRMWARE_CLAIM, host="dev.meshcore.ca", now=NOW)
         assert "old" in verify_claim(FIRMWARE_CLAIM, max_age=60, now=NOW)
         c = copy.deepcopy(FIRMWARE_CLAIM)
         del c["sig"]
-        assert verify_claim(c) == "missing sig"
+        assert verify_claim(c, now=NOW) == "missing sig"
 
     def test_malformed_input_is_rejected_not_raised(self):
         bad = [None, [], {"nodes": None}]
@@ -69,6 +69,25 @@ class VerifyPollClaimTest(unittest.TestCase):
     def test_future_claim_is_rejected(self):
         early = datetime(2025, 11, 28, 14, 0, tzinfo=timezone.utc)
         self.assertIn("future", verify_claim(FIRMWARE_CLAIM, max_age=3600, now=early))
+
+    def test_fresh_by_default_and_schema_limits(self):
+        late = datetime(2025, 11, 28, 16, 0, tzinfo=timezone.utc)
+        self.assertIn("old", verify_claim(FIRMWARE_CLAIM, now=late))
+        self.assertIsNone(verify_claim(FIRMWARE_CLAIM, max_age=None))
+        c = copy.deepcopy(FIRMWARE_CLAIM)
+        c["nodes"] = c["nodes"] * 3
+        self.assertIn("more than", verify_claim(c, now=NOW))
+        c = copy.deepcopy(FIRMWARE_CLAIM)
+        c["v"] = 3
+        self.assertEqual("v is not 2", verify_claim(c, now=NOW))
+
+    def test_replay_guard_accepts_each_claim_once(self):
+        guard = ReplayGuard()
+        self.assertIsNone(guard.check(FIRMWARE_CLAIM))
+        self.assertIn("not newer", guard.check(copy.deepcopy(FIRMWARE_CLAIM)))
+        newer = copy.deepcopy(FIRMWARE_CLAIM)
+        newer["timestamp"] = "2025-11-28T14:56:40.000000+00:00"
+        self.assertIsNone(guard.check(newer))
 
 
 if __name__ == "__main__":

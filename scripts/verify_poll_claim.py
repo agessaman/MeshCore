@@ -10,6 +10,9 @@ The message is rebuilt from the claim's fields, so a re-encoded claim still
 verifies. A valid signature proves the node holding origin_id's key named this
 host, time and target list; it does not prove the server accepted the node.
 
+Only target IDs are signed: envelope fields (community, policy_version, ...)
+and per-target status (state, snr, misses, ...) are advisory.
+
 Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [claim.json | -]
 Exit status: 0 valid, 1 invalid, 2 unusable input.
 """
@@ -24,6 +27,10 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 PREFIX = "corescope-claim/v1"
+MAX_NODES = 8
+MAX_AGE_S = 3600
+MAX_SKEW_S = 300
+MAX_INPUT_BYTES = 64 * 1024
 HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 HEX128 = re.compile(r"[0-9a-fA-F]{128}")
 HOST = re.compile(r"[a-z0-9.:\[\]-]+")
@@ -41,6 +48,8 @@ def check_fields(claim):
     """Return None when every signed field has its exact wire shape, else the reason."""
     if not isinstance(claim, dict):
         return "claim is not a JSON object"
+    if claim.get("v") != 2:
+        return "v is not 2"
     for field in ("origin_id", "poll_url", "timestamp", "sig"):
         if not isinstance(claim.get(field), str):
             return f"missing {field}"
@@ -55,14 +64,19 @@ def check_fields(claim):
     nodes = claim.get("nodes")
     if not isinstance(nodes, list):
         return "nodes is not a list"
+    if len(nodes) > MAX_NODES:
+        return f"more than {MAX_NODES} nodes"
     for n in nodes:
         if not isinstance(n, dict) or not isinstance(n.get("node_id"), str) or not HEX64.fullmatch(n["node_id"]):
             return "a node_id is not 64 hex digits"
     return None
 
 
-def verify_claim(claim, host=None, max_age=None, now=None, max_skew=300):
-    """Return None when the claim verifies, else the reason it does not."""
+def verify_claim(claim, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
+    """Return None when the claim verifies, else the reason it does not.
+
+    max_age=None turns the freshness check off (for tests and archives only).
+    """
     reason = check_fields(claim)
     if reason:
         return reason
@@ -86,19 +100,43 @@ def verify_claim(claim, host=None, max_age=None, now=None, max_skew=300):
     return None
 
 
+class ReplayGuard:
+    """Keeps the newest accepted timestamp per origin_id; an older or equal one is a replay."""
+
+    def __init__(self):
+        self._newest = {}
+
+    def check(self, claim):
+        """Call after verify_claim() accepted the claim. Return None to accept, else the reason."""
+        origin = claim["origin_id"].lower()
+        ts = claim["timestamp"]  # fixed-width UTC, so string order is time order
+        last = self._newest.get(origin)
+        if last is not None and ts <= last:
+            return f"not newer than the last claim from this node ({last})"
+        self._newest[origin] = ts
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("claim", nargs="?", default="-")
     ap.add_argument("--host", help="require this poll_url host")
-    ap.add_argument("--max-age", type=int, help="reject claims older than this many seconds")
+    ap.add_argument("--max-age", type=int, default=MAX_AGE_S,
+                    help=f"reject claims older than this many seconds (default {MAX_AGE_S}; 0 = no limit)")
     args = ap.parse_args()
     try:
-        text = sys.stdin.read() if args.claim == "-" else open(args.claim).read()
+        if args.claim == "-":
+            text = sys.stdin.read(MAX_INPUT_BYTES + 1)
+        else:
+            with open(args.claim) as f:
+                text = f.read(MAX_INPUT_BYTES + 1)
+        if len(text) > MAX_INPUT_BYTES:
+            raise ValueError(f"input is over {MAX_INPUT_BYTES} bytes")
         claim = json.loads(text)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError, MemoryError) as e:
         print(f"unusable input: {e}", file=sys.stderr)
         return 2
-    reason = verify_claim(claim, args.host, args.max_age)
+    reason = verify_claim(claim, args.host, args.max_age or None)
     if reason:
         print(f"INVALID: {reason}")
         return 1

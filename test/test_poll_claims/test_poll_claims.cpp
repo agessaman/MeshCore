@@ -509,6 +509,13 @@ TEST(PollClaims, ExtendedClaimReportsPollUrlHost) {
   EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "https://user@a.example"));
   EXPECT_EQ(5u, poll::claimUrlHost(host, sizeof(host), "http://[::1]/"));
   EXPECT_EQ(0u, poll::claimUrlHost(host, 4, "https://abcd"));
+  // Only an http(s) URL with a host yields one.
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "xhttps://evil.example"));
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "live.meshcore.ca"));
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "https://:8080/"));
+  EXPECT_EQ(0u, poll::claimUrlHost(host, sizeof(host), "https://"));
+  EXPECT_EQ(6u, poll::claimUrlHost(host, sizeof(host), "HTTP://a.b:81"));
+  EXPECT_STREQ("a.b:81", host);
 
   // A new server is sent at once; blank, null and the plain v2 claim leave the field out.
   poll::ClaimOptions other = opts;
@@ -903,6 +910,7 @@ TEST(PollClaims, ExtendedWorstCaseFitsClaimBuffer) {
   // 31 origin bytes, each one written as a six-byte \u00XX escape.
   const std::string origin(31, '\x01');
   const std::string plugin = "meshcore.observer_fw/" + std::string(poll::kPluginTagMax - 22, 'p');
+  // The poller never sets via (it lists direct targets only), so via stays null here.
   // A 15-byte policy version the parser accepts, each byte escaped as \u00XX.
   const std::string policy(15, '\x01');
   // The longest poll.url the setting holds, all of it host.

@@ -101,15 +101,25 @@ static inline uint8_t claimKeyFor(const ClaimNode& n) {
   return CLAIM_KEY_SHARED;
 }
 
-// The lowercase host[:port] of a base URL: the scheme and anything from the first '/', '?' or '#' are
-// dropped. A host with any byte outside [a-z0-9.-:[]] yields "", so it never reaches a signed claim.
+// The lowercase host[:port] of an http(s) base URL: anything from the first '/', '?' or '#' is dropped.
+// No http(s) scheme, an empty host, or a byte outside [a-z0-9.-:[]] yields "", so it never reaches a
+// signed claim.
 static inline size_t claimUrlHost(char* out, size_t cap, const char* url) {
   if (!out || cap == 0) return 0;
   size_t n = 0;
   out[0] = '\0';
   if (!url) return 0;
-  const char* sep = strstr(url, "://");
-  const char* p = sep ? sep + 3 : url;
+  const char* p = url;
+  static const char* const kSchemes[] = {"https://", "http://"};
+  for (const char* scheme : kSchemes) {
+    size_t i = 0;
+    while (scheme[i] && (url[i] == scheme[i] || (url[i] >= 'A' && url[i] <= 'Z' && url[i] - 'A' + 'a' == scheme[i]))) i++;
+    if (!scheme[i]) {
+      p = url + i;
+      break;
+    }
+  }
+  if (p == url || *p == ':') return 0;
   for (; *p && *p != '/' && *p != '?' && *p != '#'; p++) {
     char c = *p;
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
