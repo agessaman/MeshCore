@@ -532,15 +532,25 @@ TEST(PollClaims, ExtendedClaimReportsPollUrlHost) {
   EXPECT_EQ(std::string::npos, std::string(buf, len).find("poll_url"));
 }
 
+poll::ClaimOptions sigOpts(const char* url, bool accepts = false, uint8_t request_slots = 3, uint8_t max_slots = 5) {
+  poll::ClaimOptions o{};
+  o.extended = true;
+  o.poll_url = url;
+  o.accepts_requests = accepts;
+  o.request_slots = request_slots;
+  o.max_slots = max_slots;
+  return o;
+}
+
 TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   initKeys();
   poll::ClaimNode nodes[3] = {makeNode(0xcd, 0, false, 0, false, 0), makeNode(0x0a, 0, false, 0, false, 0),
                               makeNode(0xab, 0, false, 0, false, 0)};
   char msg[poll::kClaimSigMessageMax];
-  const size_t len = poll::buildClaimSigMessage(msg, sizeof(msg), g_observer, "https://Live.MeshCore.ca/x", kTs,
-                                                true, false, nodes, 3);
+  const size_t len = poll::buildClaimSigMessage(msg, sizeof(msg), g_observer, kTs, true,
+                                                sigOpts("https://Live.MeshCore.ca/x"), nodes, 3);
   std::string want = "corescope-claim/v1|000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-                     "|live.meshcore.ca|2023-11-14T22:13:20.000000+00:00|true|false|";
+                     "|live.meshcore.ca|2023-11-14T22:13:20.000000+00:00|true|false|3|5|";
   std::string a, b, c;
   for (int i = 0; i < 32; i++) { a += "0a"; b += "ab"; c += "cd"; }
   want += a + "," + b + "," + c;
@@ -548,37 +558,44 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   EXPECT_EQ(want, std::string(msg, len));
 
   // The order the targets are listed in does not change the message.
+  const poll::ClaimOptions base = sigOpts("https://live.meshcore.ca");
   poll::ClaimNode swapped[3] = {nodes[2], nodes[0], nodes[1]};
   char msg2[poll::kClaimSigMessageMax];
-  ASSERT_EQ(len, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "https://live.meshcore.ca", kTs,
-                                            true, false, swapped, 3));
+  ASSERT_EQ(len, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, base, swapped, 3));
   EXPECT_EQ(0, memcmp(msg, msg2, len));
 
-  // Flipping the community or request opt-in changes the message.
-  for (int flip = 0; flip < 2; flip++) {
-    const size_t l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "https://live.meshcore.ca", kTs,
-                                                 flip == 1, flip == 1, nodes, 3);
+  // Each signed envelope field changes the message.
+  const char* host = "https://live.meshcore.ca";
+  const poll::ClaimOptions variants[] = {sigOpts(host, true), sigOpts(host, false, 2), sigOpts(host, false, 3, 6)};
+  for (const poll::ClaimOptions& v : variants) {
+    const size_t l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, v, nodes, 3);
+    ASSERT_LT(0u, l2);
     EXPECT_NE(std::string(msg, len), std::string(msg2, l2));
   }
-  ASSERT_LT(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "https://live.meshcore.ca", kTs, false,
-                                           true, nodes, 3));
-  EXPECT_NE(std::string::npos, std::string(msg2).find("|false|true|"));
+  size_t l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, false, base, nodes, 3);
+  EXPECT_NE(std::string(msg, len), std::string(msg2, l2));
 
-  // An empty claim ends with the separator; no host, no message; a short buffer is refused.
-  const std::string empty = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "https://live.meshcore.ca",
-                                                       kTs, true, false, nullptr, 0) ? std::string(msg2) : std::string();
-  EXPECT_EQ('|', empty.back());
-  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, "", kTs, true, false, nodes, 3));
-  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, nullptr, kTs, true, false, nodes, 3));
-  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, len, g_observer, "https://live.meshcore.ca", kTs, true, false, nodes,
-                                           3));
+  // Slot counts are clamped as the JSON writes them.
+  l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true,
+                                  sigOpts("https://live.meshcore.ca", true, 200, 200), nodes, 3);
+  EXPECT_NE(std::string::npos, std::string(msg2, l2).find("|true|true|8|8|"));
+
+  // An empty claim ends with the separator; no host, no max_slots, no message; a short buffer is refused.
+  l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, base, nullptr, 0);
+  ASSERT_LT(0u, l2);
+  EXPECT_EQ('|', msg2[l2 - 1]);
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, sigOpts(""), nodes, 3));
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, sigOpts(nullptr), nodes, 3));
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true,
+                                           sigOpts("https://live.meshcore.ca", false, 3, 0), nodes, 3));
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg2, len, g_observer, kTs, true, base, nodes, 3));
 
   // The longest host and a full target list fit the declared maximum.
   poll::ClaimNode full[poll::kMaxTargets];
   for (uint8_t i = 0; i < poll::kMaxTargets; i++) full[i] = makeNode((uint8_t)(0xf0 + i), 0, false, 0, false, 0);
   const std::string url = "http://" + std::string(poll::kControlUrlMax - 1 - 7, 'h');
-  const size_t longest = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, url.c_str(), 4294967295u, false,
-                                                    false, full, poll::kMaxTargets);
+  const size_t longest = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, 4294967295u, false,
+                                                    sigOpts(url.c_str(), false, 8, 8), full, poll::kMaxTargets);
   EXPECT_LT(0u, longest);
   EXPECT_LT(longest, poll::kClaimSigMessageMax);
 }
