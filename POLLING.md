@@ -104,7 +104,8 @@ Notes:
   signature proves the node named that analyzer, not that the analyzer accepted the node.
   Signed: `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`,
   `max_slots`, and each target's `node_id`, `state`, `misses` and `requested`. Other fields are advisory.
-  `scripts/verify_poll_claim.py` is a reference verifier.
+  `scripts/verify_poll_claim.py` is a reference verifier; the full format and verification rules are in
+  [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md).
 
 ## Safety rules (all modes)
 
