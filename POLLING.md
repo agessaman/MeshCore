@@ -121,7 +121,8 @@ Notes:
   Signed: `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`,
   `max_slots`, and each target's `node_id`, `state`, `misses` and `requested`. Other fields are advisory.
   `scripts/verify_poll_claim.py` is a reference verifier; the full format and verification rules are in
-  [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md).
+  [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md). The whole wire protocol, and where it differs
+  from the openHop plugin, is in [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md).
 
 ## Safety rules (all modes)
 

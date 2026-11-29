@@ -2,7 +2,7 @@
 
 **Status:** Draft v0.1 (2026-11-28), for discussion between observer firmware and the analyzer platforms (CoreScope, Beacon/MeshMapper). Changes go through pull requests against this file.
 **Scope:** how a polling observer says which analyzer it works for, how anyone can check that the claim came from that observer, and (proposed) how an analyzer can vouch for an observer.
-**Not in scope:** polling policy, readings format, owners/standby logic. Those stay as documented in [POLLING.md](POLLING.md) and the CoreScope Observer Plus spec.
+**Not in scope:** polling policy, readings format, owners/standby logic. Those are in [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md).
 
 Keywords MUST, SHOULD and MAY are used as in RFC 2119.
 
