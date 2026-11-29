@@ -362,16 +362,20 @@ TEST(PollControlJson, PolicyReadingFormat) {
                            "{\"reading_format\":1}", "{\"reading_format\":[\"json\"]}",
                            "{\"reading_format\":\"json\\u0000x\"}",
                            "{\"reading_format\":\"telemetry\\u0000\"}"};
+  // Present but not a name this firmware knows: unrecognized, so the node polls nothing.
   for (const char* body : unknown) {
     ASSERT_TRUE(poll::parsePolicyReply(body, strlen(body), p)) << body;
-    EXPECT_EQ(poll::READING_ENCRYPTED, p.reading_format) << body;
+    EXPECT_EQ(poll::READING_UNRECOGNIZED, p.reading_format) << body;
   }
+  const char* encrypted = "{\"reading_format\":\"encrypted\"}";
+  ASSERT_TRUE(poll::parsePolicyReply(encrypted, strlen(encrypted), p));
+  EXPECT_EQ(poll::READING_ENCRYPTED, p.reading_format);
 
   ASSERT_TRUE(poll::parsePolicyReply(json, strlen(json), p));
   EXPECT_EQ(poll::READING_JSON, p.reading_format);
   ASSERT_TRUE(poll::parsePolicyReply(telemetry, strlen(telemetry), p));
   EXPECT_EQ(poll::READING_TELEMETRY, p.reading_format);
-  // Every answer starts from the defaults: a dropped field clears the mode.
+  // Every answer starts from the defaults: an absent field is CoreScope's encrypted path.
   ASSERT_TRUE(poll::parsePolicyReply("{}", 2, p));
   EXPECT_EQ(poll::READING_ENCRYPTED, p.reading_format);
 }

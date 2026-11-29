@@ -2450,7 +2450,6 @@ void RepeaterPoller::applyControl(const poll::ControlResult& res, uint32_t now) 
   memcpy(before, policy_.version, sizeof(before));
   const bool had_policy = policy_.ever_fetched;
   const uint8_t pa = poll::applyPolicyAnswer(policy_, res.policy_ok, res.policy_status, res.policy, now, kFastPolicy);
-  if (pa != poll::POLICY_KEPT) policy_answered_ = true;
   if (pa == poll::POLICY_APPLIED) {
     policy_covered_ = 0;
     for (uint8_t k = 0; k < ctl_count_ && k < poll::kMaxTargets; k++) {
@@ -2471,18 +2470,23 @@ void RepeaterPoller::applyControl(const poll::ControlResult& res, uint32_t now) 
       gate_save_due_ = true;   // rare: written only when the switches change
     }
   } else if (pa == poll::POLICY_NONE && !had_policy) {
-    POLL_LOG("CoreScope has no polling policy (404): defaults apply");
+    POLL_LOG("CoreScope has no polling policy (404): defaults apply, reading mode unchanged");
   } else if (pa == poll::POLICY_KEPT) {
     POLL_LOG("CoreScope policy: status %d; keeping the %s", (int)res.policy_status, had_policy ? "fetched copy" : "saved gate and defaults");
   }
 
   const uint8_t mode = local_ ? mode_ : poll::modeAfterPolicy(mode_, res.policy_ok, res.policy_status, res.policy.reading_format);
+  if (!local_ && res.policy_ok && res.policy.reading_format == poll::READING_UNRECOGNIZED) {
+    POLL_LOG("policy names a reading_format this firmware does not know: not polling");
+  }
   if (mode != mode_) {
     if (poll::registrationVoided(mode_, mode)) memset(&reg_, 0, sizeof(reg_));   // registered again before the key is used
     POLL_LOG("reading mode %s (was %s)", modeName(mode), modeName(mode_));
     mode_ = mode;
     dropReadings("reading mode changed");   // held ones were read for the old envelope
   }
+  // Settled only once a policy answer chose a mode; until then every session asks again.
+  if (!local_) policy_answered_ = mode_ != poll::MODE_UNKNOWN;
 
   // Owners, index-aligned with the request's targets; a target that left the list meanwhile is skipped.
   if ((want & poll::WANT_OWNERS) && res.owners_ok) {
@@ -2651,7 +2655,7 @@ void RepeaterPoller::fmtControl(char* out, size_t cap, uint32_t now) const {
     snprintf(pol, sizeof(pol), "%s %s%s", policy_.version[0] ? policy_.version : "-", age,
              poll::policyStale(policy_, now) ? " stale" : "");
   } else {
-    strcpy(pol, policy_answered_ ? "none (404)" : "-");
+    strcpy(pol, policy_.last_status == 404 ? "none (404)" : "-");
   }
   if (!community_) {
     strcpy(own, "off");

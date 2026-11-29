@@ -334,7 +334,7 @@ private:
   enum CtlOutcome : uint8_t { CTL_NEVER = 0, CTL_DONE, CTL_NO_SESSION, CTL_TIMEOUT };
 
   poll::Policy policy_;              // in use: the defaults, or the last 200 this boot
-  bool     policy_answered_;         // the policy endpoint answered 200 or 404 this boot
+  bool     policy_answered_;         // a policy answer this boot chose a reading mode
   bool     gate_save_due_;           // the saved gate changed and is not on flash yet
   uint8_t  gate_now_;                // poll::Gate as last worked out
   poll::OwnerBrief owners_[kSlots];  // per slot; cleared when the owners reply lapses

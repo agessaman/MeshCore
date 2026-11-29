@@ -33,7 +33,8 @@ static const uint8_t  kMaxRequestsDefault = 2;
 static const uint32_t kStalePolicyS = 6UL * 3600UL;
 
 // How a poller delivers what it decoded.
-enum ReadingFormat : uint8_t { READING_ENCRYPTED = 0, READING_JSON = 1, READING_TELEMETRY = 2 };
+// Absent from a policy is encrypted (CoreScope's contract); a value the node does not know is UNRECOGNIZED.
+enum ReadingFormat : uint8_t { READING_ENCRYPTED = 0, READING_JSON = 1, READING_TELEMETRY = 2, READING_UNRECOGNIZED = 3 };
 
 struct Policy {
   uint32_t direct_s;        // 3600, clamp [1800, 86400]

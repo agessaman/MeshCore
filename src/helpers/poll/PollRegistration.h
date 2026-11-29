@@ -108,7 +108,8 @@ enum ReadingMode : uint8_t { MODE_UNKNOWN = 0, MODE_ENCRYPTED, MODE_JSON, MODE_T
 static inline uint8_t modeFromFormat(uint8_t format) {
   if (format == READING_JSON) return MODE_JSON;
   if (format == READING_TELEMETRY) return MODE_TELEMETRY;
-  return MODE_ENCRYPTED;
+  if (format == READING_ENCRYPTED) return MODE_ENCRYPTED;
+  return MODE_UNKNOWN;
 }
 
 static inline bool modeIsJson(uint8_t mode) { return mode == MODE_JSON || mode == MODE_TELEMETRY; }
@@ -118,11 +119,12 @@ static inline bool localModeActive(bool enabled, bool has_url, uint8_t slot) {
   return enabled && !has_url && slot != 0;
 }
 
-// A policy 200 sets the mode from its field, a 404 selects encrypted, and a failure keeps it.
+// Only a policy 200 sets the mode, from its field. A 404 or a failure keeps the mode in force, so a
+// proxy error never moves a node onto the key-upload path; with no answer yet the node polls nothing.
 static inline uint8_t modeAfterPolicy(uint8_t mode, bool policy_ok, int16_t policy_status,
                                       uint8_t format) {
+  (void)policy_status;
   if (policy_ok) return modeFromFormat(format);
-  if (policy_status == 404) return MODE_ENCRYPTED;
   return mode;
 }
 

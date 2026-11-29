@@ -26,7 +26,7 @@ struct ControlNeed {
   bool claim_unanswered;   // community on and a claim was published after owners last answered
   bool gate_closed;
   bool starting;           // the startup hold is active
-  bool policy_answered;    // the policy endpoint answered 200 or 404 this boot
+  bool policy_answered;    // a policy answer this boot chose a reading mode
   bool target_due;         // a target's scheduled slot is due now
   bool manual_due;         // a `poll now` waits on a check first, as the plugin's Test refreshes the policy
   bool slot_unresolved;    // json mode, poll.slot unset and no broker match resolved

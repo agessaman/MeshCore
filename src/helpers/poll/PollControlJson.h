@@ -290,11 +290,16 @@ static inline void parsePolicyObject(JsonObjectConst o, Policy& p,
     p.observer_blocked = b.is<bool>() && b.as<bool>();
   }
 
-  JsonVariantConst format = o["reading_format"];
-  if (format.is<const char*>()) {
-    const JsonString name = format.as<JsonString>();
-    if (cjson::textIs(name, "json")) p.reading_format = READING_JSON;
-    else if (cjson::textIs(name, "telemetry")) p.reading_format = READING_TELEMETRY;
+  // Present but not a known name (null included) is unrecognized: the node then polls nothing.
+  if (cjson::hasKey(o, "reading_format")) {
+    JsonVariantConst format = o["reading_format"];
+    p.reading_format = READING_UNRECOGNIZED;
+    if (format.is<const char*>()) {
+      const JsonString name = format.as<JsonString>();
+      if (cjson::textIs(name, "json")) p.reading_format = READING_JSON;
+      else if (cjson::textIs(name, "telemetry")) p.reading_format = READING_TELEMETRY;
+      else if (cjson::textIs(name, "encrypted")) p.reading_format = READING_ENCRYPTED;
+    }
   }
 
   JsonArrayConst hosts = o["mqtt_hosts"].as<JsonArrayConst>();
