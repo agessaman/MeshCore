@@ -2518,8 +2518,14 @@ void RepeaterPoller::applyControl(const poll::ControlResult& res, uint32_t now) 
     return;
   }
   if (!res.started) {
-    noSession(CTL_NO_SESSION, now);
-    POLL_LOG("CoreScope session did not start (link, clock or handshake guard)");
+    if (res.not_started == poll::NOT_STARTED_TLS_SLOTS) {
+      noSession(CTL_TLS_SLOTS, now);
+      POLL_LOG("CoreScope session not started: HTTPS needs at most %u TLS broker slot(s) on this board",
+               (unsigned)poll::kNoPsramTlsSlotsForHttps);
+    } else {
+      noSession(CTL_NO_SESSION, now);
+      POLL_LOG("CoreScope session did not start (link, clock or handshake guard)");
+    }
     return;
   }
   ctl_last_ = CTL_DONE;
@@ -2758,6 +2764,8 @@ void RepeaterPoller::fmtControl(char* out, size_t cap, uint32_t now) const {
     snprintf(ctl, sizeof(ctl), "no session %s", age);
   } else if (ctl_last_ == CTL_TIMEOUT) {
     snprintf(ctl, sizeof(ctl), "timeout %s", age);
+  } else if (ctl_last_ == CTL_TLS_SLOTS) {
+    snprintf(ctl, sizeof(ctl), "held: >%u TLS slots %s", (unsigned)poll::kNoPsramTlsSlotsForHttps, age);
   } else {
     char o[8], p[8], r[8], k[8];
     fmtStatus(o, sizeof(o), ctl_status_[0] != 0, ctl_status_[0]);

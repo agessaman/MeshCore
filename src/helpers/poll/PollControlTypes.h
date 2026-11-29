@@ -52,6 +52,7 @@ struct RequestedEntry {
 // < 0 is a transport failure (no connection, timeout, oversize or bad body).
 struct ControlResult {
   bool     started;        // false: no session (link down, or the handshake guard never came free)
+  uint8_t  not_started;    // NotStarted reason when started is false
   uint32_t finished_at;    // RTC seconds when the session ended
 
   int16_t  owners_status;
@@ -82,6 +83,15 @@ enum ControlMailbox : uint8_t {
   CONTROL_RUNNING,
   CONTROL_DONE,
 };
+
+// Why a session was not started.
+enum NotStarted : uint8_t {
+  NOT_STARTED_WAIT = 0,     // link, clock or handshake guard never came free
+  NOT_STARTED_TLS_SLOTS,    // non-PSRAM board: too many TLS broker slots for an HTTPS session
+};
+
+// Non-PSRAM boards open an HTTPS session only beside at most this many TLS broker slots.
+static const uint8_t kNoPsramTlsSlotsForHttps = 1;
 
 // Outcome of the last claim publication.
 enum ClaimPublish : uint8_t {

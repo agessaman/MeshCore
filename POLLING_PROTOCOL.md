@@ -107,7 +107,7 @@ If a login under the polling key comes back **admin**: no request is sent, an op
 ## 4. HTTP (observer → analyzer)
 
 ### 4.1 Transport
-- Base URL `poll.url` (`http://` or `https://`, ≤ 95 bytes, an optional path prefix before `/api`). HTTPS validates against the node's CA bundle; if the bundle is unavailable, no session starts.
+- Base URL `poll.url` (`http://` or `https://`, ≤ 95 bytes, an optional path prefix before `/api`). HTTPS validates against the node's CA bundle; if the bundle is unavailable, no session starts. In a build without `BOARD_HAS_PSRAM`, no HTTPS session starts while more than one TLS broker slot holds a position; while a ready TLS slot is still starting, the session waits for it (up to 120 s).
 - A **control session** carries the calls below in order over a keep-alive connection (reconnecting if the server closed it between calls), with a 25 s budget: connect ≤ 5 s, TLS handshake ≤ 12 s, each response ≤ 5 s.
 - Request headers: `Host`, `User-Agent: meshcore-observer/0.11.1`, `Accept: application/json`, `Connection: keep-alive`, plus `Content-Type: application/json` and `Content-Length` on POST. No auth headers.
 - Responses: body ≤ 6144 bytes, header framing ≤ 8192 bytes. `Content-Length` and `Transfer-Encoding: chunked` are accepted. Redirects are not followed. A timeout or an oversized 200 body is a transport failure; a non-200 keeps its status code. A 200 whose JSON is unusable counts as a protocol failure for owners, policy and the shared key; for registration it keeps status 200 but is not an acceptance.
