@@ -402,7 +402,7 @@ private:
   void fileControl(uint32_t now, bool registering, bool want_shared);
   void copyUrl(char* out, size_t cap);
   bool buildRegistration(poll::ControlRequest& req, uint32_t now);
-  bool signClaim(char* scratch, const poll::ClaimNode* nodes, uint8_t count, uint32_t now,
+  bool signClaim(char* scratch, bool requests_accepted, const poll::ClaimNode* nodes, uint8_t count, uint32_t now,
                  uint8_t sig[poll::kClaimSigSize]);
   void maybeFileControl(uint32_t now);
   void takeClaim(uint32_t now);

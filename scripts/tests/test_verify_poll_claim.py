@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_poll_claim import ReplayGuard, claim_message, verify_claim  # noqa: E402
 
 # Built by buildClaimSigMessage/buildClaimJson and signed with lib/ed25519 on the host.
-FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": false, "request_slots": 0, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}], "sig": "b42af674e19b5a82608e0b1d8684ab0a04966eb77b9d5f9e92d1c329a461c8a287115ee2070dcfe52bd289f4dcee46f69824c347390821ce405bfcc71a937d03"}""")
+FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": false, "request_slots": 0, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}], "sig": "482022b47c5d02f53b1e22b69e545e6ae8bc8f3c50227cdff4a225a6cf3b700c2391507cc92283f7bee040d5a6e9be61d6fbd6d81179c8f9f35333e7e5ca2703"}""")
 NOW = datetime(2025, 11, 28, 14, 30, tzinfo=timezone.utc)
 
 
@@ -31,6 +31,12 @@ class VerifyPollClaimTest(unittest.TestCase):
             ("|" + ",".join(h * 32 for h in ("0a", "ab", "cd"))).encode())
 
     def test_tampering_is_rejected(self):
+        for field in ("community", "accepts_requests"):
+            c = copy.deepcopy(FIRMWARE_CLAIM)
+            c[field] = not c[field]
+            assert verify_claim(c, now=NOW) == "signature does not match"
+            c[field] = 1
+            assert verify_claim(c, now=NOW) == f"{field} is not true or false"
         for field, value in (("poll_url", "dev.meshcore.ca"), ("timestamp", "2025-11-28T14:26:41.000000+00:00")):
             c = copy.deepcopy(FIRMWARE_CLAIM)
             c[field] = value

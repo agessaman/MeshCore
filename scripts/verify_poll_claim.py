@@ -4,14 +4,17 @@
 A JSON-mode claim carries "poll_url" (the host of the node's poll.url) and
 "sig", an Ed25519 signature by the node key (origin_id) over:
 
-    corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<node_ids sorted, comma-joined>
+    corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<node_ids sorted, comma-joined>
+
+with the two booleans written as true/false.
 
 The message is rebuilt from the claim's fields, so a re-encoded claim still
 verifies. A valid signature proves the node holding origin_id's key named this
 host, time and target list; it does not prove the server accepted the node.
 
-Only target IDs are signed: envelope fields (community, policy_version, ...)
-and per-target status (state, snr, misses, ...) are advisory.
+Besides those fields only community and accepts_requests are signed; the rest of
+the envelope (policy_version, request_slots, ...) and per-target status (state,
+snr, misses, ...) are advisory.
 
 Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [claim.json | -]
 Exit status: 0 valid, 1 invalid, 2 unusable input.
@@ -41,7 +44,8 @@ def claim_message(claim):
     """The signed bytes; call only on a claim that check_fields() accepted."""
     origin = claim["origin_id"].lower()
     nodes = sorted(n["node_id"].lower() for n in claim["nodes"])
-    return "|".join([PREFIX, origin, claim["poll_url"], claim["timestamp"], ",".join(nodes)]).encode()
+    flags = ["true" if claim[k] else "false" for k in ("community", "accepts_requests")]
+    return "|".join([PREFIX, origin, claim["poll_url"], claim["timestamp"], *flags, ",".join(nodes)]).encode()
 
 
 def check_fields(claim):
@@ -53,6 +57,9 @@ def check_fields(claim):
     for field in ("origin_id", "poll_url", "timestamp", "sig"):
         if not isinstance(claim.get(field), str):
             return f"missing {field}"
+    for field in ("community", "accepts_requests"):
+        if not isinstance(claim.get(field), bool):
+            return f"{field} is not true or false"
     if not HEX64.fullmatch(claim["origin_id"]):
         return "origin_id is not 64 hex digits"
     if not HEX128.fullmatch(claim["sig"]):
