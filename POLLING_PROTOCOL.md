@@ -92,6 +92,8 @@ Listen windows: 10 s for a login; `max(10 s, the radio's response estimate)` for
 ### 3.5 Admin answer
 If a login under the polling key comes back **admin**: no request is sent, an operator password is discarded, and the target is **admin-stopped** at once (saved before the drill): never polled again until `poll enable <key>`, across reboots and target removal (a removed target's stop can be evicted only when the state store is full). The node then runs the drill: `setperm <polling key> 0`, wait 10 s, then up to 3 verifying rounds (route teach + blank login, 20 s listen, 8 s apart). If the `setperm` cannot be transmitted the drill ends. Extended claims (JSON modes) report the target as `state:"admin_stop"`; plain claims have no state field. A forced login every 24 h catches a grant made after the first contact.
 
+**Known limitation:** a login answer carries the target's clock, not a request tag, so it is guarded against replay only by fingerprints of earlier answers kept in RAM. Someone who once captured a genuine *admin* answer to the polling key (possible only if that key was really granted admin at some point) can replay it after the observer reboots and put that target into admin stop until `poll enable`. Nothing leaks; polling of that target just stops. The fingerprints are deliberately not saved to flash.
+
 ### 3.6 Scheduling and limits
 - Interval per target = `max(poll.interval` (30–1440 min, default 60) `, policy window)`. The policy window is a floor; the local interval can only slow polling.
 - Targets are spread over the interval by a deterministic phase (no random jitter). A target is due once per period at its phase, and only if half a period has passed since its last attempt.
