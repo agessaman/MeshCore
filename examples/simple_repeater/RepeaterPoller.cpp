@@ -2299,7 +2299,7 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
 }
 
 // Binds the claim to this node, the poll.url host, its timestamp, its community and request opt-ins,
-// its slot counts and its target list. The message
+// its slot counts and each target's id, state, misses and requested flag. The message
 // is built in the claim buffer (scratch is the JSON buffer, overwritten by the claim right after).
 __attribute__((noinline)) bool RepeaterPoller::signClaim(char* scratch, const poll::ClaimOptions& opts,
                                                          const poll::ClaimNode* nodes, uint8_t count, uint32_t now,

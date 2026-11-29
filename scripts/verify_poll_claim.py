@@ -5,17 +5,18 @@ A JSON-mode claim carries "poll_url" (the host of the node's poll.url) and
 "sig", an Ed25519 signature by the node key (origin_id) over:
 
     corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
-        <request_slots>|<max_slots>|<node_ids sorted, comma-joined>
+        <request_slots>|<max_slots>|<targets sorted by node_id, comma-joined>
 
-(one line; booleans written as true/false, slot counts as plain integers 0-8).
+(one line; booleans written as true/false, slot counts as plain integers 0-8),
+where each target is <node_id lower>:<state>:<misses>:<1 if requested else 0>.
 
 The message is rebuilt from the claim's fields, so a re-encoded claim still
 verifies. A valid signature proves the node holding origin_id's key named this
 host, time and target list; it does not prove the server accepted the node.
 
-Besides those fields community, accepts_requests, request_slots and max_slots are
-signed; the rest of the envelope (policy_version, poll_interval, ...) and
-per-target status (state, snr, misses, ...) are advisory.
+Signed per target: node_id, state, misses, requested. Advisory (a relay can
+change them): the rest of the envelope (policy_version, poll_interval, ...) and
+the rest of each target (reply_hops, via, key, snr, last_attempt, last_ok).
 
 Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [claim.json | -]
 Exit status: 0 valid, 1 invalid, 2 unusable input.
@@ -36,6 +37,7 @@ MAX_AGE_S = 3600
 MAX_SKEW_S = 300
 MAX_INPUT_BYTES = 64 * 1024
 HEX64 = re.compile(r"[0-9a-fA-F]{64}")
+STATES = {"pending", "ok", "no_reply", "login_failed", "admin_stop", "not_direct"}
 HEX128 = re.compile(r"[0-9a-fA-F]{128}")
 HOST = re.compile(r"[a-z0-9.:\[\]-]+")
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00")
@@ -44,7 +46,9 @@ TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00")
 def claim_message(claim):
     """The signed bytes; call only on a claim that check_fields() accepted."""
     origin = claim["origin_id"].lower()
-    nodes = sorted(n["node_id"].lower() for n in claim["nodes"])
+    nodes = sorted(
+        f'{n["node_id"].lower()}:{n["state"]}:{n["misses"]}:{1 if n.get("requested", False) else 0}'
+        for n in claim["nodes"])
     flags = ["true" if claim[k] else "false" for k in ("community", "accepts_requests")]
     slots = [str(claim[k]) for k in ("request_slots", "max_slots")]
     return "|".join([PREFIX, origin, claim["poll_url"], claim["timestamp"], *flags, *slots, ",".join(nodes)]).encode()
@@ -79,9 +83,19 @@ def check_fields(claim):
         return "nodes is not a list"
     if len(nodes) > MAX_NODES:
         return f"more than {MAX_NODES} nodes"
+    seen = set()
     for n in nodes:
         if not isinstance(n, dict) or not isinstance(n.get("node_id"), str) or not HEX64.fullmatch(n["node_id"]):
             return "a node_id is not 64 hex digits"
+        if n["node_id"].lower() in seen:
+            return "a node_id is listed twice"
+        seen.add(n["node_id"].lower())
+        if n.get("state") not in STATES:
+            return "a node state is missing or unknown"
+        if type(n.get("misses")) is not int or not 0 <= n["misses"] <= 255:
+            return "a node misses is not an integer 0-255"
+        if not isinstance(n.get("requested", False), bool):
+            return "a node requested is not true or false"
     return None
 
 
