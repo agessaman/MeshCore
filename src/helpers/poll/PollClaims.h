@@ -324,15 +324,15 @@ static inline void jsonString(Out& o, const char* s) {
 
 // Quarter dB -> tenths, rounded half to even like Python round(x, 1) on the
 // exactly representable n / 4.
-static inline void jsonSnr(Out& o, int16_t snr_x4) {
+static inline int32_t snrTenths(int16_t snr_x4) {
   const int32_t n = snr_x4;
-  int32_t t;
-  if ((n & 1) == 0) {
-    t = (n * 5) / 2;
-  } else {
-    const int32_t floorTenths = (n * 5 - 1) / 2;
-    t = (floorTenths & 1) ? floorTenths + 1 : floorTenths;
-  }
+  if ((n & 1) == 0) return (n * 5) / 2;
+  const int32_t floorTenths = (n * 5 - 1) / 2;
+  return (floorTenths & 1) ? floorTenths + 1 : floorTenths;
+}
+
+static inline void jsonSnr(Out& o, int16_t snr_x4) {
+  int32_t t = snrTenths(snr_x4);
   if (t < 0) {
     o.ch('-');
     t = -t;

@@ -590,7 +590,7 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 #ifdef WITH_REPEATER_POLL
-  _poller.onRx(pkt);
+  _poller.onRx(pkt, (int16_t)_radio->getLastRSSI());
 #endif
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
   // Valid parsed RF packet: the only event the dashboard's window counts.

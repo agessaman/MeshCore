@@ -22,7 +22,8 @@ static const uint8_t kReadingV2 = 2;
 
 static const uint8_t kReadingLppMax = 160;
 static const uint8_t kReadingHashSize = 8;
-static const uint16_t kReadingJsonMax = 1664;  // v2 with every field and a fully escaped origin
+static const uint16_t kReadingJsonMax = 1664;  // worst case 1655: v2 status, widest stats, rssi, sig, escaped origin
+static const size_t kReadingSigSize = 64;
 static const uint8_t kReadingHoldMax = kMaxTargets;
 
 // A reading the bridge did not publish waits this long before another try.
@@ -45,6 +46,8 @@ struct Reading {
   int16_t  temperature_c10;    // tenths of a degree C
   bool     has_snr;
   int16_t  snr_x4;             // quarter dB, as in the claim
+  bool     has_rssi;
+  int16_t  rssi;               // dBm of the reply packet
   bool     has_tag;
   uint32_t tag;
   bool     has_hash;
@@ -227,7 +230,8 @@ static inline void readingStats(detail::Out& o, const Reading& r) {
 // envelope, node_id and lpp lowercase. Returns 0 rather than a truncated payload.
 static inline size_t buildReadingJson(char* out, size_t cap, uint8_t format, const char* origin,
                                       const uint8_t origin_pub[kPubKeySize], uint32_t now,
-                                      const char* plugin_tag, const Reading& r) {
+                                      const char* plugin_tag, const Reading& r,
+                                      const uint8_t* sig = nullptr) {
   if (!out || cap == 0 || !origin_pub) return 0;
   const bool v2 = format == kReadingV2;
   if (format != kReadingV1 && !v2) return 0;
@@ -267,6 +271,10 @@ static inline size_t buildReadingJson(char* out, size_t cap, uint8_t format, con
     o.lit(",\"snr\":");
     detail::jsonSnr(o, r.snr_x4);
   }
+  if (r.has_rssi) {
+    o.lit(",\"rssi\":");
+    readingInt(o, r.rssi);
+  }
   if (r.has_temperature) {
     o.lit(",\"temperature_c\":");
     readingTenths(o, r.temperature_c10);
@@ -290,7 +298,96 @@ static inline size_t buildReadingJson(char* out, size_t cap, uint8_t format, con
     detail::hex(o, r.hash, kReadingHashSize, true);
     o.ch('"');
   }
-  o.lit("}]}");
+  o.lit("}]");
+  if (sig) {
+    o.lit(",\"sig\":\"");
+    detail::hex(o, sig, kReadingSigSize, false);
+    o.ch('"');
+  }
+  o.ch('}');
+  return o.ok ? o.len : 0;
+}
+
+// The stats a status reading carries, as "name=value" in name order. last_snr is in hundredths of a dB
+// (the JSON's two-decimal value times 100); every other stat is the JSON integer.
+static inline void readingSigStats(detail::Out& o, const Reading& r) {
+  struct Stat {
+    const char* name;
+    uint8_t     min_len;
+    int64_t     value;
+  };
+  const StatusReading& s = r.status;
+  const Stat stats[] = {
+      {"direct_dups", 46, s.direct_dups},     {"err_events", 42, s.err_events},
+      {"flood_dups", 48, s.flood_dups},       {"last_rssi", 8, s.last_rssi},
+      {"last_snr", 44, (int64_t)s.last_snr_x4 * 25}, {"noise_floor", 6, s.noise_floor},
+      {"packets_recv", 12, s.packets_recv},   {"packets_sent", 16, s.packets_sent},
+      {"recv_direct", 40, s.recv_direct},     {"recv_errors", 56, s.recv_errors},
+      {"recv_flood", 36, s.recv_flood},       {"rx_air_secs", 52, s.rx_air_secs},
+      {"sent_direct", 32, s.sent_direct},     {"sent_flood", 28, s.sent_flood},
+      {"tx_air_secs", 20, s.tx_air_secs},     {"tx_queue", 4, s.tx_queue},
+      {"uptime_secs", 24, s.uptime_secs},
+  };
+  bool first = true;
+  for (const Stat& st : stats) {
+    if (r.status_len < st.min_len) continue;
+    if (!first) o.ch(',');
+    first = false;
+    o.lit(st.name);
+    o.ch('=');
+    if (st.value < 0) {
+      o.ch('-');
+      detail::writeUint(o, (uint32_t)(-st.value));
+    } else {
+      detail::writeUint(o, (uint32_t)st.value);
+    }
+  }
+}
+
+// The bytes a reading's "sig" covers, rebuilt by a verifier from the published fields:
+// corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id>|<method>|<sampled_at>|<battery_mv>|
+//   <temperature tenths>|<snr tenths>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp>|<stats>
+// Each part is "" when the JSON leaves the field out. Integers only, so a re-encoder cannot change them.
+static const size_t kReadingSigMessageMax = 1280;
+
+static inline size_t buildReadingSigMessage(char* out, size_t cap, uint8_t format,
+                                            const uint8_t origin_pub[kPubKeySize], uint32_t now,
+                                            const Reading& r) {
+  if (!out || cap == 0 || !origin_pub) return 0;
+  const bool v2 = format == kReadingV2;
+  if (format != kReadingV1 && !v2) return 0;
+  detail::Out o(out, cap);
+  o.lit("corescope-reading/v1|");
+  detail::writeUint(o, v2 ? 2u : 1u);
+  o.ch('|');
+  detail::hex(o, origin_pub, kPubKeySize, false);
+  o.ch('|');
+  detail::jsonTimestamp(o, now);
+  o.ch('|');
+  detail::hex(o, r.node, kPubKeySize, false);
+  o.ch('|');
+  o.lit(r.method == REQ_STATUS ? "status" : "telemetry");
+  o.ch('|');
+  detail::jsonTimestamp(o, r.sampled_at);
+  o.ch('|');
+  if (!v2 || r.has_battery) detail::writeUint(o, r.has_battery ? r.battery_mv : 0);
+  o.ch('|');
+  if (r.has_temperature) readingInt(o, r.temperature_c10);
+  o.ch('|');
+  if (r.has_snr) readingInt(o, detail::snrTenths(r.snr_x4));
+  o.ch('|');
+  if (r.has_rssi) readingInt(o, r.rssi);
+  o.lit("|0|");
+  if (r.has_tag) detail::writeUint(o, r.tag);
+  o.ch('|');
+  if (r.has_hash) detail::hex(o, r.hash, kReadingHashSize, false);
+  o.ch('|');
+  if (v2 && r.method != REQ_STATUS) {
+    const uint8_t n = r.lpp_len > kReadingLppMax ? kReadingLppMax : r.lpp_len;
+    detail::hex(o, r.lpp, n, false);
+  }
+  o.ch('|');
+  if (r.method == REQ_STATUS) readingSigStats(o, r);
   return o.ok ? o.len : 0;
 }
 

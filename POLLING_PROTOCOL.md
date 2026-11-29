@@ -231,8 +231,9 @@ One reading per message, compact JSON separators:
 {"v":2,"origin":"<node name>","origin_id":"<NODE PUBKEY HEX UPPER>",
  "timestamp":"<ISO>","plugin":"meshcore.observer_fw/<firmware>",
  "readings":[{"node_id":"<hex lower>","battery_mv":4226,"source":"poll","reply_hops":0,
-   "method":"telemetry","sampled_at":"<ISO>","snr":9.2,"temperature_c":21.5,
-   "lpp":"<raw Cayenne LPP hex>","tag":1763834649,"packet_hash":"<16 hex upper>"}]}
+   "method":"telemetry","sampled_at":"<ISO>","snr":9.2,"rssi":-87,"temperature_c":21.5,
+   "lpp":"<raw Cayenne LPP hex>","tag":1763834649,"packet_hash":"<16 hex upper>"}],
+ "sig":"<128 hex>"}
 ```
 
 | Field | `v:1` (`/battery`) | `v:2` (`/telemetry`) |
@@ -242,10 +243,20 @@ One reading per message, compact JSON separators:
 | `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160) |
 | `stats` | Status replies | Status replies |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |
+| `rssi` | RSSI of the received reply packet, integer dBm | same |
 | `temperature_c` | Channel-1 MCU temperature if present | same |
 | `tag`, `packet_hash` | The request tag; first 8 bytes of SHA-256(payload type ‖ payload) of the reply packet (MeshCore's packet hash), to cross-check against the packet feed | same |
 
 `stats` carries the status fields present in the reply: `uptime_secs`, `noise_floor`, `last_rssi`, `last_snr`, `tx_queue`, `packets_recv`, `packets_sent`, `recv_flood`, `recv_direct`, `sent_flood`, `sent_direct`, `tx_air_secs`, `rx_air_secs`, `flood_dups`, `direct_dups`, `recv_errors`, `err_events`.
+
+**Signature.** Every reading ends with `sig`, an Ed25519 signature by the node key (`origin_id`) over a message built from the reading's fields, so a re-encoded reading still verifies:
+
+```
+corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id lower>|<method>|<sampled_at>|<battery_mv>|
+  <temperature_c × 10>|<snr × 10>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp lower>|<stats>
+```
+
+One line. Each part is the empty string when the field is absent (`v:1` always carries `battery_mv`). Numbers are decimal integers: `temperature_c` and `snr` are multiplied by 10 and rounded, so `16.5` → `165`. `<stats>` is the status stats as `name=value`, sorted by name and comma-joined, with `last_snr` multiplied by 100 (`1.25` → `125`); empty for telemetry. Signed: every reading field except `origin`, `plugin` and `source`. A reading that fails its own signature check is not published; it stays held and is retried after 60 s. Receivers SHOULD verify the signature against `origin_id`, judge freshness on `sampled_at` (a held reading can be published late), and drop a reading whose `sampled_at` is not newer than the last accepted one for the same node and target. [`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) verifies readings as well as claims, with firmware-signed test vectors.
 
 `timestamp` is when the message was built; `sampled_at` is when the reply arrived. Unpublished readings are held (newest per target, at most 8) and retried every 60 s while the slot is down or its broker changed. Held readings are dropped when their target is removed, when `poll.url` or the mode changes, or when polling is turned off.
 
@@ -344,6 +355,7 @@ The firmware follows the plugin's guest-key path unless listed here. "Plugin" re
 | Requested targets with password envelopes | §7 |
 | Extended claim fields (`accepts_requests`, `request_slots`, `max_slots`, `poll_interval`, per-node `state`/`misses`/`last_attempt`/`last_ok`/`requested`) | §6.2 |
 | Claim `poll_url` and node-key signature `sig` | [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md) |
+| Reading `rssi` and node-key signature `sig` | §6.3 |
 | Upload consent: the polling private key is registered only with `poll.consent yes`, and never in a JSON mode | §2, §4.4 |
 | No key exchange until a policy answer chooses encrypted mode | §4.2 |
 | Saved gate survives reboots and analyzer outages | §5.3 |
