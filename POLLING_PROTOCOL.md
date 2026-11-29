@@ -109,7 +109,7 @@ If a login under the polling key comes back **admin**: no request is sent, an op
 - A **control session** carries the calls below in order over a keep-alive connection (reconnecting if the server closed it between calls), with a 25 s budget: connect ≤ 5 s, TLS handshake ≤ 12 s, each response ≤ 5 s.
 - Request headers: `Host`, `User-Agent: meshcore-observer/0.11.1`, `Accept: application/json`, `Connection: keep-alive`, plus `Content-Type: application/json` and `Content-Length` on POST. No auth headers.
 - Responses: body ≤ 6144 bytes, header framing ≤ 8192 bytes. `Content-Length` and `Transfer-Encoding: chunked` are accepted. Redirects are not followed. A timeout or an oversized 200 body is a transport failure; a non-200 keeps its status code. A 200 whose JSON is unusable counts as a protocol failure for owners, policy and the shared key; for registration it keeps status 200 but is not an acceptance.
-- At most one session per 600 s, and only when something depends on fresh data: a registration is due, a claim went out since owners last answered, the gate is closed, the startup hold is on, no policy has answered this boot, a target or `poll now` is due, the claim slot is unresolved (JSON mode, `poll.slot` 0), or requested targets are active. A session the bridge never runs is abandoned after 180 s.
+- At most one session per 600 s, and only when something depends on fresh data: a registration is due, a claim went out since owners last answered, the gate is closed, the startup hold is on, no policy has answered this boot, a target or `poll now` is due, the claim slot is unresolved (JSON mode, `poll.slot` 0), or requested targets are active. A session the bridge never runs is abandoned after 180 s. A change to `poll.url`, `poll.consent`, the master switch or local mode voids every session filed before it: such a session sends no further request, so a key is never uploaded or fetched on settings the operator has since changed.
 
 ### 4.2 Calls, in session order
 
@@ -243,7 +243,7 @@ One reading per message, compact JSON separators:
 | `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160) |
 | `stats` | Status replies | Status replies |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |
-| `rssi` | RSSI of the received reply packet, integer dBm | same |
+| `rssi` | RSSI of the received reply packet, integer dBm, read when the radio hands over the packet (the same value the packet feed carries) | same |
 | `temperature_c` | Channel-1 MCU temperature if present | same |
 | `tag`, `packet_hash` | The request tag; first 8 bytes of SHA-256(payload type ‖ payload) of the reply packet (MeshCore's packet hash), to cross-check against the packet feed | same |
 

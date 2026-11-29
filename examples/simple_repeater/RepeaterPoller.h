@@ -84,6 +84,9 @@ public:
   virtual void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) = 0;
   // The bridge's CoreScope hand-offs; none block, all refuse while the bridge is stopped or busy.
   virtual bool pollRequestControl(const poll::ControlRequest& req) = 0;
+  // The control epoch (poll::controlEpoch); invalidating it voids every session filed before.
+  virtual uint32_t pollControlEpoch() = 0;
+  virtual void pollInvalidateControl() = 0;
   virtual bool pollTakeControlResult(poll::ControlResult& out) = 0;
   // automatic carries the matched host; an operator slot passes false and ignores host.
   virtual bool pollRequestClaim(const char* json, size_t len, uint8_t slot, bool automatic,
@@ -383,6 +386,13 @@ private:
   uint16_t policy_covered_;          // slot bits: targets named in the request the policy in use answered
   uint8_t  ctl_note_;                // log-once notes
   int16_t  rx_rssi_;                 // RSSI of the packet onRx is handling
+  struct KeyAuthority {              // what authorized key exchange; any change voids filed sessions
+    bool set;
+    bool enabled;
+    bool consent;
+    bool local;
+    char url[poll::kControlUrlMax];
+  } auth_;
   uint8_t  key_note_;
 
   const mesh::LocalIdentity& pollKey() const { return key_in_use_ == poll::KEY_SHARED ? shared_id_ : poll_id_; }

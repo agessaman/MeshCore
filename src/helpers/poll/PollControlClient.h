@@ -30,12 +30,18 @@ enum ControlFailure : int16_t {
   CTL_ERR_PROTOCOL = -4,   // not HTTP, or a 200 whose body is not a JSON object
   CTL_ERR_LINK = -5,       // the network link dropped, or the session was told to stop
   CTL_ERR_NO_MEMORY = -6,
+  CTL_ERR_VOIDED = -7,     // the settings that authorized the request changed; nothing more was sent
 };
 
 struct ControlEnv {
   const std::atomic<bool>* abort;   // raised by the bridge on stop; may be null
   bool tls_bundle_ready;            // the global CA bundle is loaded
 };
+
+// Bumped by the mesh loop when poll.url, consent, the master switch or local mode changes. A session
+// filed under an older value makes no further HTTP request, so a key is never sent on stale authority.
+uint32_t controlEpoch();
+void invalidateControl();
 
 // Fills res (started = true, finished_at left to the caller). Never logs a key.
 void runControlSession(const ControlRequest& req, ControlResult& res, const ControlEnv& env);

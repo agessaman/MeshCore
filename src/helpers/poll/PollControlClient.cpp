@@ -502,6 +502,11 @@ bool expandSharedKey(const uint8_t pub[kPubKeySize], const uint8_t* prv, uint8_t
 
 }  // namespace
 
+std::atomic<uint32_t> s_control_epoch(1);
+
+uint32_t controlEpoch() { return s_control_epoch.load(std::memory_order_acquire); }
+void invalidateControl() { s_control_epoch.fetch_add(1, std::memory_order_acq_rel); }
+
 void wipeControlResult(ControlResult& res) {
   volatile uint8_t* p = res.shared_prv;
   for (size_t i = 0; i < sizeof(res.shared_prv); i++) p[i] = 0;
@@ -550,8 +555,18 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
   hexLower(obs, req.observer_pub, kPubKeySize);
   char path[kHttpPathCap];
   const uint8_t count = req.target_count > kMaxTargets ? kMaxTargets : req.target_count;
+  // Checked right before each request: the operator may have changed what this session was for.
+  auto voided = [&]() { return controlEpoch() != req.epoch; };
+  bool void_logged = false;
+  auto noteVoided = [&]() {
+    if (!void_logged) POLL_CTL_LOG("control session voided: poll settings changed; nothing more sent");
+    void_logged = true;
+  };
 
-  if (req.want & WANT_OWNERS) {
+  if ((req.want & WANT_OWNERS) && voided()) {
+    res.owners_status = CTL_ERR_VOIDED;
+    noteVoided();
+  } else if (req.want & WANT_OWNERS) {
     buildOwnersPath(obs, kPluginVersion, req.client_version, path, sizeof(path));
     const Reply r = request(*k, "GET", path, nullptr, 0, deadline, env);
     res.owners_status = r.status;
@@ -571,7 +586,10 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
     }
   }
 
-  if ((req.want & WANT_POLICY) && !res.policy_ok) {
+  if ((req.want & WANT_POLICY) && !res.policy_ok && voided()) {
+    res.policy_status = CTL_ERR_VOIDED;
+    noteVoided();
+  } else if ((req.want & WANT_POLICY) && !res.policy_ok) {
     buildPolicyPath(obs, kPluginVersion, req.client_version, path, sizeof(path));
     const Reply r = request(*k, "GET", path, nullptr, 0, deadline, env);
     res.policy_status = r.status;
@@ -587,7 +605,10 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
                                             res.policy.reading_format);
   res.keys_skipped = !keys_ok && (want_reg || (req.want & WANT_SHARED_KEY));
 
-  if (want_reg && keys_ok) {
+  if (want_reg && keys_ok && voided()) {
+    res.reg_status = CTL_ERR_VOIDED;
+    noteVoided();
+  } else if (want_reg && keys_ok) {
     const Reply r = request(*k, "POST", "/api/guest-keys", req.reg_body, req.reg_body_len,
                             deadline, env);
     res.reg_status = r.status;
@@ -595,7 +616,10 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
     if (r.status == 200) res.reg_body_ok = parseRegistrationReply(s_body, r.len, &alloc);
   }
 
-  if (keys_ok && ((req.want & WANT_SHARED_KEY) || res.reg_status == 404)) {
+  if (keys_ok && ((req.want & WANT_SHARED_KEY) || res.reg_status == 404) && voided()) {
+    res.shared_status = CTL_ERR_VOIDED;
+    noteVoided();
+  } else if (keys_ok && ((req.want & WANT_SHARED_KEY) || res.reg_status == 404)) {
     const Reply r = request(*k, "GET", "/api/shared-guest/key", nullptr, 0, deadline, env);
     res.shared_status = r.status;
     if (r.status == 200) {

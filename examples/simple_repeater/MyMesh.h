@@ -241,6 +241,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 
 #ifdef WITH_REPEATER_POLL
   RepeaterPoller _poller;
+  int16_t _poll_rx_rssi = 0;   // RSSI logRxRaw saw for the packet logRx is about to hand the poller
   bool pollDiscoveryActive() const;
 #endif
 
@@ -560,6 +561,8 @@ public:
   const char* pollFirmwareVersion() override { return FIRMWARE_VERSION; }
   void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) override { self_id.sign(sig, msg, (int)len); }
   bool pollRequestControl(const poll::ControlRequest& req) override { return bridge && bridge->requestPollControl(req); }
+  uint32_t pollControlEpoch() override;
+  void pollInvalidateControl() override;
   bool pollTakeControlResult(poll::ControlResult& out) override { return bridge && bridge->takePollControlResult(out); }
   bool pollRequestClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                         const char* host, uint32_t generation) override {

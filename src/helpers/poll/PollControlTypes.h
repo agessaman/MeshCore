@@ -38,6 +38,7 @@ struct ControlRequest {
   uint8_t  request_capacity;   // 0 accepts no analyzer targets beyond targets[]
   uint8_t  targets[kMaxTargets][kPubKeySize];   // owners entries are read for these only
   uint16_t reg_body_len;           // 0 = nothing to register
+  uint32_t epoch;                  // controlEpoch() when filed; a later bump voids the rest of the session
   char     reg_body[kRegBodyMax];  // built and signed on the loop side
 };
 

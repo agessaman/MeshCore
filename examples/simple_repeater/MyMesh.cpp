@@ -15,6 +15,7 @@
 #endif
 #ifdef WITH_REPEATER_POLL
 #include <helpers/poll/PollPrefsPolicy.h>
+#include <helpers/poll/PollControlClient.h>
 #endif
 #if REPEATER_HISTORY_SLOTS > 0
 #include <helpers/sensors/LPPDataHelpers.h>
@@ -571,6 +572,10 @@ const char *MyMesh::getLogDateTime() {
 }
 
 void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
+#ifdef WITH_REPEATER_POLL
+  // Read right after recvRaw, the same value the MQTT packet feed gets; logRx follows for this packet.
+  _poll_rx_rssi = (int16_t)rssi;
+#endif
 #if MESH_PACKET_LOGGING
   if (Serial.availableForWrite() > 0) {
     Serial.print(getLogDateTime());
@@ -588,9 +593,14 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 #endif
 }
 
+#ifdef WITH_REPEATER_POLL
+uint32_t MyMesh::pollControlEpoch() { return poll::controlEpoch(); }
+void MyMesh::pollInvalidateControl() { poll::invalidateControl(); }
+#endif
+
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 #ifdef WITH_REPEATER_POLL
-  _poller.onRx(pkt, (int16_t)_radio->getLastRSSI());
+  _poller.onRx(pkt, _poll_rx_rssi);
 #endif
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
   // Valid parsed RF packet: the only event the dashboard's window counts.
