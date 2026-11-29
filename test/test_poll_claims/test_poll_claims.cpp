@@ -623,6 +623,32 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   EXPECT_LT(longest, poll::kClaimSigMessageMax);
 }
 
+TEST(PollClaims, PollerStoredUrlStillSignsAndReportsTheHost) {
+  initKeys();
+  // The poller stores claimUrlFor(poll.url) and hands it to both builders as poll_url.
+  char stored[poll::kControlUrlMax];
+  poll::claimUrlFor(stored, sizeof(stored), "https://Live.MeshCore.ca/api");
+  EXPECT_STREQ("https://Live.MeshCore.ca/api", stored);
+  poll::ClaimOptions opts = sigOpts(stored);
+  char msg[poll::kClaimSigMessageMax];
+  EXPECT_LT(0u, poll::buildClaimSigMessage(msg, sizeof(msg), g_observer, kTs, true, opts, nullptr, 0));
+  char buf[1024];
+  const size_t len = poll::buildClaimJson(buf, sizeof(buf), "Cadham Village", g_observer, kTs, kPlugin, "", true,
+                                          nullptr, 0, opts);
+  EXPECT_NE(std::string::npos, std::string(buf, len).find("\"poll_url\": \"live.meshcore.ca\""));
+
+  // A bare host, a bad host or no URL stores nothing, so no claim names an analyzer.
+  for (const char* bad : {"live.meshcore.ca", "https://a|b.example", "", "https://:8080"}) {
+    poll::claimUrlFor(stored, sizeof(stored), bad);
+    EXPECT_STREQ("", stored) << bad;
+  }
+  poll::claimUrlFor(stored, sizeof(stored), nullptr);
+  EXPECT_STREQ("", stored);
+  // A host string is not a URL: the builders refuse it, which is why the poller keeps the URL.
+  EXPECT_EQ(0u, poll::buildClaimSigMessage(msg, sizeof(msg), g_observer, kTs, true, sigOpts("live.meshcore.ca"),
+                                           nullptr, 0));
+}
+
 TEST(PollClaims, ExtendedClaimEndsWithNodeSignature) {
   initKeys();
   uint8_t sig[poll::kClaimSigSize];
