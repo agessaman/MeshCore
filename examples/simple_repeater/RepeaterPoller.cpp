@@ -182,6 +182,7 @@ RepeaterPoller::RepeaterPoller()
       last_scheduled_at_(0), id_retry_ms_(0UL - 60000UL), ntp_seen_(false), save_due_(false), save_safety_(false),
       save_retry_ms_(0), ahead_save_ms_(0), ahead_saved_(false), hold_note_(0), fold_full_logged_(false) {
   memset(&gate_, 0, sizeof(gate_));
+  memset(&auth_, 0, sizeof(auth_));
   memset(stored_, 0, sizeof(stored_));
   memset(meta_, 0, sizeof(meta_));
   memset(states_, 0, sizeof(states_));
@@ -663,6 +664,18 @@ void RepeaterPoller::readSettings() {
   limit_ = (s.limit && s.limit <= poll::kMaxTargets) ? s.limit : poll::kMaxTargets;
   local_count_ = s.count;
   readControlSettings(s);
+  // Any change to what authorized key exchange voids a control request already filed or running.
+  const bool same = auth_.set && auth_.enabled == s.enabled && auth_.consent == s.consent &&
+                    auth_.local == local_ && strncmp(auth_.url, s.url, sizeof(auth_.url)) == 0;
+  if (!same) {
+    if (auth_.set) host_->pollInvalidateControl();
+    auth_.set = true;
+    auth_.enabled = s.enabled;
+    auth_.consent = s.consent;
+    auth_.local = local_;
+    strncpy(auth_.url, s.url, sizeof(auth_.url) - 1);
+    auth_.url[sizeof(auth_.url) - 1] = '\0';
+  }
   if (requests_store_) {
     memcpy(requests_store_->local, s.targets, sizeof(s.targets));
     uint8_t roles[poll::kMaxTargets] = {};
@@ -2355,6 +2368,7 @@ __attribute__((noinline)) void RepeaterPoller::fileControl(uint32_t now, bool re
   copyUrl(req.url, sizeof(req.url));
   strncpy(req.client_version, host_->pollFirmwareVersion(), sizeof(req.client_version) - 1);   // as in the claim's plugin tag
   req.mode = mode_;
+  req.epoch = host_->pollControlEpoch();
   host_->pollNodePub(req.observer_pub);
   ctl_count_ = 0;
   for (uint8_t p = 0; p < local_count_; p++) {
