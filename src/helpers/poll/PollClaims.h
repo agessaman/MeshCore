@@ -91,8 +91,8 @@ struct ClaimOptions {
 };
 
 static const size_t kClaimSigSize = 64;
-// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|" + 8 node ids and commas.
-static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 1 + kMaxTargets * 65 + 1;
+// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|false|false|" + 8 node ids and commas.
+static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 13 + kMaxTargets * 65 + 1;
 
 // The key kind a claim names; a target password wins over the own polling key.
 static inline uint8_t claimKeyFor(const ClaimNode& n) {
@@ -364,11 +364,12 @@ static inline void jsonTimestamp(Out& o, uint32_t epoch) {
 }  // namespace detail
 
 // The bytes a JSON claim's "sig" covers, rebuilt by a verifier from the claim's own fields:
-// corescope-claim/v1|<origin_id lower hex>|<poll_url>|<timestamp>|<node_ids, sorted, comma-joined>
+// corescope-claim/v1|<origin_id lower hex>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
+//   <node_ids, sorted, comma-joined>   (booleans as true/false)
 // Field-based, so it survives a rebroadcaster re-encoding the JSON. Returns 0 with no host.
 static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t observer_pub[kPubKeySize],
-                                          const char* poll_url, uint32_t now_epoch,
-                                          const ClaimNode* nodes, uint8_t count) {
+                                          const char* poll_url, uint32_t now_epoch, bool community,
+                                          bool accepts_requests, const ClaimNode* nodes, uint8_t count) {
   if (!out || cap == 0 || !observer_pub) return 0;
   if (count > kMaxTargets || (count > 0 && !nodes)) return 0;
   char host[kControlUrlMax];
@@ -392,7 +393,8 @@ static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t o
   o.lit(host);
   o.ch('|');
   detail::jsonTimestamp(o, now_epoch);
-  o.ch('|');
+  o.lit(community ? "|true" : "|false");
+  o.lit(accepts_requests ? "|true|" : "|false|");
   for (uint8_t i = 0; i < count; i++) {
     if (i) o.ch(',');
     detail::hex(o, nodes[order[i]].node, kPubKeySize, false);

@@ -2043,7 +2043,7 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   uint8_t claim_sig[poll::kClaimSigSize];
   if (opts.extended && url_host_[0]) {
     // A claim naming the analyzer is always signed; one that fails its own check is not sent.
-    if (!signClaim(json, n ? nodes : nullptr, n, now, claim_sig)) {
+    if (!signClaim(json, opts.accepts_requests, n ? nodes : nullptr, n, now, claim_sig)) {
       poll::claimFailed(claim_, now);
       if (!(ctl_note_ & kNoteClaimUnsigned)) POLL_LOG("claim signature failed its own check; retry in %lus", (unsigned long)poll::kClaimRetrySec);
       ctl_note_ |= kNoteClaimUnsigned;
@@ -2298,15 +2298,18 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
   return req.reg_body_len != 0;
 }
 
-// Binds the claim to this node, the poll.url host, its timestamp and its target list. The message
+// Binds the claim to this node, the poll.url host, its timestamp, its community and request opt-ins
+// and its target list. The message
 // is built in the claim buffer (scratch is the JSON buffer, overwritten by the claim right after).
-__attribute__((noinline)) bool RepeaterPoller::signClaim(char* scratch, const poll::ClaimNode* nodes, uint8_t count,
-                                                         uint32_t now, uint8_t sig[poll::kClaimSigSize]) {
+__attribute__((noinline)) bool RepeaterPoller::signClaim(char* scratch, bool requests_accepted,
+                                                         const poll::ClaimNode* nodes, uint8_t count, uint32_t now,
+                                                         uint8_t sig[poll::kClaimSigSize]) {
   static_assert(poll::kClaimSigMessageMax <= kJsonBufSize, "claim buffer holds the signed message");
   char* msg = scratch;
   uint8_t self_pub[poll::kPubKeySize];
   host_->pollNodePub(self_pub);
-  const size_t mlen = poll::buildClaimSigMessage(msg, poll::kClaimSigMessageMax, self_pub, url_host_, now, nodes, count);
+  const size_t mlen = poll::buildClaimSigMessage(msg, poll::kClaimSigMessageMax, self_pub, url_host_, now, community_,
+                                                 requests_accepted, nodes, count);
   if (mlen == 0) return false;
   host_->pollSignWithNodeKey(sig, (const uint8_t*)msg, mlen);
   mesh::Identity node(self_pub);
