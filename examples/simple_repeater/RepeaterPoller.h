@@ -231,6 +231,8 @@ private:
   uint8_t  run_kind_;
   int8_t   run_idx_;
   bool     run_scheduled_;
+  uint32_t run_epoch_;               // control epoch when the run started
+  uint8_t  run_mode_;                // reading mode when the run started
   bool     run_quick_;
   uint8_t  run_learned_before_;
   poll::PollExchange exchange_;
@@ -345,6 +347,8 @@ private:
   poll::ClaimTiming claim_;
   bool     claim_pending_;
   bool     claim_stale_;             // the pending claim was filed for a poll.url since replaced
+  bool     claim_tried_;             // claim_tried_ms_ is set
+  uint32_t claim_tried_ms_;          // millis() of the last claim attempt; survives a URL reset
   bool     claim_pending_community_;
   bool     claim_pending_listed_;    // the claim in flight names nodes
   uint32_t claim_pending_sig_;
@@ -360,7 +364,8 @@ private:
   uint8_t  acl_pub_[8];              // the key the cached secrets and login state belong to; zero = the stored own key
   uint32_t started_at_;              // first tick with a synced clock
   uint32_t gated_at_;                // last time the gate was seen closed
-  uint32_t url_hash_;                // a new CoreScope starts its state over
+  bool     url_set_;                 // url_ holds the poll.url the analyzer state belongs to
+  char     url_[poll::kControlUrlMax];   // compared whole: a new analyzer starts its state over
   bool     has_url_;
   char     claim_url_[poll::kControlUrlMax];  // poll.url when its host can be claimed, else ""; claims parse it
   bool     local_;                    // poll::localModeActive: no CoreScope, readings on poll.slot
@@ -385,6 +390,7 @@ private:
   uint32_t now_ms_;
   uint16_t policy_covered_;          // slot bits: targets named in the request the policy in use answered
   uint8_t  ctl_note_;                // log-once notes
+  uint8_t  reading_sign_fails_;      // consecutive signing failures of the oldest held reading
   int16_t  rx_rssi_;                 // RSSI of the packet onRx is handling
   struct KeyAuthority {              // what authorized key exchange; any change voids filed sessions
     bool set;

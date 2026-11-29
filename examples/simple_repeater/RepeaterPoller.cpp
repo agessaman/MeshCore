@@ -78,7 +78,6 @@ const uint8_t kNoteClaimsHeld = 8;
 const uint8_t kNoteNoSlot = 16;
 const uint8_t kNoteNoReadingMem = 32;
 const uint8_t kNoteClaimUnsigned = 64;
-const uint8_t kNoteReadingUnsigned = 128;
 
 void wipe(void* p, size_t n) {
   poll::detail::wipe(p, n);
@@ -183,6 +182,11 @@ RepeaterPoller::RepeaterPoller()
       save_retry_ms_(0), ahead_save_ms_(0), ahead_saved_(false), hold_note_(0), fold_full_logged_(false) {
   memset(&gate_, 0, sizeof(gate_));
   memset(&auth_, 0, sizeof(auth_));
+  claim_tried_ = false;
+  claim_tried_ms_ = 0;
+  reading_sign_fails_ = 0;
+  run_epoch_ = 0;
+  run_mode_ = 0;
   memset(stored_, 0, sizeof(stored_));
   memset(meta_, 0, sizeof(meta_));
   memset(states_, 0, sizeof(states_));
@@ -656,7 +660,10 @@ void RepeaterPoller::readSettings() {
   memset(&s, 0, sizeof(s));
   host_->pollReadSettings(s);
   if (s.count > poll::kMaxTargets) s.count = poll::kMaxTargets;
-  if (enabled_ && !s.enabled) dropReadings("polling off");
+  if (enabled_ && !s.enabled) {
+    if (run_kind_ == RUN_EXCHANGE) abortRun("polling off");   // an admin drill still finishes
+    dropReadings("polling off");
+  }
   enabled_ = s.enabled;
   consent_ = s.consent;
   interval_min_ = s.interval_min ? s.interval_min : 60;
@@ -928,6 +935,8 @@ void RepeaterPoller::startPoll(uint8_t idx, bool scheduled) {
   run_kind_ = RUN_EXCHANGE;
   run_idx_ = (int8_t)idx;
   run_scheduled_ = scheduled;
+  run_epoch_ = host_->pollControlEpoch();
+  run_mode_ = mode_;
   run_learned_before_ = t.learned_pw;
   poll_tag_count_ = 0;
   event_count_ = 0;
@@ -1167,6 +1176,13 @@ void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
   const float snr = pkt->getSNR();
   switch (cls) {
     case poll::REPLY_DATA:
+      // Each request tag answers once: a later copy of this reply matches nothing.
+      for (uint8_t k = 0; k < poll_tag_count_; k++) {
+        if (poll_tags_[k] != r.tag) continue;
+        memmove(poll_tags_ + k, poll_tags_ + k + 1, sizeof(poll_tags_[0]) * (size_t)(poll_tag_count_ - k - 1));
+        poll_tag_count_--;
+        break;
+      }
       if (exchange_.result().kind == poll::REQ_STATUS) {
         poll::StatusReading st;
         if (poll::parseStatus(r.data, r.len, &st)) {
@@ -1273,10 +1289,16 @@ void RepeaterPoller::finishRun() {
   }
   if (run_scheduled_) last_scheduled_at_ = now;
   const uint8_t fmt = readingFormat();
+  // A reading belongs to the settings and mode it was polled under; never publish it under others.
+  const bool same_settings = run_epoch_ == host_->pollControlEpoch() && run_mode_ == mode_;
   if ((code == poll::CODE_OK || code == poll::CODE_NO_BATTERY) && rd_full_ && readings_ && fmt != 0 &&
       poll::readingPublishable(fmt, readings_->run)) {
-    poll::readingHoldPut(readings_->hold, readings_->run);
-    POLL_LOG("reading held for publication (%u waiting)", (unsigned)readings_->hold.count);
+    if (same_settings) {
+      poll::readingHoldPut(readings_->hold, readings_->run);
+      POLL_LOG("reading held for publication (%u waiting)", (unsigned)readings_->hold.count);
+    } else {
+      POLL_LOG("reading dropped: poll settings or reading mode changed during the poll");
+    }
   }
 
   char reading[40] = "";
@@ -1684,12 +1706,6 @@ bool RepeaterPoller::enableRemoved(const char* arg, char* reply) {
 
 namespace {
 
-uint32_t fnv(const char* s) {
-  uint32_t h = 2166136261UL;
-  while (*s) h = (h ^ (uint8_t)*s++) * 16777619UL;
-  return h;
-}
-
 void fmtStatus(char* out, size_t cap, bool wanted, int16_t status) {
   if (!wanted) snprintf(out, cap, "-");
   else snprintf(out, cap, "%d", (int)status);
@@ -1721,7 +1737,8 @@ void RepeaterPoller::initControl() {
   memset(acl_pub_, 0, sizeof(acl_pub_));   // the flash record's learned passwords are the own key's
   started_at_ = 0;
   gated_at_ = 0;
-  url_hash_ = 0;
+  url_set_ = false;
+  url_[0] = '\0';
   has_url_ = false;
   claim_url_[0] = '\0';
   local_ = false;
@@ -1752,6 +1769,7 @@ void RepeaterPoller::initControl() {
 
 // What one CoreScope said belongs to it; the plugin starts over when the URL changes.
 void RepeaterPoller::resetCorescope() {
+  if (run_kind_ == RUN_EXCHANGE) abortRun("poll.url changed");   // an admin drill still finishes
   dropRequests();
   poll::policyDefaults(policy_);
   policy_answered_ = false;
@@ -1786,10 +1804,11 @@ void RepeaterPoller::readControlSettings(const PollSettings& s) {
   url_https_ = poll::pollUrlIsHttps(s.url);
   poll::claimUrlFor(claim_url_, sizeof(claim_url_), s.url);
   slot_setting_ = s.slot;
-  const uint32_t h = fnv(s.url);
-  if (h != url_hash_) {
-    if (url_hash_ != 0) resetCorescope();
-    url_hash_ = h;
+  if (!url_set_ || strncmp(url_, s.url, sizeof(url_)) != 0) {
+    if (url_set_) resetCorescope();
+    url_set_ = true;
+    strncpy(url_, s.url, sizeof(url_) - 1);
+    url_[sizeof(url_) - 1] = '\0';
   }
   const bool local = poll::localModeActive(s.enabled, has_url_, s.slot);
   if (local != local_) {
@@ -2000,7 +2019,8 @@ void RepeaterPoller::takeClaim(uint32_t now) {
 __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   if (local_ || claim_pending_ || claim_slot_ == 0) return;   // claims are CoreScope coordination
   const poll::ClaimOptions opts = claimOptions();
-  const bool may_list = poll::claimMayList(key_in_use_, opts.accepts_requests);
+  // With no reading mode, only a retraction may go out: a key a running poll still holds lists nothing.
+  const bool may_list = mode_ != poll::MODE_UNKNOWN && poll::claimMayList(key_in_use_, opts.accepts_requests);
   if (may_list) ctl_note_ &= (uint8_t)~kNoteClaimsHeld;
   else if (!(ctl_note_ & kNoteClaimsHeld)) {
     POLL_LOG("claims held: no polling key in use");
@@ -2048,6 +2068,10 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   const uint32_t sig = poll::claimSignature(n ? nodes : nullptr, n, community_, opts);
   if (!poll::claimDue(claim_, sig, community_, may_list, now)) return;
   if (may_list && n == 0 && !opts.accepts_requests) return;   // nothing to claim, nothing to take back
+  // The 60 s floor on monotonic time too: a clock step or a URL reset cannot make claims faster.
+  if (claim_tried_ && (uint32_t)(millis() - claim_tried_ms_) < poll::kClaimRetrySec * 1000UL) return;
+  claim_tried_ = true;
+  claim_tried_ms_ = millis();
   char* json = jsonBuffer();
   if (!json) {
     poll::claimFailed(claim_, now);
@@ -2228,14 +2252,19 @@ void RepeaterPoller::maybePublishReading(uint32_t now) {
   host_->pollNodePub(self_pub);
   uint8_t sig[poll::kReadingSigSize];
   if (!signReading(json_, fmt, *g, now, sig)) {
-    // Never published unsigned; held and retried like a refused publication.
+    // Never published unsigned. A second failure drops it so it cannot hold up the readings behind it.
+    if (++reading_sign_fails_ >= 2) {
+      POLL_LOG("reading signature failed its own check twice: dropped");
+      poll::readingHoldRemoveAt(readings_->hold, 0);
+      reading_sign_fails_ = 0;
+      return;
+    }
     reading_retry_ = true;
     reading_retry_ms_ = millis();
-    if (!(ctl_note_ & kNoteReadingUnsigned)) POLL_LOG("reading signature failed its own check; retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
-    ctl_note_ |= kNoteReadingUnsigned;
+    POLL_LOG("reading signature failed its own check; retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
     return;
   }
-  ctl_note_ &= (uint8_t)~kNoteReadingUnsigned;
+  reading_sign_fails_ = 0;
   const size_t len = poll::buildReadingJson(json_, kJsonBufSize, fmt, host_->pollNodeName(), self_pub, now,
                                             tag, *g, sig);
   const uint8_t kind = fmt == poll::kReadingV2 ? (uint8_t)MQTT_POLL_READING_TELEMETRY : (uint8_t)MQTT_POLL_READING_BATTERY;
@@ -2501,6 +2530,7 @@ void RepeaterPoller::applyControl(const poll::ControlResult& res, uint32_t now) 
     POLL_LOG("reading mode %s (was %s)", modeName(mode), modeName(mode_));
     mode_ = mode;
     dropReadings("reading mode changed");   // held ones were read for the old envelope
+    if (mode_ == poll::MODE_UNKNOWN && run_kind_ == RUN_EXCHANGE) abortRun("reading mode unknown");
   }
   // Settled only once a policy answer chose a mode; until then every session asks again.
   if (!local_) policy_answered_ = mode_ != poll::MODE_UNKNOWN;
