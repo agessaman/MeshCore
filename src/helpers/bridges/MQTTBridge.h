@@ -526,7 +526,10 @@ private:
   PollSendResult sendPollPublish(PollPublishBox& box);
   static uint8_t takePollPublishResult(PollPublishBox& box);
   static void releasePollPublish(PollPublishBox& box);
-  void finishPollControl(bool started, uint8_t timed_out_want = 0);
+  void finishPollControl(bool started, uint8_t timed_out_want = 0, uint8_t not_started = 0);
+  // TLS broker slots holding a position; *starting counts enabled ones that could still take one (MQTT task).
+  uint8_t tlsSlotsInUse(uint8_t* starting) const;
+  static bool slotConfiguredTls(const MQTTSlot& s);
   void stopPollControl();
 #endif
 

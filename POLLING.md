@@ -167,6 +167,7 @@ Notes:
 | `get poll` | Switch, mode (`local`, `encrypted`, `json`, `telemetry`, `unknown`), slot, requests, targets, key, gate, clock | |
 | `get poll.status [n]` | One line per target, or details of target n (battery, temperature, route, SNR, next poll) | |
 | `get poll.key` | Polling public key | |
+| `get poll.control` | Last analyzer session: registration, policy, owners, session result, claim | |
 
 `get mqtt.status` ends with `, poll: <ok>/<targets>` while polling is on.
 
@@ -184,5 +185,13 @@ Notes:
 ## Builds
 
 Polling is built into repeater observers with PSRAM (`WITH_REPEATER_POLL`). Boards without
-PSRAM opt in with `REPEATER_POLL_WITHOUT_PSRAM`; `REPEATER_POLL_DISABLE` turns it off. Room
-servers aren't supported. Debug builds (`MQTT_DEBUG`) log each step with a `POLL:` prefix.
+PSRAM opt in with `REPEATER_POLL_WITHOUT_PSRAM`; `REPEATER_POLL_DISABLE` turns it off. The
+Heltec V3 repeater observer opts in. Room servers aren't supported. Debug builds
+(`MQTT_DEBUG`) log each step with a `POLL:` prefix.
+
+On a board without PSRAM, an HTTPS analyzer session is not started while more than one TLS
+broker slot (`mqtts://` or `wss://`) is in use: beside two, the handshake left the V3 with
+2-5 KB of heap and cost packet uploads. `get poll.control` then shows `held: >1 TLS slots`
+(also after a 120 s wait for a TLS slot that is still starting), and the node keeps its last
+policy (none at first, so it polls nothing). Local mode and an `http://` poll.url aren't
+affected. Turn one TLS slot off, or switch it to a plain `mqtt://` broker.

@@ -5273,11 +5273,12 @@ uint8_t MQTTBridge::findPollSlotForHosts(const char hosts[][64], uint8_t count, 
   return slot;
 }
 
-void MQTTBridge::finishPollControl(bool started, uint8_t timed_out_want) {
+void MQTTBridge::finishPollControl(bool started, uint8_t timed_out_want, uint8_t not_started) {
   memset(_poll_ctl_box->req.reg_body, 0, sizeof(_poll_ctl_box->req.reg_body));
   poll::ControlResult& r = _poll_ctl_box->res;
   memset(&r, 0, sizeof(r));
   r.started = started;
+  r.not_started = started ? 0 : not_started;
   r.finished_at = (uint32_t)time(nullptr);
   poll::policyDefaults(r.policy);
   // Without an encrypted mode known to the loop the session sent no key request to time out.
@@ -5291,6 +5292,33 @@ void MQTTBridge::finishPollControl(bool started, uint8_t timed_out_want) {
   if (timed_out_want & poll::WANT_REGISTER) r.reg_status = poll::CTL_ERR_TIMEOUT;
   if (timed_out_want & poll::WANT_SHARED_KEY) r.shared_status = poll::CTL_ERR_TIMEOUT;
   _poll_ctl_state.store(poll::CONTROL_DONE, std::memory_order_release);
+}
+
+// The configured transport; a custom slot's broker_uri is built only at its first setup.
+bool MQTTBridge::slotConfiguredTls(const MQTTSlot& s) {
+  if (s.preset) return s.preset->server_url && mqttTransportIsEncrypted(mqttTransportFromUri(s.preset->server_url));
+  if (s.broker_uri[0]) return mqttTransportIsEncrypted(mqttTransportFromUri(s.broker_uri));
+  if (strstr(s.host, "://")) return mqttTransportIsEncrypted(mqttTransportFromUri(s.host));
+  return s.port == 8883 || s.port == 443;
+}
+
+uint8_t MQTTBridge::tlsSlotsInUse(uint8_t* starting) const {
+  uint8_t n = 0;
+  *starting = 0;
+  for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
+    const MQTTSlot& s = _slots[i];
+    // Same two positions activatedSlotCountExcluding() counts.
+    const bool resources = s.client != nullptr &&
+        (clientStateIsLive(s.client_state) || s.client_state == ClientState::Quarantined);
+    const bool held = (s.enabled && s.initial_connect_done) || resources;
+    // A retained client keeps the transport it started with, whatever the slot is set to now.
+    const bool tls = slotConfiguredTls(s) ||
+        (resources && mqttTransportIsEncrypted(s.applied_config.transport));
+    if (!tls) continue;
+    if (held) n++;
+    else if (s.enabled && canActivateSlot(i) && isSlotReady(i)) (*starting)++;
+  }
+  return n;
 }
 
 void MQTTBridge::servicePollControl() {
@@ -5343,6 +5371,21 @@ void MQTTBridge::servicePollControl() {
   }
 
   const bool tls = strncasecmp(_poll_ctl_box->req.url, "https://", 8) == 0;
+#if !defined(BOARD_HAS_PSRAM)
+  // Measured on a Heltec V3: beside two TLS slots the handshake left 2-5 KB of heap
+  // and cost packet uploads. That will not clear by waiting, so refuse at once.
+  uint8_t tls_starting = 0;
+  if (tls) {
+    const uint8_t in_use = tlsSlotsInUse(&tls_starting);
+    if (in_use > poll::kNoPsramTlsSlotsForHttps) {
+      POLL_BRIDGE_LOG("control session not started: %u TLS broker slots in use (no PSRAM, max %u)",
+                      (unsigned)in_use, (unsigned)poll::kNoPsramTlsSlotsForHttps);
+      _poll_ctl_seen_ms = 0;
+      finishPollControl(false, 0, poll::NOT_STARTED_TLS_SLOTS);
+      return;
+    }
+  }
+#endif
   const char* wait = nullptr;
   if (!_network->isConnected()) {
     wait = "link down";
@@ -5350,6 +5393,11 @@ void MQTTBridge::servicePollControl() {
     wait = "clock not synced";
   } else if (s_poll_session_alive.load(std::memory_order_acquire)) {
     wait = "previous session still exiting";
+#if !defined(BOARD_HAS_PSRAM)
+  } else if (tls_starting != 0) {
+    // Slots start one per pass after NTP: count them once they hold their positions.
+    wait = "TLS broker slot still starting";
+#endif
   } else if (tls && (!MQTTConnectionPolicy::bounceHandshakeAllowed(
                          false, now, static_cast<uint32_t>(_last_slot_reconnect_ms)) ||
                      _bounce_waiting_mask != 0)) {
@@ -5360,7 +5408,11 @@ void MQTTBridge::servicePollControl() {
     if ((uint32_t)(now - _poll_ctl_seen_ms) >= POLL_CONTROL_WAIT_MS) {
       POLL_BRIDGE_LOG("control session not started: %s", wait);
       _poll_ctl_seen_ms = 0;
+#if !defined(BOARD_HAS_PSRAM)
+      finishPollControl(false, 0, tls_starting != 0 ? poll::NOT_STARTED_TLS_SLOTS : poll::NOT_STARTED_WAIT);
+#else
       finishPollControl(false);
+#endif
     }
     return;
   }

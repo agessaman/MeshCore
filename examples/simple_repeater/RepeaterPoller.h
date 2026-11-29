@@ -336,7 +336,7 @@ private:
   bool enableRemoved(const char* arg, char* reply);
 
   // CoreScope control
-  enum CtlOutcome : uint8_t { CTL_NEVER = 0, CTL_DONE, CTL_NO_SESSION, CTL_TIMEOUT };
+  enum CtlOutcome : uint8_t { CTL_NEVER = 0, CTL_DONE, CTL_NO_SESSION, CTL_TIMEOUT, CTL_TLS_SLOTS };
 
   poll::Policy policy_;              // in use: the defaults, or the last 200 this boot
   bool     policy_answered_;         // a policy answer this boot chose a reading mode
