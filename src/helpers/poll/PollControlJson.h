@@ -194,6 +194,8 @@ static inline void policyFilter(JsonObject f) {
 static inline bool deserializeObject(JsonDocument& doc, const char* body, size_t len,
                                      JsonDocument& filter) {
   if (!body || len == 0) return false;
+  // A filter that ran out of memory keeps no fields, and an empty policy would read as encrypted mode.
+  if (filter.overflowed()) return false;
   const DeserializationError err =
       deserializeJson(doc, body, len, DeserializationOption::Filter(filter),
                       DeserializationOption::NestingLimit(kControlJsonNesting));

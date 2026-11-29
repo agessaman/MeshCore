@@ -35,6 +35,7 @@ Exit status: 0 valid, 1 invalid, 2 unusable input.
 
 import argparse
 import json
+import math
 import re
 import sys
 from datetime import datetime, timezone
@@ -107,7 +108,7 @@ def check_fields(claim):
         if n["node_id"].lower() in seen:
             return "a node_id is listed twice"
         seen.add(n["node_id"].lower())
-        if n.get("state") not in STATES:
+        if not isinstance(n.get("state"), str) or n["state"] not in STATES:
             return "a node state is missing or unknown"
         if type(n.get("misses")) is not int or not 0 <= n["misses"] <= 255:
             return "a node misses is not an integer 0-255"
@@ -135,6 +136,40 @@ def _int(value):
 
 def _number(value):
     return type(value) in (int, float)
+
+
+def _fixed(value, scale, limit):
+    """True when value is finite, within +-limit, and written at exactly 1/scale precision.
+
+    The signature covers value * scale as an integer, so anything finer would let a relay move the
+    displayed number inside one rounding step without breaking it.
+    """
+    if not _number(value) or not math.isfinite(value) or abs(value) > limit:
+        return False
+    scaled = value * scale
+    return abs(scaled - round(scaled)) < 1e-6
+
+
+def _reject_constant(name):
+    raise ValueError(f"non-finite number {name}")
+
+
+def _no_duplicates(pairs):
+    seen = {}
+    for k, v in pairs:
+        if k in seen:
+            raise ValueError(f"duplicate key {k!r}")
+        seen[k] = v
+    return seen
+
+
+def load_message(text):
+    """Parse a claim or reading strictly: no duplicate keys, no NaN or Infinity.
+
+    Use this (not json.loads) on the wire bytes: a duplicate key could show one value to another
+    parser while the signature is checked against the other.
+    """
+    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
 
 
 def reading_message(msg):
@@ -186,9 +221,9 @@ def check_reading_fields(msg):
             return f"{key} is not an integer"
     if msg["v"] == 1 and "battery_mv" not in r:
         return "a v1 reading has no battery_mv"
-    for key in ("temperature_c", "snr"):
-        if key in r and not _number(r[key]):
-            return f"{key} is not a number"
+    for key, limit in (("temperature_c", 3276.8), ("snr", 30.0)):
+        if key in r and not _fixed(r[key], 10, limit):
+            return f"{key} is not a finite number with one decimal"
     if "packet_hash" in r and (not isinstance(r["packet_hash"], str) or not HEX16.fullmatch(r["packet_hash"])):
         return "packet_hash is not 16 hex digits"
     if "lpp" in r and (not isinstance(r["lpp"], str) or not HEXANY.fullmatch(r["lpp"])):
@@ -200,8 +235,8 @@ def check_reading_fields(msg):
         for k, v in stats.items():
             if k not in STAT_NAMES:
                 return f"unknown stat {k}"
-            if not (_number(v) if k == "last_snr" else _int(v)):
-                return f"stat {k} is not a number"
+            if not (_fixed(v, 100, 8192.0) if k == "last_snr" else _int(v)):
+                return f"stat {k} is not a number at its wire precision"
     return None
 
 
@@ -286,7 +321,7 @@ def main():
                 text = f.read(MAX_INPUT_BYTES + 1)
         if len(text) > MAX_INPUT_BYTES:
             raise ValueError(f"input is over {MAX_INPUT_BYTES} bytes")
-        claim = json.loads(text)
+        claim = load_message(text)
     except (OSError, ValueError, RecursionError, MemoryError) as e:
         print(f"unusable input: {e}", file=sys.stderr)
         return 2

@@ -1531,6 +1531,9 @@ bool RepeaterPoller::nowRefused(uint8_t idx, uint32_t now, char* reply, bool loc
   reply[0] = 0;
   if (store_state_ == poll::STATE_NEWER) {
     strcpy(reply, "Error: poll state is from newer firmware");
+  } else if (!enabled_) {
+    // The key in use is only kept current while polling is on.
+    strcpy(reply, "Error: polling is off (set poll on)");
   } else if (!has_id_) {
     strcpy(reply, "Error: no polling key yet (set poll on)");
   } else if (t.admin_seen) {

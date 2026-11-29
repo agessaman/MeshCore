@@ -9,7 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from verify_poll_claim import ReplayGuard, claim_message, reading_message, verify_claim, verify_message, verify_reading  # noqa: E402
+from verify_poll_claim import (ReplayGuard, claim_message, load_message, reading_message, verify_claim,  # noqa: E402
+                               verify_message, verify_reading)
 
 # Built by buildClaimSigMessage/buildClaimJson and signed with lib/ed25519 on the host.
 FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": true, "request_slots": 3, "max_slots": 6, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "own", "snr": null, "state": "ok", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "password", "snr": null, "requested": true, "state": "login_failed", "misses": 3, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "admin_stop", "misses": 12, "last_attempt": null, "last_ok": null}], "sig": "a120b6accce2ca3cfd0f24af0acbecb8aa7ffdd47e5cc0abf326fedae30d9971bb08eb9e741dc3331faeb9dc0f6603536511334e2aa06cfcb5dfe37a89710809"}""")
@@ -91,6 +92,9 @@ class VerifyPollClaimTest(unittest.TestCase):
         c = copy.deepcopy(FIRMWARE_CLAIM)
         del c["sig"]
         assert verify_claim(c, now=NOW) == "missing sig"
+        c = copy.deepcopy(FIRMWARE_CLAIM)
+        c["nodes"][0]["state"] = ["ok"]
+        assert "state" in verify_claim(c, now=NOW)
 
     def test_malformed_input_is_rejected_not_raised(self):
         bad = [None, [], {"nodes": None}]
@@ -213,6 +217,28 @@ class VerifyPollReadingTest(unittest.TestCase):
         bad.append(c)
         for msg in bad:
             self.assertIsInstance(verify_reading(msg, now=NOW), str, msg)
+
+    def test_values_finer_than_the_signed_precision_are_rejected(self):
+        for field, value in (("temperature_c", 16.51), ("temperature_c", 16.4500001), ("snr", 9.24),
+                             ("snr", 9.1500001), ("snr", 31.0), ("temperature_c", float("inf")),
+                             ("snr", float("nan"))):
+            c = copy.deepcopy(FIRMWARE_TELEMETRY)
+            c["readings"][0][field] = value
+            self.assertIn("one decimal", verify_reading(c, now=NOW), (field, value))
+        for value in (-6.2549, 1.255, float("inf")):
+            c = copy.deepcopy(FIRMWARE_STATUS)
+            c["readings"][0]["stats"]["last_snr"] = value
+            self.assertIn("wire precision", verify_reading(c, now=NOW), value)
+
+    def test_strict_parse_refuses_duplicates_and_non_finite(self):
+        text = json.dumps(FIRMWARE_TELEMETRY)
+        self.assertIsNone(verify_reading(load_message(text), now=NOW))
+        dup = text.replace('"temperature_c":', '"temperature_c": 99.9, "temperature_c":', 1)
+        with self.assertRaises(ValueError):
+            load_message(dup)
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.assertRaises(ValueError):
+                load_message(text.replace('"rssi": -87', '"rssi": ' + literal, 1))
 
     def test_freshness_uses_sampled_at_and_replay_is_per_target(self):
         late = datetime(2025, 11, 28, 16, 0, tzinfo=timezone.utc)

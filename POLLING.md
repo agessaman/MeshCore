@@ -19,9 +19,10 @@ Where readings go depends on whether a polling server (analyzer) is configured, 
 
 The node doesn't pick Beacon or CoreScope itself: the analyzer's policy answer does.
 `reading_format` `json` or `telemetry` means Beacon/JSON; a policy without the field (or with
-`"encrypted"`) means CoreScope/encrypted. Any other `reading_format` value, a 404 or a failed
-fetch never switches a node onto the encrypted path: the node keeps the mode it has, and until a
-policy answer has chosen one (each boot), nothing is registered or polled. Local mode makes no HTTP calls
+`"encrypted"`) means CoreScope/encrypted. A policy with any other `reading_format` value stops
+polling until a later answer names a known one. A 404 or a failed fetch changes nothing: the node
+keeps the mode it has, so neither ever moves it onto the encrypted path. Until a policy answer has
+chosen a mode (each boot), nothing is registered or polled. Local mode makes no HTTP calls
 at all.
 
 ## Local mode: poll your own repeaters, no analyzer
