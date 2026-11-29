@@ -4,17 +4,18 @@
 A JSON-mode claim carries "poll_url" (the host of the node's poll.url) and
 "sig", an Ed25519 signature by the node key (origin_id) over:
 
-    corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<node_ids sorted, comma-joined>
+    corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
+        <request_slots>|<max_slots>|<node_ids sorted, comma-joined>
 
-with the two booleans written as true/false.
+(one line; booleans written as true/false, slot counts as plain integers 0-8).
 
 The message is rebuilt from the claim's fields, so a re-encoded claim still
 verifies. A valid signature proves the node holding origin_id's key named this
 host, time and target list; it does not prove the server accepted the node.
 
-Besides those fields only community and accepts_requests are signed; the rest of
-the envelope (policy_version, request_slots, ...) and per-target status (state,
-snr, misses, ...) are advisory.
+Besides those fields community, accepts_requests, request_slots and max_slots are
+signed; the rest of the envelope (policy_version, poll_interval, ...) and
+per-target status (state, snr, misses, ...) are advisory.
 
 Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [claim.json | -]
 Exit status: 0 valid, 1 invalid, 2 unusable input.
@@ -45,7 +46,8 @@ def claim_message(claim):
     origin = claim["origin_id"].lower()
     nodes = sorted(n["node_id"].lower() for n in claim["nodes"])
     flags = ["true" if claim[k] else "false" for k in ("community", "accepts_requests")]
-    return "|".join([PREFIX, origin, claim["poll_url"], claim["timestamp"], *flags, ",".join(nodes)]).encode()
+    slots = [str(claim[k]) for k in ("request_slots", "max_slots")]
+    return "|".join([PREFIX, origin, claim["poll_url"], claim["timestamp"], *flags, *slots, ",".join(nodes)]).encode()
 
 
 def check_fields(claim):
@@ -60,6 +62,10 @@ def check_fields(claim):
     for field in ("community", "accepts_requests"):
         if not isinstance(claim.get(field), bool):
             return f"{field} is not true or false"
+    for field, low in (("request_slots", 0), ("max_slots", 1)):
+        value = claim.get(field)
+        if type(value) is not int or not low <= value <= MAX_NODES:
+            return f"{field} is not an integer {low}-{MAX_NODES}"
     if not HEX64.fullmatch(claim["origin_id"]):
         return "origin_id is not 64 hex digits"
     if not HEX128.fullmatch(claim["sig"]):

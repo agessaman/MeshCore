@@ -91,8 +91,11 @@ struct ClaimOptions {
 };
 
 static const size_t kClaimSigSize = 64;
-// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|false|false|" + 8 node ids and commas.
-static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 13 + kMaxTargets * 65 + 1;
+// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|false|false|8|8|" + 8 node ids and commas.
+static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 17 + kMaxTargets * 65 + 1;
+
+// request_slots and max_slots as claims carry them, signed or not.
+static inline uint8_t claimSlotCount(uint8_t n) { return n > kMaxTargets ? kMaxTargets : n; }
 
 // The key kind a claim names; a target password wins over the own polling key.
 static inline uint8_t claimKeyFor(const ClaimNode& n) {
@@ -365,15 +368,16 @@ static inline void jsonTimestamp(Out& o, uint32_t epoch) {
 
 // The bytes a JSON claim's "sig" covers, rebuilt by a verifier from the claim's own fields:
 // corescope-claim/v1|<origin_id lower hex>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
-//   <node_ids, sorted, comma-joined>   (booleans as true/false)
-// Field-based, so it survives a rebroadcaster re-encoding the JSON. Returns 0 with no host.
+//   <request_slots>|<max_slots>|<node_ids, sorted, comma-joined>   (booleans as true/false)
+// Field-based, so it survives a rebroadcaster re-encoding the JSON. Takes poll_url, the opt-in and the
+// slot counts from opts, exactly as buildClaimJson writes them. Returns 0 with no host or no max_slots.
 static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t observer_pub[kPubKeySize],
-                                          const char* poll_url, uint32_t now_epoch, bool community,
-                                          bool accepts_requests, const ClaimNode* nodes, uint8_t count) {
-  if (!out || cap == 0 || !observer_pub) return 0;
+                                          uint32_t now_epoch, bool community, const ClaimOptions& opts,
+                                          const ClaimNode* nodes, uint8_t count) {
+  if (!out || cap == 0 || !observer_pub || opts.max_slots == 0) return 0;
   if (count > kMaxTargets || (count > 0 && !nodes)) return 0;
   char host[kControlUrlMax];
-  if (claimUrlHost(host, sizeof(host), poll_url) == 0) return 0;
+  if (claimUrlHost(host, sizeof(host), opts.poll_url) == 0) return 0;
   uint8_t order[kMaxTargets];
   for (uint8_t i = 0; i < count; i++) order[i] = i;
   // Byte order equals lowercase-hex string order.
@@ -394,7 +398,11 @@ static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t o
   o.ch('|');
   detail::jsonTimestamp(o, now_epoch);
   o.lit(community ? "|true" : "|false");
-  o.lit(accepts_requests ? "|true|" : "|false|");
+  o.lit(opts.accepts_requests ? "|true|" : "|false|");
+  detail::writeUint(o, claimSlotCount(opts.request_slots));
+  o.ch('|');
+  detail::writeUint(o, claimSlotCount(opts.max_slots));
+  o.ch('|');
   for (uint8_t i = 0; i < count; i++) {
     if (i) o.ch(',');
     detail::hex(o, nodes[order[i]].node, kPubKeySize, false);
@@ -426,10 +434,10 @@ static inline size_t buildClaimJson(char* out, size_t cap, const char* origin,
   if (opts.extended) {
     o.lit(opts.accepts_requests ? ", \"accepts_requests\": true" : ", \"accepts_requests\": false");
     o.lit(", \"request_slots\": ");
-    detail::writeUint(o, opts.request_slots > kMaxTargets ? kMaxTargets : opts.request_slots);
+    detail::writeUint(o, claimSlotCount(opts.request_slots));
     if (opts.max_slots) {
       o.lit(", \"max_slots\": ");
-      detail::writeUint(o, opts.max_slots > kMaxTargets ? kMaxTargets : opts.max_slots);
+      detail::writeUint(o, claimSlotCount(opts.max_slots));
     }
     if (opts.poll_interval_min) {
       o.lit(", \"poll_interval\": ");

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_poll_claim import ReplayGuard, claim_message, verify_claim  # noqa: E402
 
 # Built by buildClaimSigMessage/buildClaimJson and signed with lib/ed25519 on the host.
-FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": false, "request_slots": 0, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}], "sig": "482022b47c5d02f53b1e22b69e545e6ae8bc8f3c50227cdff4a225a6cf3b700c2391507cc92283f7bee040d5a6e9be61d6fbd6d81179c8f9f35333e7e5ca2703"}""")
+FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": true, "request_slots": 3, "max_slots": 6, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "pending", "misses": 0, "last_attempt": null, "last_ok": null}], "sig": "5211e956c74b0638ffcafdeb771f25fb1a911847ccc0697a42b2f2e4c85a2b4b5fd762dbb165e4c80890f65cfcdf9338159d8780ba6a7271e2caab3bea291704"}""")
 NOW = datetime(2025, 11, 28, 14, 30, tzinfo=timezone.utc)
 
 
@@ -37,6 +37,21 @@ class VerifyPollClaimTest(unittest.TestCase):
             assert verify_claim(c, now=NOW) == "signature does not match"
             c[field] = 1
             assert verify_claim(c, now=NOW) == f"{field} is not true or false"
+        for field in ("request_slots", "max_slots"):
+            c = copy.deepcopy(FIRMWARE_CLAIM)
+            c[field] = c[field] - 1
+            assert verify_claim(c, now=NOW) == "signature does not match"
+            for bad in (9, True, "3", 3.0, None):
+                c[field] = bad
+                assert "is not an integer" in verify_claim(c, now=NOW), (field, bad)
+        c = copy.deepcopy(FIRMWARE_CLAIM)
+        c["max_slots"] = 0
+        assert "is not an integer" in verify_claim(c, now=NOW)
+        # Advisory fields can change without breaking the signature.
+        c = copy.deepcopy(FIRMWARE_CLAIM)
+        c["poll_interval"] = 999
+        c["policy_version"] = "other"
+        assert verify_claim(c, now=NOW) is None
         for field, value in (("poll_url", "dev.meshcore.ca"), ("timestamp", "2025-11-28T14:26:41.000000+00:00")):
             c = copy.deepcopy(FIRMWARE_CLAIM)
             c[field] = value
