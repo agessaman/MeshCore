@@ -5334,6 +5334,14 @@ void MQTTBridge::servicePollControl() {
   }
   if (_poll_ctl_seen_ms == 0) _poll_ctl_seen_ms = now ? now : 1;
 
+  // Filed before the poll settings changed: retire it now instead of letting it wait out the guards.
+  if (_poll_ctl_box->req.epoch != poll::controlEpoch()) {
+    POLL_BRIDGE_LOG("control session not started: poll settings changed");
+    _poll_ctl_seen_ms = 0;
+    finishPollControl(false);
+    return;
+  }
+
   const bool tls = strncasecmp(_poll_ctl_box->req.url, "https://", 8) == 0;
   const char* wait = nullptr;
   if (!_network->isConnected()) {

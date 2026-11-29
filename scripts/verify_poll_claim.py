@@ -37,6 +37,7 @@ import argparse
 import json
 import math
 import re
+from decimal import Decimal
 import sys
 from datetime import datetime, timezone
 
@@ -142,16 +143,26 @@ def _fixed(value, scale, limit):
     """True when value is finite, within +-limit, and written at exactly 1/scale precision.
 
     The signature covers value * scale as an integer, so anything finer would let a relay move the
-    displayed number inside one rounding step without breaking it.
+    displayed number inside one rounding step without breaking it. The check is exact: the float's
+    shortest decimal form times scale must be a whole number.
     """
-    if not _number(value) or not math.isfinite(value) or abs(value) > limit:
+    if type(value) is int:
+        return abs(value) <= limit
+    if type(value) is not float or not math.isfinite(value) or abs(value) > limit:
         return False
-    scaled = value * scale
-    return abs(scaled - round(scaled)) < 1e-6
+    scaled = Decimal(repr(value)) * scale
+    return scaled == scaled.to_integral_value()
 
 
 def _reject_constant(name):
     raise ValueError(f"non-finite number {name}")
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"number out of range {text}")
+    return value
 
 
 def _no_duplicates(pairs):
@@ -169,7 +180,15 @@ def load_message(text):
     Use this (not json.loads) on the wire bytes: a duplicate key could show one value to another
     parser while the signature is checked against the other.
     """
-    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
+    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant,
+                      parse_float=_finite_float)
+
+
+def _parsed(msg):
+    """Wire text (str or bytes) goes through load_message; an already parsed dict is used as given."""
+    if isinstance(msg, (str, bytes, bytearray)):
+        return load_message(msg)
+    return msg
 
 
 def reading_message(msg):
@@ -274,7 +293,15 @@ def verify_reading(msg, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
 
 
 def verify_message(msg, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
-    """A reading if it carries "readings", else a claim."""
+    """A reading if it carries "readings", else a claim.
+
+    Pass the wire text (str or bytes) so it is parsed strictly; a dict from json.loads has already
+    lost duplicate keys, which another parser may read differently.
+    """
+    try:
+        msg = _parsed(msg)
+    except (ValueError, RecursionError) as e:
+        return f"unusable input: {e}"
     if isinstance(msg, dict) and "readings" in msg:
         return verify_reading(msg, max_age, now, max_skew)
     return verify_claim(msg, host, max_age, now, max_skew)
