@@ -139,6 +139,18 @@ static inline size_t claimUrlHost(char* out, size_t cap, const char* url) {
   return n;
 }
 
+// What a poller keeps for ClaimOptions::poll_url: the URL itself when its host can be claimed, else "".
+// The claim builders parse the URL, so a stored bare host would make every signed claim fail.
+static inline void claimUrlFor(char* out, size_t cap, const char* url) {
+  if (!out || cap == 0) return;
+  char host[kControlUrlMax];
+  if (!url || claimUrlHost(host, sizeof(host), url) == 0 || strlen(url) >= cap) {
+    out[0] = '\0';
+    return;
+  }
+  memcpy(out, url, strlen(url) + 1);
+}
+
 static const uint32_t kClaimEverySec = 30UL * 60UL;
 static const uint32_t kClaimRetrySec = 60;
 

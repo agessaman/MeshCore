@@ -359,7 +359,7 @@ private:
   uint32_t gated_at_;                // last time the gate was seen closed
   uint32_t url_hash_;                // a new CoreScope starts its state over
   bool     has_url_;
-  char     url_host_[poll::kControlUrlMax];   // poll.url's host, reported as the claim's poll_url
+  char     claim_url_[poll::kControlUrlMax];  // poll.url when its host can be claimed, else ""; claims parse it
   bool     local_;                    // poll::localModeActive: no CoreScope, readings on poll.slot
   bool     community_;
   uint8_t  slot_setting_;            // poll.slot as the operator set it, 0 = unset
