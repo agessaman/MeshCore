@@ -242,6 +242,7 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
 
   r.has_rssi = true;
   r.rssi = -32768;
+  r.snr_x4 = -120;  // -30.0 dB, the widest SNR a reading prints
   // Every stat at its widest printed value.
   poll::StatusReading& st = r.status;
   st.tx_queue = st.err_events = st.direct_dups = st.flood_dups = 65535;
@@ -258,7 +259,7 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
   const size_t len = poll::buildReadingJson(buf.data(), poll::kReadingJsonMax, poll::kReadingV2,
                                             origin, g_origin_pub, kNowTs, plugin, r, sig);
   ASSERT_GT(len, 0u);
-  EXPECT_EQ(1655u, len);
+  EXPECT_EQ(1657u, len);
   EXPECT_LT(len + 1, (size_t)poll::kReadingJsonMax);
   EXPECT_EQ('\0', buf[len]);
   // One byte short of room for the payload and its terminator is refused whole.

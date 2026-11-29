@@ -22,7 +22,7 @@ static const uint8_t kReadingV2 = 2;
 
 static const uint8_t kReadingLppMax = 160;
 static const uint8_t kReadingHashSize = 8;
-static const uint16_t kReadingJsonMax = 1664;  // worst case 1655: v2 status, widest stats, rssi, sig, escaped origin
+static const uint16_t kReadingJsonMax = 1664;  // worst case 1657: v2 status, widest stats and snr, rssi, sig, escaped origin
 static const size_t kReadingSigSize = 64;
 static const uint8_t kReadingHoldMax = kMaxTargets;
 

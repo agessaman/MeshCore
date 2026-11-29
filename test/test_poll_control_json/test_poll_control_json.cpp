@@ -874,3 +874,34 @@ int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+namespace {
+// Fails its first `failures` allocations, then behaves.
+struct FlakyAllocator : ArduinoJson::Allocator {
+  int failures;
+  explicit FlakyAllocator(int f) : failures(f) {}
+  void* allocate(size_t n) override {
+    if (failures > 0) {
+      failures--;
+      return nullptr;
+    }
+    return malloc(n);
+  }
+  void deallocate(void* p) override { free(p); }
+  void* reallocate(void* p, size_t n) override { return realloc(p, n); }
+};
+}  // namespace
+
+TEST(PollControlJson, OutOfMemoryNeverReadsAsEncrypted) {
+  // A policy that names a JSON mode must never parse as one without the field.
+  const char* body = "{\"reading_format\":\"telemetry\",\"paused\":true}";
+  for (int f = 0; f < 12; f++) {
+    FlakyAllocator alloc(f);
+    poll::Policy p;
+    const bool ok = poll::parsePolicyReply(body, strlen(body), p, &alloc);
+    if (ok) {
+      EXPECT_EQ(poll::READING_TELEMETRY, p.reading_format) << f;
+      EXPECT_TRUE(p.paused) << f;
+    }
+  }
+}
