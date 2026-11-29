@@ -33,9 +33,11 @@ Where readings go depends on whether a polling server (analyzer) is configured, 
 | **Beacon** (JSON) | `poll.url` = a Beacon analyzer | The node, which publishes decoded readings | Claims and readings over MQTT, HTTP policy/owners calls. The polling key never leaves the node |
 | **CoreScope** (encrypted) | `poll.url` = a CoreScope instance, `poll.consent yes` | CoreScope, from the overheard encrypted reply | Claims over MQTT, and the polling **private key** registered with CoreScope (renewed every 6 h) |
 
-The node doesn't pick Beacon or CoreScope itself: the analyzer's policy answer does
-(`reading_format` set means Beacon/JSON, absent or a 404 means CoreScope/encrypted). Until the
-first policy answer of a boot, nothing is registered or polled. Local mode makes no HTTP calls
+The node doesn't pick Beacon or CoreScope itself: the analyzer's policy answer does.
+`reading_format` `json` or `telemetry` means Beacon/JSON; a policy without the field (or with
+`"encrypted"`) means CoreScope/encrypted. Any other `reading_format` value, a 404 or a failed
+fetch never switches a node onto the encrypted path: the node keeps the mode it has, and until a
+policy answer has chosen one (each boot), nothing is registered or polled. Local mode makes no HTTP calls
 at all.
 
 ## Local mode: poll your own repeaters, no analyzer

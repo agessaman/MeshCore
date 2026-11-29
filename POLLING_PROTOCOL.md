@@ -35,10 +35,10 @@ The mode decides where a reading goes. The node picks it from `poll.url` and the
 | **Local** | `poll.url` blank, `poll.slot` set | Node publishes `v:2` on `…/telemetry` to the operator's slot | Never leaves the node | None |
 | **JSON** (`json`) | Policy 200 with `"reading_format":"json"` | Node publishes `v:1` on `…/battery` | Never leaves the node | owners, policy |
 | **JSON** (`telemetry`) | Policy 200 with `"reading_format":"telemetry"` | Node publishes `v:2` on `…/telemetry` | Never leaves the node | owners, policy |
-| **Encrypted** | Policy 200 without `reading_format` (or an unknown value), or policy 404 | Not published. The analyzer decrypts the target's reply from the packet feed | Uploaded (with `poll.consent yes`) or the analyzer's shared key | owners, policy, guest-keys, shared key |
-| *Unknown* | No policy answer yet this boot | Nothing polled, nothing registered | – | owners, policy |
+| **Encrypted** | Policy 200 without `reading_format`, or with `"reading_format":"encrypted"` | Not published. The analyzer decrypts the target's reply from the packet feed | Uploaded (with `poll.consent yes`) or the analyzer's shared key | owners, policy, guest-keys, shared key |
+| *Unknown* | No policy 200 yet this boot, or a policy 200 whose `reading_format` is any other value (including `null`) | Nothing polled, nothing registered | – | owners, policy |
 
-A failed policy fetch keeps the mode in force. Leaving a JSON mode for encrypted voids any earlier registration, so the key is registered again before use.
+Only a policy 200 changes the mode. A 404 or a failed fetch keeps the mode in force, so a proxy error can never move a node onto the key-upload path; a node with no mode yet keeps asking every 600 s. Leaving a JSON mode for encrypted voids any earlier registration, so the key is registered again before use.
 
 ---
 
@@ -154,10 +154,10 @@ Role mapping: community off or no entry → poller. `excluded`/`paused`/`disable
 | `version_ok` | – | If present, overrides the comparison (anything but literal `false` = ok) |
 | `excluded_nodes` | [] | Up to 16 kept, the node's own targets first |
 | `node_windows` | {} | Up to 8 kept, each clamped like `direct_s` |
-| `reading_format` | – | `"json"` or `"telemetry"` selects a JSON mode (§1.1) |
+| `reading_format` | absent = encrypted | `"json"` / `"telemetry"` select a JSON mode, `"encrypted"` the encrypted mode; any other value stops polling (§1.1) |
 | `mqtt_hosts` | [] | Up to 4 broker hostnames; picks the claim/reading slot when `poll.slot` is 0 (§6.1) |
 
-Only a 200 replaces the policy in use. A 404 selects encrypted mode and keeps whatever policy and gate were in use (the defaults if none was ever fetched); a failure keeps the last copy and its switches. If a policy was fetched once, the latest attempt failed (not 200 or 404), and the copy is over 6 h old, all windows double. If `excluded_nodes` overflowed, a target that was not among the configured targets when the policy was read is treated as excluded. If `node_windows` overflowed, such a target keeps its window if one was kept, else gets the maximum (86400 s, doubled when stale).
+Only a 200 replaces the policy in use. A 404 keeps whatever policy, gate and reading mode were in use (the default policy if none was ever fetched, and no mode, so no polling, if none was chosen); a failure keeps the last copy and its switches. If a policy was fetched once, the latest attempt failed (not 200 or 404), and the copy is over 6 h old, all windows double. If `excluded_nodes` overflowed, a target that was not among the configured targets when the policy was read is treated as excluded. If `node_windows` overflowed, such a target keeps its window if one was kept, else gets the maximum (86400 s, doubled when stale).
 
 ### 4.4 Registration (encrypted mode)
 
@@ -333,6 +333,7 @@ The firmware follows the plugin's guest-key path unless listed here. "Plugin" re
 | Area | Plugin | Firmware |
 |---|---|---|
 | Control cadence | Policy every 600 s, plus a refresh before choosing a poll if older than 60 s; owners every 600 s, invalidated after a claim | One session per 600 s at most, only when something depends on it; owners and policy in one connection, policy skipped when owners embeds it |
+| Policy 404 | "No polling policy": defaults apply and polling continues | Defaults apply, but the reading mode is unchanged; a node with no mode polls nothing until a policy 200 chooses one |
 | HTTP identity | `observer` and `plugin_version` | Same, plus `client=meshcore.observer_fw&client_version=<firmware>`; `User-Agent: meshcore-observer/0.11.1` |
 | Version gate | Compares the plugin's own version | Always presents and compares `0.11.1`, whatever the firmware release |
 | MQTT connection | Separate short connection per message, own client id; waits for the PUBACK | The slot's existing session; counts a message as sent once queued |

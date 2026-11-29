@@ -251,8 +251,13 @@ TEST(PollRegistration, ModeFollowsTheLatestPolicyAnswer) {
   EXPECT_EQ(MODE_JSON, modeAfterPolicy(MODE_UNKNOWN, true, 200, READING_JSON));
   EXPECT_EQ(MODE_TELEMETRY, modeAfterPolicy(MODE_ENCRYPTED, true, 200, READING_TELEMETRY));
   EXPECT_EQ(MODE_ENCRYPTED, modeAfterPolicy(MODE_JSON, true, 200, READING_ENCRYPTED));  // field dropped
-  EXPECT_EQ(MODE_ENCRYPTED, modeAfterPolicy(MODE_UNKNOWN, false, 404, READING_ENCRYPTED));
-  EXPECT_EQ(MODE_ENCRYPTED, modeAfterPolicy(MODE_JSON, false, 404, READING_JSON));
+  // An unknown format stops polling, whatever the mode was.
+  EXPECT_EQ(MODE_UNKNOWN, modeAfterPolicy(MODE_JSON, true, 200, READING_UNRECOGNIZED));
+  EXPECT_EQ(MODE_UNKNOWN, modeAfterPolicy(MODE_ENCRYPTED, true, 200, READING_UNRECOGNIZED));
+  // A 404 is never a reason to start uploading keys: it keeps the mode in force.
+  EXPECT_EQ(MODE_UNKNOWN, modeAfterPolicy(MODE_UNKNOWN, false, 404, READING_ENCRYPTED));
+  EXPECT_EQ(MODE_JSON, modeAfterPolicy(MODE_JSON, false, 404, READING_JSON));
+  EXPECT_EQ(MODE_ENCRYPTED, modeAfterPolicy(MODE_ENCRYPTED, false, 404, READING_ENCRYPTED));
   // A failed fetch keeps whatever was selected, unknown included.
   EXPECT_EQ(MODE_UNKNOWN, modeAfterPolicy(MODE_UNKNOWN, false, 503, READING_ENCRYPTED));
   EXPECT_EQ(MODE_JSON, modeAfterPolicy(MODE_JSON, false, -2, READING_ENCRYPTED));

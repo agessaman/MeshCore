@@ -250,7 +250,9 @@ TEST(PollControlPlan, TheSessionExchangesKeysOnlyAfterAnEncryptedAnswer) {
   // This session's own answer decides.
   EXPECT_TRUE(sessionExchangesKeys(MODE_UNKNOWN, true, 200, READING_ENCRYPTED));
   EXPECT_TRUE(sessionExchangesKeys(MODE_JSON, true, 200, READING_ENCRYPTED));
-  EXPECT_TRUE(sessionExchangesKeys(MODE_UNKNOWN, false, 404, READING_ENCRYPTED));
+  EXPECT_FALSE(sessionExchangesKeys(MODE_UNKNOWN, false, 404, READING_ENCRYPTED));   // a 404 chooses nothing
+  EXPECT_FALSE(sessionExchangesKeys(MODE_JSON, false, 404, READING_ENCRYPTED));
+  EXPECT_FALSE(sessionExchangesKeys(MODE_ENCRYPTED, true, 200, READING_UNRECOGNIZED));
   EXPECT_FALSE(sessionExchangesKeys(MODE_ENCRYPTED, true, 200, READING_JSON));
   EXPECT_FALSE(sessionExchangesKeys(MODE_UNKNOWN, true, 200, READING_TELEMETRY));
   // Without one, the mode the loop sent.
