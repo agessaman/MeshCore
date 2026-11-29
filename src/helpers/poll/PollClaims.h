@@ -91,8 +91,9 @@ struct ClaimOptions {
 };
 
 static const size_t kClaimSigSize = 64;
-// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|false|false|8|8|" + 8 node ids and commas.
-static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 17 + kMaxTargets * 65 + 1;
+// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|false|false|8|8|" + 8 targets of
+// "<node_id>:login_failed:255:1" and commas.
+static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 17 + kMaxTargets * (64 + 19 + 1) + 1;
 
 // request_slots and max_slots as claims carry them, signed or not.
 static inline uint8_t claimSlotCount(uint8_t n) { return n > kMaxTargets ? kMaxTargets : n; }
@@ -368,7 +369,8 @@ static inline void jsonTimestamp(Out& o, uint32_t epoch) {
 
 // The bytes a JSON claim's "sig" covers, rebuilt by a verifier from the claim's own fields:
 // corescope-claim/v1|<origin_id lower hex>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
-//   <request_slots>|<max_slots>|<node_ids, sorted, comma-joined>   (booleans as true/false)
+//   <request_slots>|<max_slots>|<targets, sorted by node_id, comma-joined>   (booleans as true/false)
+// where each target is <node_id lower hex>:<state>:<misses>:<1 if requested, else 0>.
 // Field-based, so it survives a rebroadcaster re-encoding the JSON. Takes poll_url, the opt-in and the
 // slot counts from opts, exactly as buildClaimJson writes them. Returns 0 with no host or no max_slots.
 static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t observer_pub[kPubKeySize],
@@ -405,7 +407,13 @@ static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t o
   o.ch('|');
   for (uint8_t i = 0; i < count; i++) {
     if (i) o.ch(',');
-    detail::hex(o, nodes[order[i]].node, kPubKeySize, false);
+    const ClaimNode& n = nodes[order[i]];
+    detail::hex(o, n.node, kPubKeySize, false);
+    o.ch(':');
+    o.lit(claimStateName(n.state));
+    o.ch(':');
+    detail::writeUint(o, n.misses);
+    o.lit(n.requested ? ":1" : ":0");
   }
   return o.ok ? o.len : 0;
 }

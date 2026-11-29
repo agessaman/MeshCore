@@ -553,7 +553,7 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
                      "|live.meshcore.ca|2023-11-14T22:13:20.000000+00:00|true|false|3|5|";
   std::string a, b, c;
   for (int i = 0; i < 32; i++) { a += "0a"; b += "ab"; c += "cd"; }
-  want += a + "," + b + "," + c;
+  want += a + ":pending:0:0," + b + ":pending:0:0," + c + ":pending:0:0";
   ASSERT_EQ(want.size(), len);
   EXPECT_EQ(want, std::string(msg, len));
 
@@ -575,6 +575,24 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   size_t l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, false, base, nodes, 3);
   EXPECT_NE(std::string(msg, len), std::string(msg2, l2));
 
+  // Each signed per-target field changes the message, and its values are written as the JSON writes them.
+  for (int field = 0; field < 3; field++) {
+    poll::ClaimNode changed[3] = {nodes[0], nodes[1], nodes[2]};
+    if (field == 0) changed[1].state = poll::CLAIM_STATE_ADMIN_STOP;
+    if (field == 1) changed[1].misses = 3;
+    if (field == 2) changed[1].requested = true;
+    const size_t lc = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, base, changed, 3);
+    ASSERT_LT(0u, lc);
+    EXPECT_NE(std::string(msg, len), std::string(msg2, lc));
+  }
+  poll::ClaimNode one = nodes[0];
+  one.state = poll::CLAIM_STATE_LOGIN_FAILED;
+  one.misses = 12;
+  one.requested = true;
+  l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, base, &one, 1);
+  const std::string signed_one(msg2, l2);
+  EXPECT_EQ(c + ":login_failed:12:1", signed_one.substr(signed_one.rfind('|') + 1));
+
   // Slot counts are clamped as the JSON writes them.
   l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true,
                                   sigOpts("https://live.meshcore.ca", true, 200, 200), nodes, 3);
@@ -592,7 +610,12 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
 
   // The longest host and a full target list fit the declared maximum.
   poll::ClaimNode full[poll::kMaxTargets];
-  for (uint8_t i = 0; i < poll::kMaxTargets; i++) full[i] = makeNode((uint8_t)(0xf0 + i), 0, false, 0, false, 0);
+  for (uint8_t i = 0; i < poll::kMaxTargets; i++) {
+    full[i] = makeNode((uint8_t)(0xf0 + i), 0, false, 0, false, 0);
+    full[i].state = poll::CLAIM_STATE_LOGIN_FAILED;
+    full[i].misses = 255;
+    full[i].requested = true;
+  }
   const std::string url = "http://" + std::string(poll::kControlUrlMax - 1 - 7, 'h');
   const size_t longest = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, 4294967295u, false,
                                                     sigOpts(url.c_str(), false, 8, 8), full, poll::kMaxTargets);

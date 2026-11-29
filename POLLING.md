@@ -113,12 +113,13 @@ Notes:
   `poll_url` (the host of `poll.url`, e.g. `live.meshcore.ca`; left out when the host has a
   character outside `a-z 0-9 . - : [ ]`). Such a claim always carries
   `sig`, an Ed25519 signature by the node key (`origin_id`) over
-  `corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<node_ids sorted, comma-joined>`
-  (booleans as `true`/`false`, slot counts as integers).
+  `corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<targets>`
+  (booleans as `true`/`false`, slot counts as integers), where `<targets>` is each target as
+  `<node_id>:<state>:<misses>:<1 if requested, else 0>`, sorted by node_id and comma-joined.
   The message is rebuilt from the claim's fields, so re-encoded claims still verify; a valid
   signature proves the node named that analyzer, not that the analyzer accepted the node.
-  Only `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`,
-  `max_slots` and the target IDs are signed; other fields are advisory.
+  Signed: `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`,
+  `max_slots`, and each target's `node_id`, `state`, `misses` and `requested`. Other fields are advisory.
   `scripts/verify_poll_claim.py` is a reference verifier.
 
 ## Safety rules (all modes)
