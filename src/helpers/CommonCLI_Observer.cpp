@@ -35,8 +35,10 @@
 #include "MQTTNeighborsPolicy.h"  // mqtt.neighbors auto/on/off and per-preset opt-in
 #include "poll/PollPrefsPolicy.h"
 #include "poll/PollWipe.h"
-#if defined(POLL_TEST_CONTROL_CLI)
+#if defined(WITH_REPEATER_POLL)
 #include "poll/PollControlClient.h"
+#endif
+#if defined(POLL_TEST_CONTROL_CLI)
 #include <esp_heap_caps.h>
 #endif
 #include "MQTTPacketFilter.h"
@@ -1272,7 +1274,23 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
       sprintf(reply, "OK - alert.interval %d min", mins);
     }
   } else {
+#if defined(WITH_REPEATER_POLL)
+    // What authorizes key exchange, before the command: a change voids every control session at once,
+    // before the command is acknowledged, not at the poller's next tick.
+    const bool was_enabled = _mqtt_prefs.poll_enabled != 0;
+    const bool was_consent = _mqtt_prefs.poll_consent != 0;
+    const uint8_t was_slot = _mqtt_prefs.poll_slot;
+    char was_url[sizeof(_mqtt_prefs.poll_url)];
+    memcpy(was_url, _mqtt_prefs.poll_url, sizeof(was_url));
+#endif
     const PollSetResult poll_set = applyPollSet(&_mqtt_prefs, _callbacks, config, reply);
+#if defined(WITH_REPEATER_POLL)
+    if (poll_set == PollSetResult::Changed &&
+        (was_enabled != (_mqtt_prefs.poll_enabled != 0) || was_consent != (_mqtt_prefs.poll_consent != 0) ||
+         was_slot != _mqtt_prefs.poll_slot || memcmp(was_url, _mqtt_prefs.poll_url, sizeof(was_url)) != 0)) {
+      poll::invalidateControl();
+    }
+#endif
     if (poll_set == PollSetResult::NotMine) {
       handled = false;
     } else if (poll_set == PollSetResult::Changed && !persistObserverPrefs(reply)) {
@@ -1338,6 +1356,7 @@ static bool benchPollControlGet(const char* config, const MQTTPrefs* prefs,
       return true;
     }
     strncpy(req->url, prefs->poll_url, sizeof(req->url) - 1);
+    req->epoch = poll::controlEpoch();
     memcpy(req->observer_pub, self_pub, poll::kPubKeySize);
     req->want = poll::WANT_OWNERS | poll::WANT_POLICY | poll::WANT_SHARED_KEY;
     for (int i = 0; i < (int)(sizeof(prefs->poll_targets) / sizeof(prefs->poll_targets[0])) &&

@@ -185,6 +185,11 @@ RepeaterPoller::RepeaterPoller()
   claim_tried_ = false;
   claim_tried_ms_ = 0;
   reading_sign_fails_ = 0;
+  memset(reading_sign_node_, 0, sizeof(reading_sign_node_));
+  reading_sign_sampled_ = 0;
+  ctl_epoch_ = 0;
+  claim_last_extended_ = false;
+  claim_pending_extended_ = false;
   run_epoch_ = 0;
   run_mode_ = 0;
   memset(stored_, 0, sizeof(stored_));
@@ -491,6 +496,14 @@ void RepeaterPoller::logRequestDelta() {
 }
 
 void RepeaterPoller::clearSlot(uint8_t idx) {
+  if (run_idx_ == (int8_t)idx && run_kind_ == RUN_DRILL) {
+    // The admin removal finishes even for a dropped target (its password is already gone with the
+    // request); endRun clears the slot once it is done, as for a removed configured target.
+    meta_[idx].orphan = true;
+    if (readings_) poll::readingHoldDrop(readings_->hold, meta_[idx].pub);
+    detachSlot(idx);
+    return;
+  }
   if (run_idx_ == (int8_t)idx) abortRun("requested target dropped");
   if (readings_) poll::readingHoldDrop(readings_->hold, meta_[idx].pub);
   foldSlots();
@@ -1779,6 +1792,7 @@ void RepeaterPoller::resetCorescope() {
   owners_ok_at_ = 0;
   memset(&claim_, 0, sizeof(claim_));
   claim_sent_at_ = 0;
+  claim_last_extended_ = false;
   claim_stale_ = claim_pending_;   // its result belongs to the old server
   memset(&reg_, 0, sizeof(reg_));
   has_shared_ = false;
@@ -1998,6 +2012,7 @@ void RepeaterPoller::takeClaim(uint32_t now) {
   }
   if (r == poll::CLAIM_PUBLISHED) {
     poll::claimSent(claim_, claim_pending_sig_, claim_pending_community_, claim_pending_listed_, now);
+    claim_last_extended_ = claim_pending_extended_;
     claim_sent_at_ = now;
     POLL_LOG("claim published to slot %u%s", (unsigned)claim_slot_, claim_pending_community_ ? "" : " (community off)");
   } else if (poll::publishAttemptFailed(r)) {
@@ -2018,9 +2033,15 @@ void RepeaterPoller::takeClaim(uint32_t now) {
 // list is withheld, and one empty claim takes back a list already published this boot.
 __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   if (local_ || claim_pending_ || claim_slot_ == 0) return;   // claims are CoreScope coordination
-  const poll::ClaimOptions opts = claimOptions();
+  poll::ClaimOptions opts = claimOptions();
   // With no reading mode, only a retraction may go out: a key a running poll still holds lists nothing.
   const bool may_list = mode_ != poll::MODE_UNKNOWN && poll::claimMayList(key_in_use_, opts.accepts_requests);
+  // A retraction goes out in the form the list went out in, so a receiver that checks signatures takes it.
+  if (!may_list && claim_last_extended_ && !opts.extended) {
+    opts.extended = true;
+    opts.accepts_requests = false;
+    opts.request_slots = 0;
+  }
   if (may_list) ctl_note_ &= (uint8_t)~kNoteClaimsHeld;
   else if (!(ctl_note_ & kNoteClaimsHeld)) {
     POLL_LOG("claims held: no polling key in use");
@@ -2066,6 +2087,10 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
     }
   }
   const uint32_t sig = poll::claimSignature(n ? nodes : nullptr, n, community_, opts);
+  // A clock stepped backward leaves stamps in the future that would hold claims back until it caught up;
+  // the monotonic floor below still keeps them 60 s apart.
+  if (claim_.tried_at > now) claim_.tried_at = now > poll::kClaimRetrySec ? now - poll::kClaimRetrySec : 0;
+  if (claim_.sent_at > now) claim_.sent_at = now > poll::kClaimEverySec ? now - poll::kClaimEverySec : 0;
   if (!poll::claimDue(claim_, sig, community_, may_list, now)) return;
   if (may_list && n == 0 && !opts.accepts_requests) return;   // nothing to claim, nothing to take back
   // The 60 s floor on monotonic time too: a clock step or a URL reset cannot make claims faster.
@@ -2116,6 +2141,7 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   claim_pending_sig_ = sig;
   claim_pending_community_ = community_;
   claim_pending_listed_ = may_list;
+  claim_pending_extended_ = signed_opts.extended;
   claim_filed_ms_ = millis();
   if (n == 0) {
     POLL_LOG("claim filed: empty, no polling key in use, community %s, %u bytes", community_ ? "on" : "off",
@@ -2252,7 +2278,13 @@ void RepeaterPoller::maybePublishReading(uint32_t now) {
   host_->pollNodePub(self_pub);
   uint8_t sig[poll::kReadingSigSize];
   if (!signReading(json_, fmt, *g, now, sig)) {
-    // Never published unsigned. A second failure drops it so it cannot hold up the readings behind it.
+    // Never published unsigned. A second failure of the same reading drops it so it cannot hold up the
+    // readings behind it; a different reading at the head starts its own count.
+    if (memcmp(reading_sign_node_, g->node, sizeof(reading_sign_node_)) != 0 || reading_sign_sampled_ != g->sampled_at) {
+      memcpy(reading_sign_node_, g->node, sizeof(reading_sign_node_));
+      reading_sign_sampled_ = g->sampled_at;
+      reading_sign_fails_ = 0;
+    }
     if (++reading_sign_fails_ >= 2) {
       POLL_LOG("reading signature failed its own check twice: dropped");
       poll::readingHoldRemoveAt(readings_->hold, 0);
@@ -2434,6 +2466,7 @@ __attribute__((noinline)) void RepeaterPoller::fileControl(uint32_t now, bool re
   ctl_pending_ = true;
   ctl_ever_ = true;
   ctl_want_ = req.want;
+  ctl_epoch_ = req.epoch;
   ctl_filed_ms_ = millis();
   POLL_LOG("CoreScope session filed:%s%s%s%s", (req.want & poll::WANT_OWNERS) ? " owners" : "",
            (req.want & poll::WANT_POLICY) ? " policy" : "", (req.want & poll::WANT_REGISTER) ? " register" : "",
@@ -2477,6 +2510,11 @@ void RepeaterPoller::applyControl(const poll::ControlResult& res, uint32_t now) 
   const uint8_t want = ctl_want_;
   if (want == 0) {
     POLL_LOG("dropped a CoreScope answer for the previous URL");
+    return;
+  }
+  // Nothing from a session filed under other poll settings is applied: no key, policy or registration.
+  if (ctl_epoch_ != host_->pollControlEpoch()) {
+    POLL_LOG("dropped a CoreScope answer filed before the poll settings changed");
     return;
   }
   if (!res.started) {

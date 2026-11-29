@@ -230,6 +230,25 @@ class VerifyPollReadingTest(unittest.TestCase):
             c["readings"][0]["stats"]["last_snr"] = value
             self.assertIn("wire precision", verify_reading(c, now=NOW), value)
 
+    def test_precision_is_exact_and_large_numbers_do_not_crash(self):
+        for field, value in (("snr", 9.2000001), ("temperature_c", 16.500000001), ("snr", 10 ** 400),
+                             ("temperature_c", -(10 ** 30))):
+            c = copy.deepcopy(FIRMWARE_TELEMETRY)
+            c["readings"][0][field] = value
+            self.assertIn("one decimal", verify_reading(c, now=NOW), (field, value))
+        # Integral values written without a fraction are still exact.
+        c = copy.deepcopy(FIRMWARE_TELEMETRY)
+        c["readings"][0]["temperature_c"] = 16.5
+        self.assertIsNone(verify_reading(c, now=NOW))
+
+    def test_wire_text_is_parsed_strictly(self):
+        text = json.dumps(FIRMWARE_TELEMETRY)
+        self.assertIsNone(verify_message(text, now=NOW))
+        self.assertIsNone(verify_message(text.encode(), now=NOW))
+        dup = text.replace('"snr":', '"snr": 1.0, "snr":', 1)
+        self.assertIn("unusable input", verify_message(dup, now=NOW))
+        self.assertIn("unusable input", verify_message(text.replace('"rssi": -87', '"rssi": 1e400', 1), now=NOW))
+
     def test_strict_parse_refuses_duplicates_and_non_finite(self):
         text = json.dumps(FIRMWARE_TELEMETRY)
         self.assertIsNone(verify_reading(load_message(text), now=NOW))

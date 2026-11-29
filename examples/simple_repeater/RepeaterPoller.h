@@ -391,6 +391,11 @@ private:
   uint16_t policy_covered_;          // slot bits: targets named in the request the policy in use answered
   uint8_t  ctl_note_;                // log-once notes
   uint8_t  reading_sign_fails_;      // consecutive signing failures of the oldest held reading
+  uint8_t  reading_sign_node_[4];    // which reading reading_sign_fails_ counts for: target and sample time
+  uint32_t reading_sign_sampled_;
+  uint32_t ctl_epoch_;               // control epoch the pending session was filed under
+  bool     claim_last_extended_;     // the last published claim was the extended, signed kind
+  bool     claim_pending_extended_;
   int16_t  rx_rssi_;                 // RSSI of the packet onRx is handling
   struct KeyAuthority {              // what authorized key exchange; any change voids filed sessions
     bool set;

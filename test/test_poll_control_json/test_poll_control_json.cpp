@@ -895,11 +895,37 @@ struct FlakyAllocator : ArduinoJson::Allocator {
 TEST(PollControlJson, OutOfMemoryNeverReadsAsEncrypted) {
   // A policy that names a JSON mode must never parse as one without the field.
   const char* body = "{\"reading_format\":\"telemetry\",\"paused\":true}";
-  for (int f = 0; f < 12; f++) {
+  {
+    // The allocator itself works: with no failures the policy parses in full.
+    FlakyAllocator alloc(0);
+    poll::Policy p;
+    ASSERT_TRUE(poll::parsePolicyReply(body, strlen(body), p, &alloc));
+    EXPECT_EQ(poll::READING_TELEMETRY, p.reading_format);
+  }
+  for (int f = 1; f < 12; f++) {
     FlakyAllocator alloc(f);
     poll::Policy p;
     const bool ok = poll::parsePolicyReply(body, strlen(body), p, &alloc);
     if (ok) {
+      EXPECT_EQ(poll::READING_TELEMETRY, p.reading_format) << f;
+      EXPECT_TRUE(p.paused) << f;
+    }
+  }
+
+  // The same for a policy embedded in an owners answer.
+  const std::string owners = "{\"nodes\":{},\"policy\":{\"reading_format\":\"telemetry\",\"paused\":true}}";
+  uint8_t targets[poll::kMaxTargets][poll::kPubKeySize] = {};
+  for (int f = 0; f < 16; f++) {
+    FlakyAllocator alloc(f);
+    poll::OwnerEntry out[poll::kMaxTargets];
+    poll::Policy p;
+    bool nodes_ok = false, has_policy = false;
+    const bool ok = poll::parseOwnersReply(owners.data(), owners.size(), targets, 0, out, &nodes_ok, &p,
+                                           &has_policy, &alloc);
+    if (f == 0) {
+      ASSERT_TRUE(ok && has_policy);
+    }
+    if (ok && has_policy) {
       EXPECT_EQ(poll::READING_TELEMETRY, p.reading_format) << f;
       EXPECT_TRUE(p.paused) << f;
     }

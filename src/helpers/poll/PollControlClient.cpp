@@ -110,6 +110,7 @@ struct Conn {
   Client* c = nullptr;
   bool reusable = false;   // the last reply left the connection open and framed
   int16_t failed = 0;      // a connect or handshake failed; the session makes no more
+  uint32_t epoch = 0;      // the control epoch the session was filed under
   uint8_t rbuf[256];
   size_t rpos = 0;
   size_t rlen = 0;
@@ -407,6 +408,9 @@ void logRequest(const char* method, const char* path, int16_t status, size_t len
   (void)method; (void)shown; (void)status; (void)len; (void)ms;
 }
 
+// The settings that authorized this session have changed since it was filed.
+bool epochMoved(const Conn& k) { return controlEpoch() != k.epoch; }
+
 Reply request(Conn& k, const char* method, const char* path, const char* body, size_t body_len,
               uint32_t session_deadline, const ControlEnv& env) {
   Reply out = {0, 0, false};
@@ -438,6 +442,12 @@ Reply request(Conn& k, const char* method, const char* path, const char* body, s
       out.status = readFailure(ready);
       break;
     }
+    // Checked again after every wait that can take seconds (connect, TLS), and right before each write:
+    // nothing is sent once the settings that authorized the session have changed.
+    if (epochMoved(k)) {
+      out.status = CTL_ERR_VOIDED;
+      break;
+    }
     const bool reused = k.reusable && k.c && k.c->connected();
     if (!reused) {
       const int16_t c = connectConn(k, session_deadline, env);
@@ -449,8 +459,18 @@ Reply request(Conn& k, const char* method, const char* path, const char* body, s
     }
     k.reusable = false;
     k.rpos = k.rlen = 0;
+    if (epochMoved(k)) {
+      k.close();
+      out.status = CTL_ERR_VOIDED;
+      break;
+    }
     int sent = writeBytes(k, head, n, session_deadline, env);
     if (sent == 1 && body) {
+      if (epochMoved(k)) {
+        k.close();   // the header went out without its body; the server gets nothing usable
+        out.status = CTL_ERR_VOIDED;
+        break;
+      }
       sent = writeBytes(k, body, body_len, session_deadline, env);
     }
     if (sent != 1) {
@@ -549,6 +569,7 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
     return;
   }
   k->tls_ready = env.tls_bundle_ready;
+  k->epoch = req.epoch;
 
   WipingAllocator alloc;
   char obs[2 * kPubKeySize + 1];
