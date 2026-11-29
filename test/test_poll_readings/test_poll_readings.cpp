@@ -240,15 +240,102 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
   memset(plugin, 0xFF, sizeof(plugin) - 1);
   plugin[sizeof(plugin) - 1] = '\0';
 
+  r.has_rssi = true;
+  r.rssi = -32768;
+  // Every stat at its widest printed value.
+  poll::StatusReading& st = r.status;
+  st.tx_queue = st.err_events = st.direct_dups = st.flood_dups = 65535;
+  st.noise_floor = st.last_rssi = st.last_snr_x4 = -32768;
+  st.uptime_secs = st.packets_recv = st.packets_sent = st.tx_air_secs = st.sent_flood = st.sent_direct =
+      st.recv_flood = st.recv_direct = st.rx_air_secs = st.recv_errors = 4294967295u;
+  r.status_len = 56;
+  r.battery_mv = 65535;
+  r.tag = 4294967295u;
+  uint8_t sig[poll::kReadingSigSize];
+  memset(sig, 0xEE, sizeof(sig));
+
   std::vector<char> buf(poll::kReadingJsonMax + 8, 'X');
   const size_t len = poll::buildReadingJson(buf.data(), poll::kReadingJsonMax, poll::kReadingV2,
-                                            origin, g_origin_pub, kNowTs, plugin, r);
+                                            origin, g_origin_pub, kNowTs, plugin, r, sig);
   ASSERT_GT(len, 0u);
+  EXPECT_EQ(1655u, len);
   EXPECT_LT(len + 1, (size_t)poll::kReadingJsonMax);
   EXPECT_EQ('\0', buf[len]);
   // One byte short of room for the payload and its terminator is refused whole.
   EXPECT_EQ(0u, poll::buildReadingJson(buf.data(), len, poll::kReadingV2, origin, g_origin_pub,
-                                       kNowTs, plugin, r));
+                                       kNowTs, plugin, r, sig));
+
+  // The signed message of the same worst case fits its buffer too.
+  std::vector<char> msg(poll::kReadingSigMessageMax, 'X');
+  const size_t mlen = poll::buildReadingSigMessage(msg.data(), msg.size(), poll::kReadingV2, g_origin_pub, kNowTs, r);
+  EXPECT_GT(mlen, 0u);
+  EXPECT_LT(mlen, poll::kReadingSigMessageMax);
+}
+
+TEST(PollReadings, RssiFollowsSnrAndSigEndsTheEnvelope) {
+  initKeys();
+  const uint8_t data[8] = {1, 116, 0x01, 0x8A, 1, 103, 0x00, 0xA5};
+  poll::Reading r = telemetryReading(data, sizeof(data), 0x33);
+  r.has_snr = true;
+  r.snr_x4 = 37;  // 9.25 dB prints as 9.2
+  r.has_rssi = true;
+  r.rssi = -87;
+  uint8_t sig[poll::kReadingSigSize];
+  for (size_t i = 0; i < sizeof(sig); i++) sig[i] = (uint8_t)i;
+  std::string sig_hex;
+  static const char kHex[] = "0123456789abcdef";
+  for (uint8_t b : sig) { sig_hex += kHex[b >> 4]; sig_hex += kHex[b & 15]; }
+  char buf[1024];
+  const size_t len = poll::buildReadingJson(buf, sizeof(buf), poll::kReadingV2, "Cadham Village", g_origin_pub,
+                                            kNowTs, kPlugin, r, sig);
+  const std::string expected =
+      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":16.5,"lpp":"0174018a016700a5"}],"sig":")json" +
+      sig_hex + "\"}";
+  ASSERT_EQ(expected.size(), len);
+  EXPECT_EQ(expected, std::string(buf, len));
+}
+
+TEST(PollReadings, SignedMessageUsesTheIntegersTheJsonCarries) {
+  initKeys();
+  const uint8_t data[8] = {1, 116, 0x01, 0x8A, 1, 103, 0x00, 0xA5};
+  poll::Reading r = telemetryReading(data, sizeof(data), 0x33);
+  r.has_snr = true;
+  r.snr_x4 = 37;
+  r.has_rssi = true;
+  r.rssi = -87;
+  r.has_tag = true;
+  r.tag = 1794484800u;
+  r.has_hash = true;
+  for (uint8_t i = 0; i < poll::kReadingHashSize; i++) r.hash[i] = (uint8_t)(0x01 + i * 0x22);
+  char msg[poll::kReadingSigMessageMax];
+  size_t len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
+  const std::string origin = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+  const std::string node(64, '3');
+  EXPECT_EQ("corescope-reading/v1|2|" + origin + "|2023-11-14T22:13:23.000000+00:00|" + node +
+                "|telemetry|2023-11-14T22:13:20.000000+00:00|3940|165|92|-87|0|1794484800|0123456789abcdef|"
+                "0174018a016700a5|",
+            std::string(msg, len));
+
+  // Version 1 writes the battery even without a voltage (as 0), and never carries lpp.
+  r.has_battery = false;
+  len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV1, g_origin_pub, kNowTs, r);
+  EXPECT_NE(std::string::npos, std::string(msg, len).find("|telemetry|2023-11-14T22:13:20.000000+00:00|0|165|"));
+  EXPECT_EQ('|', msg[len - 2]);  // empty lpp, then empty stats
+  // Version 2 leaves an absent battery empty.
+  len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
+  EXPECT_NE(std::string::npos, std::string(msg, len).find("2023-11-14T22:13:20.000000+00:00||165|"));
+
+  // A status reading signs its stats by name, last_snr in hundredths.
+  const poll::Reading st = fullStatusReading(0x22);
+  len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, st);
+  const std::string m(msg, len);
+  EXPECT_NE(std::string::npos, m.find("|status|"));
+  EXPECT_EQ("direct_dups=36,err_events=2,flood_dups=56298,last_rssi=-114,last_snr=125,noise_floor=-116,"
+            "packets_recv=81234,packets_sent=20276,recv_direct=5012,recv_errors=28074,recv_flood=76198,"
+            "rx_air_secs=73835,sent_direct=1065,sent_flood=19211,tx_air_secs=18301,tx_queue=0,uptime_secs=788089",
+            m.substr(m.rfind('|') + 1));
+  EXPECT_EQ(0u, poll::buildReadingSigMessage(msg, sizeof(msg), 0, g_origin_pub, kNowTs, st));
+  EXPECT_EQ(0u, poll::buildReadingSigMessage(msg, 40, poll::kReadingV2, g_origin_pub, kNowTs, st));
 }
 
 TEST(PollReadings, PublishablePerFormat) {

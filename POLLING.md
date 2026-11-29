@@ -54,8 +54,9 @@ One reading per message, published as JSON:
 {"v":2,"origin":"My Observer","origin_id":"AB12…","timestamp":"2026-11-22T18:04:11.000000+00:00",
  "plugin":"meshcore.observer_fw/v1.18.0.9",
  "readings":[{"node_id":"c8c8c858…","battery_mv":4226,"source":"poll","reply_hops":0,
-   "method":"telemetry","sampled_at":"2026-11-22T18:04:09.000000+00:00","snr":9.2,"temperature_c":21.5,
-   "lpp":"0174107e…","tag":1763834649,"packet_hash":"9F3C…"}]}
+   "method":"telemetry","sampled_at":"2026-11-22T18:04:09.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":21.5,
+   "lpp":"0174107e…","tag":1763834649,"packet_hash":"9F3C…"}],
+ "sig":"5b1e…"}
 ```
 
 - `node_id` is the target repeater's public key; `origin`/`origin_id` are the observer's name
@@ -65,6 +66,9 @@ One reading per message, published as JSON:
   status fields instead of `lpp`).
 - A repeater answering a guest sends only base telemetry. Other sensors appear only if the
   repeater's owner gives the polling key a higher role (`setperm <polling key> 1`).
+- `snr` and `rssi` are measured on the reply packet. `sig` is the node key's signature over the
+  reading's fields, so an analyzer can check the reading came from this node; see
+  [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md) §6.3.
 - Local and Beacon (`reading_format:"telemetry"`) use this envelope, `v:2`. Beacon's
   `reading_format:"json"` publishes the older `v:1` envelope on `…/battery`.
 

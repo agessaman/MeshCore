@@ -78,6 +78,7 @@ const uint8_t kNoteClaimsHeld = 8;
 const uint8_t kNoteNoSlot = 16;
 const uint8_t kNoteNoReadingMem = 32;
 const uint8_t kNoteClaimUnsigned = 64;
+const uint8_t kNoteReadingUnsigned = 128;
 
 void wipe(void* p, size_t n) {
   poll::detail::wipe(p, n);
@@ -1127,8 +1128,9 @@ void RepeaterPoller::onTxFail(const mesh::Packet* pkt) {
   pushEvent(poll::EV_TX_FAILED, false);
 }
 
-void RepeaterPoller::onRx(const mesh::Packet* pkt) {
+void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
   if (run_kind_ == RUN_NONE || !has_id_ || !pkt) return;
+  rx_rssi_ = rssi;
   const uint8_t idx = (uint8_t)run_idx_;
   const uint8_t type = pkt->getPayloadType();
   if (!poll::isCandidateReply(type, pkt->payload, pkt->payload_len, pollKey().pub_key[0], meta_[idx].pub[0])) return;
@@ -1728,6 +1730,7 @@ void RepeaterPoller::initControl() {
   memset(now_pfx_, 0, sizeof(now_pfx_));
   now_ms_ = 0;
   ctl_note_ = 0;
+  rx_rssi_ = 0;
   key_note_ = 0;
 }
 
@@ -2130,6 +2133,8 @@ void RepeaterPoller::fillReading(const mesh::Packet* pkt, const poll::Reply& r, 
   g.sampled_at = host_->pollNow();
   g.has_snr = true;
   g.snr_x4 = poll::clampSnrX4((int32_t)lroundf(pkt->getSNR() * 4.0f));
+  g.has_rssi = true;
+  g.rssi = rx_rssi_;
   g.has_tag = true;
   g.tag = r.tag;
   g.has_hash = true;
@@ -2205,8 +2210,18 @@ void RepeaterPoller::maybePublishReading(uint32_t now) {
   uint8_t self_pub[poll::kPubKeySize];
   snprintf(tag, sizeof(tag), "meshcore.observer_fw/%s", host_->pollFirmwareVersion());
   host_->pollNodePub(self_pub);
+  uint8_t sig[poll::kReadingSigSize];
+  if (!signReading(json_, fmt, *g, now, sig)) {
+    // Never published unsigned; held and retried like a refused publication.
+    reading_retry_ = true;
+    reading_retry_ms_ = millis();
+    if (!(ctl_note_ & kNoteReadingUnsigned)) POLL_LOG("reading signature failed its own check; retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
+    ctl_note_ |= kNoteReadingUnsigned;
+    return;
+  }
+  ctl_note_ &= (uint8_t)~kNoteReadingUnsigned;
   const size_t len = poll::buildReadingJson(json_, kJsonBufSize, fmt, host_->pollNodeName(), self_pub, now,
-                                            tag, *g);
+                                            tag, *g, sig);
   const uint8_t kind = fmt == poll::kReadingV2 ? (uint8_t)MQTT_POLL_READING_TELEMETRY : (uint8_t)MQTT_POLL_READING_BATTERY;
   if (len == 0) {
     POLL_LOG("reading not built (too long): dropped");
@@ -2296,6 +2311,20 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
                                                            poll_id_.pub_key, keys, PRV_KEY_SIZE, now, sig);
   wipe(keys, sizeof(keys));
   return req.reg_body_len != 0;
+}
+
+// Signs the reading's fields with the node key; the message is built in the JSON buffer, which the
+// reading then overwrites.
+__attribute__((noinline)) bool RepeaterPoller::signReading(char* scratch, uint8_t format, const poll::Reading& r,
+                                                           uint32_t now, uint8_t sig[poll::kReadingSigSize]) {
+  static_assert(poll::kReadingSigMessageMax <= kJsonBufSize, "reading buffer holds the signed message");
+  uint8_t self_pub[poll::kPubKeySize];
+  host_->pollNodePub(self_pub);
+  const size_t mlen = poll::buildReadingSigMessage(scratch, poll::kReadingSigMessageMax, format, self_pub, now, r);
+  if (mlen == 0) return false;
+  host_->pollSignWithNodeKey(sig, (const uint8_t*)scratch, mlen);
+  mesh::Identity node(self_pub);
+  return node.verify(sig, (const uint8_t*)scratch, (int)mlen);
 }
 
 // Binds the claim to this node, the poll.url host, its timestamp, its community and request opt-ins,

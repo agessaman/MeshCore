@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the node signature on an observer firmware poll claim.
+"""Verify the node signature on an observer firmware poll claim or reading.
 
 A JSON-mode claim carries "poll_url" (the host of the node's poll.url) and
 "sig", an Ed25519 signature by the node key (origin_id) over:
@@ -18,7 +18,18 @@ Signed per target: node_id, state, misses, requested. Advisory (a relay can
 change them): the rest of the envelope (policy_version, poll_interval, ...) and
 the rest of each target (reply_hops, via, key, snr, last_attempt, last_ok).
 
-Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [claim.json | -]
+A reading (a message with "readings", published on .../battery or
+.../telemetry) carries "sig" over:
+
+    corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id lower>|<method>|<sampled_at>|
+        <battery_mv>|<temperature_c x10>|<snr x10>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|
+        <lpp lower>|<stats>
+
+(one line), each part "" when the field is absent, and <stats> the status stats as
+"name=value" sorted by name, comma-joined, last_snr x100. Every reading field is
+signed except origin, plugin and source.
+
+Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [message.json | -]
 Exit status: 0 valid, 1 invalid, 2 unusable input.
 """
 
@@ -32,6 +43,12 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 PREFIX = "corescope-claim/v1"
+READING_PREFIX = "corescope-reading/v1"
+HEX16 = re.compile(r"[0-9a-fA-F]{16}")
+HEXANY = re.compile(r"(?:[0-9a-fA-F]{2})*")
+STAT_NAMES = {"uptime_secs", "noise_floor", "last_rssi", "last_snr", "tx_queue", "packets_recv",
+              "packets_sent", "recv_flood", "recv_direct", "sent_flood", "sent_direct", "tx_air_secs",
+              "rx_air_secs", "flood_dups", "direct_dups", "recv_errors", "err_events"}
 MAX_NODES = 8
 MAX_AGE_S = 3600
 MAX_SKEW_S = 300
@@ -109,22 +126,123 @@ def verify_claim(claim, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKE
         return reason
     if host is not None and claim["poll_url"] != host.lower():
         return f"poll_url {claim['poll_url']!r} is not {host.lower()!r}"
-    key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(claim["origin_id"]))
+    return _check_sig_and_age(claim, claim_message(claim), claim["timestamp"], max_age, now, max_skew, "claim")
+
+
+def _int(value):
+    return type(value) is int
+
+
+def _number(value):
+    return type(value) in (int, float)
+
+
+def reading_message(msg):
+    """The signed bytes of a reading; call only on one check_reading_fields() accepted."""
+    r = msg["readings"][0]
+
+    def opt(key, scale=None):
+        if key not in r:
+            return ""
+        return str(round(r[key] * scale)) if scale else str(r[key])
+
+    stats = ""
+    if "stats" in r:
+        stats = ",".join(f"{k}={round(v * 100) if k == 'last_snr' else v}" for k, v in sorted(r["stats"].items()))
+    parts = [READING_PREFIX, str(msg["v"]), msg["origin_id"].lower(), msg["timestamp"], r["node_id"].lower(),
+             r["method"], r["sampled_at"], opt("battery_mv"), opt("temperature_c", 10), opt("snr", 10),
+             opt("rssi"), str(r["reply_hops"]), opt("tag"), r.get("packet_hash", "").lower(),
+             r.get("lpp", "").lower(), stats]
+    return "|".join(parts).encode()
+
+
+def check_reading_fields(msg):
+    """Return None when every signed reading field has its exact wire shape, else the reason."""
+    if msg.get("v") not in (1, 2) or type(msg.get("v")) is not int:
+        return "v is not 1 or 2"
+    for field in ("origin_id", "timestamp", "sig"):
+        if not isinstance(msg.get(field), str):
+            return f"missing {field}"
+    if not HEX64.fullmatch(msg["origin_id"]):
+        return "origin_id is not 64 hex digits"
+    if not HEX128.fullmatch(msg["sig"]):
+        return "sig is not 128 hex digits"
+    if not TIMESTAMP.fullmatch(msg["timestamp"]):
+        return "timestamp is not YYYY-MM-DDTHH:MM:SS.ffffff+00:00"
+    readings = msg.get("readings")
+    if not isinstance(readings, list) or len(readings) != 1 or not isinstance(readings[0], dict):
+        return "readings is not a list of exactly one object"
+    r = readings[0]
+    if not isinstance(r.get("node_id"), str) or not HEX64.fullmatch(r["node_id"]):
+        return "node_id is not 64 hex digits"
+    if r.get("method") not in ("status", "telemetry"):
+        return "method is not status or telemetry"
+    if not isinstance(r.get("sampled_at"), str) or not TIMESTAMP.fullmatch(r["sampled_at"]):
+        return "sampled_at is not YYYY-MM-DDTHH:MM:SS.ffffff+00:00"
+    if not _int(r.get("reply_hops")) or r["reply_hops"] < 0:
+        return "reply_hops is not a non-negative integer"
+    for key in ("battery_mv", "rssi", "tag"):
+        if key in r and not _int(r[key]):
+            return f"{key} is not an integer"
+    if msg["v"] == 1 and "battery_mv" not in r:
+        return "a v1 reading has no battery_mv"
+    for key in ("temperature_c", "snr"):
+        if key in r and not _number(r[key]):
+            return f"{key} is not a number"
+    if "packet_hash" in r and (not isinstance(r["packet_hash"], str) or not HEX16.fullmatch(r["packet_hash"])):
+        return "packet_hash is not 16 hex digits"
+    if "lpp" in r and (not isinstance(r["lpp"], str) or not HEXANY.fullmatch(r["lpp"])):
+        return "lpp is not hex"
+    if "stats" in r:
+        stats = r["stats"]
+        if not isinstance(stats, dict):
+            return "stats is not an object"
+        for k, v in stats.items():
+            if k not in STAT_NAMES:
+                return f"unknown stat {k}"
+            if not (_number(v) if k == "last_snr" else _int(v)):
+                return f"stat {k} is not a number"
+    return None
+
+
+def _check_sig_and_age(msg, message, stamp, max_age, now, max_skew, what):
+    key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(msg["origin_id"]))
     try:
-        key.verify(bytes.fromhex(claim["sig"]), claim_message(claim))
+        key.verify(bytes.fromhex(msg["sig"]), message)
     except InvalidSignature:
         return "signature does not match"
     if max_age is not None:
         try:
-            ts = datetime.fromisoformat(claim["timestamp"])
+            ts = datetime.fromisoformat(stamp)
         except ValueError:
             return "timestamp is not a valid date"
         age = ((now or datetime.now(timezone.utc)) - ts).total_seconds()
         if age > max_age:
-            return f"claim is {int(age)} s old"
+            return f"{what} is {int(age)} s old"
         if age < -max_skew:
-            return f"claim is {int(-age)} s in the future"
+            return f"{what} is {int(-age)} s in the future"
     return None
+
+
+def verify_reading(msg, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
+    """Return None when the reading verifies, else the reason it does not.
+
+    Freshness is judged on sampled_at, when the reply arrived; a held reading can be published later.
+    """
+    if not isinstance(msg, dict):
+        return "message is not a JSON object"
+    reason = check_reading_fields(msg)
+    if reason:
+        return reason
+    return _check_sig_and_age(msg, reading_message(msg), msg["readings"][0]["sampled_at"], max_age, now,
+                              max_skew, "reading")
+
+
+def verify_message(msg, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
+    """A reading if it carries "readings", else a claim."""
+    if isinstance(msg, dict) and "readings" in msg:
+        return verify_reading(msg, max_age, now, max_skew)
+    return verify_claim(msg, host, max_age, now, max_skew)
 
 
 class ReplayGuard:
@@ -133,14 +251,23 @@ class ReplayGuard:
     def __init__(self):
         self._newest = {}
 
-    def check(self, claim):
-        """Call after verify_claim() accepted the claim. Return None to accept, else the reason."""
-        origin = claim["origin_id"].lower()
-        ts = claim["timestamp"]  # fixed-width UTC, so string order is time order
-        last = self._newest.get(origin)
+    def check(self, msg):
+        """Call after verification accepted msg. Return None to accept, else the reason.
+
+        Claims are tracked per node by timestamp; readings per (node, target) by sampled_at.
+        """
+        origin = msg["origin_id"].lower()
+        if "readings" in msg:
+            r = msg["readings"][0]
+            key = (origin, r["node_id"].lower())
+            ts = r["sampled_at"]
+        else:
+            key = origin
+            ts = msg["timestamp"]  # fixed-width UTC, so string order is time order
+        last = self._newest.get(key)
         if last is not None and ts <= last:
-            return f"not newer than the last claim from this node ({last})"
-        self._newest[origin] = ts
+            return f"not newer than the last message for this key ({last})"
+        self._newest[key] = ts
         return None
 
 
@@ -163,11 +290,14 @@ def main():
     except (OSError, ValueError, RecursionError, MemoryError) as e:
         print(f"unusable input: {e}", file=sys.stderr)
         return 2
-    reason = verify_claim(claim, args.host, args.max_age or None)
+    reason = verify_message(claim, args.host, args.max_age or None)
     if reason:
         print(f"INVALID: {reason}")
         return 1
-    print(f"valid: {claim['origin_id'].lower()} polls for {claim['poll_url']}")
+    if "readings" in claim:
+        print(f"valid: reading of {claim['readings'][0]['node_id'].lower()} from {claim['origin_id'].lower()}")
+    else:
+        print(f"valid: {claim['origin_id'].lower()} polls for {claim['poll_url']}")
     return 0
 
 

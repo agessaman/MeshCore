@@ -80,7 +80,7 @@ public:
   virtual void pollEnvelopeSecret(uint8_t* out, const uint8_t* epk) = 0;
   virtual const char* pollNodeName() = 0;
   virtual const char* pollFirmwareVersion() = 0;
-  // Signs with the node key: the polling key's registration and JSON claims; the key itself never leaves.
+  // Signs with the node key: the polling key registration, JSON claims and readings; the key never leaves.
   virtual void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) = 0;
   // The bridge's CoreScope hand-offs; none block, all refuse while the bridge is stopped or busy.
   virtual bool pollRequestControl(const poll::ControlRequest& req) = 0;
@@ -125,7 +125,7 @@ public:
   void loop();
 
   // Mesh taps. None of them modify or consume the packet.
-  void onRx(const mesh::Packet* pkt);
+  void onRx(const mesh::Packet* pkt, int16_t rssi);
   void onTx(const mesh::Packet* pkt);
   void onTxFail(const mesh::Packet* pkt);
 
@@ -382,6 +382,7 @@ private:
   uint32_t now_ms_;
   uint16_t policy_covered_;          // slot bits: targets named in the request the policy in use answered
   uint8_t  ctl_note_;                // log-once notes
+  int16_t  rx_rssi_;                 // RSSI of the packet onRx is handling
   uint8_t  key_note_;
 
   const mesh::LocalIdentity& pollKey() const { return key_in_use_ == poll::KEY_SHARED ? shared_id_ : poll_id_; }
@@ -402,6 +403,8 @@ private:
   void fileControl(uint32_t now, bool registering, bool want_shared);
   void copyUrl(char* out, size_t cap);
   bool buildRegistration(poll::ControlRequest& req, uint32_t now);
+  bool signReading(char* scratch, uint8_t format, const poll::Reading& r, uint32_t now,
+                   uint8_t sig[poll::kReadingSigSize]);
   bool signClaim(char* scratch, const poll::ClaimOptions& opts, const poll::ClaimNode* nodes, uint8_t count,
                  uint32_t now, uint8_t sig[poll::kClaimSigSize]);
   void maybeFileControl(uint32_t now);
