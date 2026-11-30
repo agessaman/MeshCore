@@ -6,6 +6,7 @@
 #include "MQTTPrefsAtomicStore.h"
 #include <RTClib.h>
 #include <Utils.h>
+#include <memory>
 #include <new>
 
 #ifndef BRIDGE_MAX_BAUD
@@ -437,13 +438,18 @@ static JsonPrefsLoadResult loadMqttJsonFile(FILESYSTEM* fs, const char* path,
 
   File file = openMqttPrefsRead(fs, path);
   if (!file) return JsonPrefsLoadResult::Invalid;
-  MQTTPrefsSerializer serializer(output);
-  const bool parsed = serializer.loadSerial(file);
+  // On the heap: the save path runs this inside its own serializer, from deep CLI stacks.
+  std::unique_ptr<MQTTPrefsSerializer> serializer(new (std::nothrow) MQTTPrefsSerializer(output));
+  if (!serializer) {
+    file.close();
+    return JsonPrefsLoadResult::NoMemory;
+  }
+  const bool parsed = serializer->loadSerial(file);
   file.close();
   if (!parsed) return JsonPrefsLoadResult::Invalid;
-  if (serializer.hasFutureVersion()) return JsonPrefsLoadResult::UnsupportedVersion;
+  if (serializer->hasFutureVersion()) return JsonPrefsLoadResult::UnsupportedVersion;
   bool repaired = false;
-  if (!serializer.apply(&repaired)) return JsonPrefsLoadResult::Invalid;
+  if (!serializer->apply(&repaired)) return JsonPrefsLoadResult::Invalid;
   return repaired ? JsonPrefsLoadResult::LoadedWithRepairs : JsonPrefsLoadResult::Loaded;
 }
 
@@ -466,6 +472,7 @@ static MQTTPrefsRecovery::FileState mqttJsonFileState(FILESYSTEM* fs, const char
   if (scratch == nullptr) return MQTTPrefsRecovery::FileState::Indeterminate;
   const JsonPrefsLoadResult result = loadMqttJsonFile(fs, path, scratch);
   delete scratch;
+  if (result == JsonPrefsLoadResult::NoMemory) return MQTTPrefsRecovery::FileState::Indeterminate;
   if (result == JsonPrefsLoadResult::UnsupportedVersion) {
     // Syntax and the mandatory version field were valid, so this can be a
     // fully verified transaction written by newer firmware. Keep it distinct
@@ -1117,12 +1124,18 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
     return false;
   }
   setMQTTPrefsDefaults(repair_defaults);
-  MQTTPrefsSerializer serializer(&_mqtt_prefs, repair_defaults);
+  // On the heap: remote CLI saves already sit deep in the 8 KB loop-task stack.
+  std::unique_ptr<MQTTPrefsSerializer> serializer(
+      new (std::nothrow) MQTTPrefsSerializer(&_mqtt_prefs, repair_defaults));
   // The serializer hierarchy copies the default values it needs. Release this
   // large temporary before file I/O and the independent verification scratch.
   delete repair_defaults;
+  if (!serializer) {
+    MESH_DEBUG_PRINTLN("MQTT: no memory to serialize observer settings");
+    return false;
+  }
   bool repaired = false;
-  if (!serializer.normalize(&repaired)) return false;
+  if (!serializer->normalize(&repaired)) return false;
   if (repaired) MESH_DEBUG_PRINTLN("MQTT: normalized out-of-range observer settings before save");
 
   MQTTPrefsJsonFileStore store(fs);
@@ -1132,7 +1145,7 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
           store,
           [&]() -> bool {
             MQTTPrefsStoreStream stream(&store);
-            return serializer.saveSerial(stream) && stream.ok();
+            return serializer->saveSerial(stream) && stream.ok();
           },
           [&]() -> bool {
             MQTTPrefs* verify = new (std::nothrow) MQTTPrefs;
@@ -1143,6 +1156,7 @@ bool CommonCLI::saveMQTTPrefs(FILESYSTEM* fs) {
             const JsonPrefsLoadResult verify_result =
                 loadMqttJsonFile(fs, "/mqtt.json.tmp", verify);
             delete verify;
+            if (verify_result == JsonPrefsLoadResult::NoMemory) verify_oom = true;
             // saveSerial() emits already-normalized values. Needing another
             // repair here means save/load is not idempotent.
             return verify_result == JsonPrefsLoadResult::Loaded;
