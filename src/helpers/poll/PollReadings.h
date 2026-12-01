@@ -22,7 +22,7 @@ static const uint8_t kReadingV2 = 2;
 
 static const uint8_t kReadingLppMax = 160;
 static const uint8_t kReadingHashSize = 8;
-static const uint16_t kReadingJsonMax = 1664;  // worst case 1657: v2 status, widest stats and snr, rssi, sig, escaped origin
+static const uint16_t kReadingJsonMax = 1680;  // worst case 1674: v2 status, widest stats and snr, rssi, requested, sig, escaped origin
 static const size_t kReadingSigSize = 64;
 static const uint8_t kReadingHoldMax = kMaxTargets;
 
@@ -57,6 +57,7 @@ struct Reading {
   bool     other_records;      // an LPP record besides channel-1 voltage/temperature
   uint8_t  lpp[kReadingLppMax];
   uint8_t  lpp_len;
+  bool     requested;          // the target came from an analyzer request, not the operator
 };
 
 // v1 carries a status reply or a telemetry reply with a voltage. v2 carries any
@@ -298,6 +299,7 @@ static inline size_t buildReadingJson(char* out, size_t cap, uint8_t format, con
     detail::hex(o, r.hash, kReadingHashSize, true);
     o.ch('"');
   }
+  if (r.requested) o.lit(",\"requested\":true");
   o.lit("}]");
   if (sig) {
     o.lit(",\"sig\":\"");
@@ -346,8 +348,8 @@ static inline void readingSigStats(detail::Out& o, const Reading& r) {
 
 // The bytes a reading's "sig" covers, rebuilt by a verifier from the published fields:
 // corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id>|<method>|<sampled_at>|<battery_mv>|
-//   <temperature tenths>|<snr tenths>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp>|<stats>
-// Each part is "" when the JSON leaves the field out. Integers only, so a re-encoder cannot change them.
+//   <temperature tenths>|<snr tenths>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp>|<stats>|<requested>
+// Each part is "" when the JSON leaves the field out; requested is "1" when true. Integers only, so a re-encoder cannot change them.
 static const size_t kReadingSigMessageMax = 1280;
 
 static inline size_t buildReadingSigMessage(char* out, size_t cap, uint8_t format,
@@ -388,6 +390,8 @@ static inline size_t buildReadingSigMessage(char* out, size_t cap, uint8_t forma
   }
   o.ch('|');
   if (r.method == REQ_STATUS) readingSigStats(o, r);
+  o.ch('|');
+  if (r.requested) o.ch('1');
   return o.ok ? o.len : 0;
 }
 

@@ -17,9 +17,10 @@ FIRMWARE_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4C
 NOW = datetime(2025, 11, 28, 14, 30, tzinfo=timezone.utc)
 
 # Readings built by buildReadingSigMessage/buildReadingJson and signed with lib/ed25519 on the host:
-# a v2 telemetry reading and a v1 status reading from the same node key.
-FIRMWARE_TELEMETRY = json.loads(r"""{"v":2,"origin":"Bench","origin_id":"755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276","timestamp":"2025-11-28T14:26:43.000000+00:00","plugin":"meshcore.observer_fw/test","readings":[{"node_id":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2025-11-28T14:26:40.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":16.5,"lpp":"0174018a016700a5","tag":1764339990,"packet_hash":"1021324354657687"}],"sig":"b5f168384253d1d51ceb1e04f4f0d125771e975b6cb7573f1fca05d01977ab595e7128e87fe89ef9959c61910a328beabe24982792f5cb5157eb0a6123f46d0b"}""")
-FIRMWARE_STATUS = json.loads(r"""{"v":1,"origin":"Bench","origin_id":"755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276","timestamp":"2025-11-28T14:26:43.000000+00:00","plugin":"meshcore.observer_fw/test","readings":[{"node_id":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","battery_mv":4038,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2025-11-28T14:26:40.000000+00:00","snr":-6.5,"rssi":-101,"stats":{"uptime_secs":788089,"noise_floor":-116,"last_rssi":-114,"last_snr":1.25,"tx_queue":0,"packets_recv":81234,"packets_sent":20276,"recv_flood":76198,"recv_direct":5012,"sent_flood":19211,"sent_direct":1065,"tx_air_secs":18301,"rx_air_secs":73835,"flood_dups":56298,"direct_dups":36,"recv_errors":28074,"err_events":2},"tag":1764339991,"packet_hash":"A0A1A2A3A4A5A6A7"}],"sig":"d1936edeac5e00ab569d60aa157b30f1a2789aa11de25ceadf36d3851c0d0b9d47de7bac7d044b9158d94716b27bcaf9be373b7a3d3b3581e0208fe7bb9b3401"}""")
+# a v2 telemetry reading of a requested target and a v1 status reading, both from the
+# node key made from a seed of 32 bytes of 0x42.
+FIRMWARE_TELEMETRY = json.loads(r"""{"v":2,"origin":"Bench","origin_id":"2152F8D19B791D24453242E15F2EAB6CB7CFFA7B6A5ED30097960E069881DB12","timestamp":"2025-11-28T14:26:43.000000+00:00","plugin":"meshcore.observer_fw/test","readings":[{"node_id":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2025-11-28T14:26:40.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":16.5,"lpp":"0174018a016700a5","tag":1764339990,"packet_hash":"1021324354657687","requested":true}],"sig":"37ada91788f562f15f9e4f6b577633eff2b88de8fcc910ac07d85bd861b1bc257a45a3da4c9fb7dc7fad249bcc388c1e3d162c4aa4a9183704d743bb47339801"}""")
+FIRMWARE_STATUS = json.loads(r"""{"v":1,"origin":"Bench","origin_id":"2152F8D19B791D24453242E15F2EAB6CB7CFFA7B6A5ED30097960E069881DB12","timestamp":"2025-11-28T14:26:43.000000+00:00","plugin":"meshcore.observer_fw/test","readings":[{"node_id":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","battery_mv":4038,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2025-11-28T14:26:40.000000+00:00","snr":-6.5,"rssi":-101,"stats":{"uptime_secs":788089,"noise_floor":-116,"last_rssi":-114,"last_snr":1.25,"tx_queue":0,"packets_recv":81234,"packets_sent":20276,"recv_flood":76198,"recv_direct":5012,"sent_flood":19211,"sent_direct":1065,"tx_air_secs":18301,"rx_air_secs":73835,"flood_dups":56298,"direct_dups":36,"recv_errors":28074,"err_events":2},"tag":1764339991,"packet_hash":"A0A1A2A3A4A5A6A7"}],"sig":"c9f26fc112af643046c7df52ce7a25f502e9faef389d1a1b158543dfd1f4047eadb0e001e441272723700886bf010b842260feb4010cd3ad8aa57930c5cd7501"}""")
 
 
 class VerifyPollClaimTest(unittest.TestCase):
@@ -149,11 +150,11 @@ class VerifyPollReadingTest(unittest.TestCase):
 
     def test_message_shape(self):
         m = reading_message(FIRMWARE_TELEMETRY).decode()
-        self.assertTrue(m.startswith("corescope-reading/v1|2|755c4cb9"))
-        self.assertTrue(m.endswith("|3940|165|92|-87|0|1764339990|1021324354657687|0174018a016700a5|"))
+        self.assertTrue(m.startswith("corescope-reading/v1|2|2152f8d1"))
+        self.assertTrue(m.endswith("|3940|165|92|-87|0|1764339990|1021324354657687|0174018a016700a5||1"))
         m = reading_message(FIRMWARE_STATUS).decode()
         self.assertIn("|-65|-101|0|1764339991|", m)
-        self.assertTrue(m.endswith("uptime_secs=788089"))
+        self.assertTrue(m.endswith("uptime_secs=788089|"))
         self.assertIn("last_snr=125,", m)
 
     def test_reencoding_keeps_the_signature(self):
@@ -177,6 +178,12 @@ class VerifyPollReadingTest(unittest.TestCase):
         c = copy.deepcopy(FIRMWARE_TELEMETRY)
         del c["readings"][0]["rssi"]
         self.assertEqual("signature does not match", verify_reading(c, now=NOW))
+        c = copy.deepcopy(FIRMWARE_TELEMETRY)
+        del c["readings"][0]["requested"]
+        self.assertEqual("signature does not match", verify_reading(c, now=NOW))
+        c = copy.deepcopy(FIRMWARE_STATUS)
+        c["readings"][0]["requested"] = True
+        self.assertEqual("signature does not match", verify_reading(c, now=NOW))
         c = copy.deepcopy(FIRMWARE_STATUS)
         c["readings"][0]["stats"]["uptime_secs"] += 1
         self.assertEqual("signature does not match", verify_reading(c, now=NOW))
@@ -187,6 +194,13 @@ class VerifyPollReadingTest(unittest.TestCase):
             c = copy.deepcopy(FIRMWARE_STATUS)
             c[field] = value
             self.assertEqual("signature does not match", verify_reading(c, now=NOW), field)
+
+    def test_reply_hops_is_optional_and_signed_empty(self):
+        # A poller that cannot see the hop count (a companion client) leaves reply_hops out.
+        c = copy.deepcopy(FIRMWARE_TELEMETRY)
+        del c["readings"][0]["reply_hops"]
+        self.assertIn("|-87||1764339990|", reading_message(c).decode())
+        self.assertEqual("signature does not match", verify_reading(c, now=NOW))
 
     def test_advisory_fields_are_not_bound(self):
         c = copy.deepcopy(FIRMWARE_TELEMETRY)
@@ -205,7 +219,8 @@ class VerifyPollReadingTest(unittest.TestCase):
         c["readings"].append(copy.deepcopy(c["readings"][0]))
         bad.append(c)
         for field, value in (("rssi", "-87"), ("rssi", True), ("snr", "9.2"), ("lpp", "xyz"), ("packet_hash", "12"),
-                             ("method", "other"), ("reply_hops", -1), ("sampled_at", "2025-11-28")):
+                             ("method", "other"), ("reply_hops", -1), ("sampled_at", "2025-11-28"),
+                             ("requested", False), ("requested", 1), ("requested", "true")):
             c = copy.deepcopy(FIRMWARE_TELEMETRY)
             c["readings"][0][field] = value
             bad.append(c)
