@@ -1,30 +1,32 @@
 # Repeater Polling Protocol
 
-**Status:** describes observer firmware `feat/repeater-poll` / `observer-firmware-poll` as of 2026-11-29 (commit `8c8286c96`), checked line by line against the firmware and plugin sources. Written from the firmware source, not from the openHop plugin. Section 10 lists where the firmware differs from the plugin it mirrors (CoreScope Observer Plus v0.11.1).
+**Status:** describes observer firmware `feat/repeater-poll` / `observer-firmware-poll` as of 2026-12-01 (commit `3d2bafeef`). Written from the firmware source, not from the openHop plugin. Section 10 lists where the firmware differs from the plugin it mirrors (CoreScope Observer Plus v0.11.1).
 
-**Audience:** analyzer implementers (CoreScope, Beacon) and anyone building a compatible poller.
+**Standard:** this document is the firmware's draft for the shared polling standard discussed in [CoreScope#2502](https://github.com/Kpa-clawbot/CoreScope/issues/2502). It follows the consensus reached there so far (as of 2026-12-01): a one-way **core** that every poller and analyzer implements, and an optional **coordination extension** (§1.2). The discussion is still open, and one-hop polling is unresolved (§3.7).
+
+**Audience:** analyzer implementers (CoreScope, Beacon, others) and anyone building a compatible poller.
 
 **Related:** [POLLING.md](POLLING.md) (operator guide: modes, commands, safety rules) and [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md) (claim signature and analyzer binding, normative for `poll_url` and `sig`).
 
-Keywords MUST, SHOULD and MAY are used as in RFC 2119. Times are UTC. "Analyzer" means the server at the node's `poll.url`.
+Keywords MUST, SHOULD and MAY are used as in RFC 2119. Times are UTC. "Analyzer" means any server that consumes readings; in the extension it is the server at the node's `poll.url`.
 
 ---
 
 ## 1. Overview
 
-An observer (a MeshCore repeater running observer firmware) polls up to 8 nearby repeaters ("targets") for battery, temperature and status. It logs in to each target as a guest under a separate **polling key**, sends one request, and decodes the reply.
+An observer (a MeshCore repeater running observer firmware) polls up to 8 nearby repeaters ("targets") for battery, temperature and status. It logs in to each target as a guest under a separate **polling key**, sends one request, decodes the reply, and publishes the reading as signed JSON.
 
 ```
-            HTTP (owners, policy, key registration)
- analyzer <-------------------------------------------- observer
-    ^                                                      |  ^
-    |        MQTT: claims (/polling), readings              |  | direct radio:
-    +------- (/battery or /telemetry), packet feed ---------+  | login, PATH, request, reply
+                         core: MQTT readings (/telemetry)
+ analyzers <-------------------------------------------- observer
+ (any number)                                              |  ^
+    :   extension only: HTTP (owners, policy,              |  | direct radio:
+    :.. key registration), claims (/polling) .............>|  | login, PATH, request, reply
                                                               v
                                                            target repeater
 ```
 
-The analyzer coordinates (one poller per target, standbys, pause/block switches) and receives results. It never adds radio traffic itself.
+In the core, the observer's operator chooses the targets and the observer polls on its own schedule within fixed limits (§3). Readings go one way, from the observer to the broker; nothing travels from an analyzer to the observer, and any number of analyzers can consume the same readings. In the optional extension, one analyzer coordinates (one poller per target, standbys, pause/block switches, requested targets). Analyzers never add radio traffic themselves.
 
 ### 1.1 Modes
 
@@ -32,13 +34,30 @@ The mode decides where a reading goes. The node picks it from `poll.url` and the
 
 | Mode | Selected when | Readings | Polling key | HTTP |
 |---|---|---|---|---|
-| **Local** | `poll.url` blank, `poll.slot` set | Node publishes `v:2` on `…/telemetry` to the operator's slot | Never leaves the node | None |
-| **JSON** (`json`) | Policy 200 with `"reading_format":"json"` | Node publishes `v:1` on `…/battery` | Never leaves the node | owners, policy |
+| **Local** (core) | `poll.url` blank, `poll.slot` set | Node publishes `v:2` on `…/telemetry` to the operator's slot | Never leaves the node | None |
+| **JSON** (`json`, deprecated) | Policy 200 with `"reading_format":"json"` | Node publishes `v:1` on `…/battery` | Never leaves the node | owners, policy |
 | **JSON** (`telemetry`) | Policy 200 with `"reading_format":"telemetry"` | Node publishes `v:2` on `…/telemetry` | Never leaves the node | owners, policy |
 | **Encrypted** | Policy 200 without `reading_format`, or with `"reading_format":"encrypted"` | Not published. The analyzer decrypts the target's reply from the packet feed | Uploaded (with `poll.consent yes`) or the analyzer's shared key | owners, policy, guest-keys, shared key |
 | *Unknown* | No policy 200 yet this boot, or a policy 200 whose `reading_format` is any other value (including `null`) | Nothing polled, nothing registered | – | owners, policy |
 
 Only a policy 200 changes the mode. A 404 or a failed fetch keeps the mode in force, so a proxy error can never move a node onto the key-upload path; a node with no mode yet keeps asking every 600 s. Leaving a JSON mode for encrypted voids any earlier registration, so the key is registered again before use.
+
+Local mode is the core of the standard. The JSON and encrypted modes are the coordination extension. `reading_format:"json"` (`v:1` on `…/battery`) is kept only for compatibility with the openHop plugin and is deprecated; new analyzers should ask for `telemetry`.
+
+### 1.2 Core and extension
+
+| | Core (required) | Coordination extension (optional) |
+|---|---|---|
+| Who chooses targets | The observer's operator, from eligible direct neighbors (§3.1) | Also the analyzer: roles, standbys, exclusions, requested targets (§5, §7) |
+| Who decides timing | The observer, within the core limits (§3.6) | The analyzer can only slow it further (policy windows, request cap, pause, block) |
+| Observer → analyzer | Signed `v:2` readings on `…/telemetry` (§6.1, §6.3) | Also claims on `…/polling` (§6.2); the encrypted mode's packet feed (§6.4) |
+| Analyzer → observer | Nothing | HTTP owners, policy, key registration, shared key (§4) |
+| Polling key | Never leaves the observer | Uploaded in encrypted mode with `poll.consent yes` (§4.4) |
+| Sections | §2, §3, §6.1, §6.3, §8, §9 | §4, §5, §6.2, §6.4, §7 |
+
+- A conforming **poller** implements the core: target selection and limits (§3), and signed `v:2` readings (§6.3). It MAY implement the extension, which only an observer's operator turns on (by setting `poll.url`).
+- A conforming **analyzer** consumes readings by the receiver rules in §6.3, including readings from observers it does not coordinate and readings of targets it never asked for. An analyzer that implements only the core needs none of the HTTP routes in §4 and shows every valid reading.
+- The encrypted mode (the analyzer decrypts the reply from the packet feed) is part of the extension; [CoreScope#2502](https://github.com/Kpa-clawbot/CoreScope/issues/2502) proposes treating it as legacy.
 
 ---
 
@@ -54,13 +73,14 @@ Key in use: JSON and local modes always use the own key. Encrypted mode needs `p
 
 ---
 
-## 3. Radio exchange (observer ↔ target)
+## 3. Radio exchange (observer ↔ target) — core
 
 Every packet the observer sends is zero-hop direct to a direct neighbor; it never floods. The target's replies may come back flooded (it has no return route until one is taught) and are accepted.
 
-### 3.1 Target eligibility
-- The target MUST be in the node's neighbor table and heard within the last 24 h (a zero-hop advert, or a neighbor-discovery answer). Relayed targets are never polled.
-- Excluded by the policy (`excluded_nodes` or owners `excluded`), admin-stopped (§3.5), or gated (§5.4) targets get no packet.
+### 3.1 Target selection and eligibility
+- **Selection:** the observer's operator chooses the targets (`poll add`). Being eligible makes a repeater pollable; it never puts it on the list automatically, so an observer does not poll every repeater it can hear. In the extension, an analyzer may also offer targets, which the operator must opt in to (§7).
+- **Eligibility:** the target MUST be in the node's neighbor table and heard within the last 24 h (a zero-hop advert, or a neighbor-discovery answer). Relayed targets are never polled (§3.7).
+- Admin-stopped targets (§3.5) get no packet. In the extension, so do targets excluded by the policy (`excluded_nodes` or owners `excluded`) and targets behind a closed gate (§5.3).
 
 ### 3.2 Packets
 
@@ -95,16 +115,38 @@ If a login under the polling key comes back **admin**: no request is sent, an op
 **Known limitation:** a login answer carries the target's clock, not a request tag, so it is guarded against replay only by fingerprints of earlier answers kept in RAM. Someone who once captured a genuine *admin* answer to the polling key (possible only if that key was really granted admin at some point) can replay it after the observer reboots and put that target into admin stop until `poll enable`. Nothing leaks; polling of that target just stops. The fingerprints are deliberately not saved to flash.
 
 ### 3.6 Scheduling and limits
-- Interval per target = `max(poll.interval` (30–1440 min, default 60) `, policy window)`. The policy window is a floor; the local interval can only slow polling.
+
+**Core limits.** These bound airtime when nothing coordinates observers, so duplicate polls by several observers stay cheap. Every poller MUST keep them for scheduled polls:
+
+| Limit | Value |
+|---|---|
+| Interval per target | at least 30 min (default 60) |
+| Polls in flight | one at a time, at least 60 s between scheduled polls |
+| Targets | at most 8 |
+| Data requests per poll | one request and at most one resend (§3.3); a login path sends a single request |
+| Backoff | daily after 24 h unheard, daily after 2 consecutive flooded data replies, daily on a 0 mV reading |
+
+**Firmware scheduling.**
+- Interval per target = `max(poll.interval` (30–1440 min, default 60) `, policy window)`. The policy window (extension) is a floor; the local interval can only slow polling.
 - Targets are spread over the interval by a deterministic phase (no random jitter). A target is due once per period at its phase, and only if half a period has passed since its last attempt.
-- One poll at a time; at least 60 s between scheduled polls.
-- Request cap: at most `max_requests` (policy, 1–3, default 2) polls per target per window.
-- Backoff: daily after 24 h unheard, daily after 2 consecutive flooded data replies, daily on a 0 mV reading; a quick retry (`min(interval, 20 min)`) only after a miss within 24 h of a success.
-- `poll now <key>` bypasses owners roles (including an owners `excluded` entry), freshness and the cap, but honors the gate, the policy's `excluded_nodes`, the claim slot, the clock, and a 60 s per-target cooldown. Manual attempts still count toward the scheduled cap afterwards.
+- A quick retry (`min(interval, 20 min)`) only after a miss within 24 h of a success.
+- Request cap (extension): at most `max_requests` (policy, 1–3, default 2) polls per target per window.
+- `poll now <key>` is an operator's manual poll, outside the schedule: one at a time, at most once per 60 s per target, and only with a synced clock. In the extension it bypasses owners roles (including an owners `excluded` entry), freshness and the cap, but honors the gate, the policy's `excluded_nodes` and the claim slot. Manual attempts still count toward the scheduled cap afterwards.
+
+### 3.7 Reach beyond direct neighbors (open)
+
+The core polls direct neighbors only, and the firmware implements nothing else. Polling one hop further is under discussion in [CoreScope#2502](https://github.com/Kpa-clawbot/CoreScope/issues/2502) and is not part of this draft. The conditions raised so far:
+- It would be an opt-in on the observer, never a default.
+- Every packet to the target would be routed through a relay the observer resolved without ambiguity from the target's own adverts; nothing would be flooded.
+- A coordinating analyzer would need to know which pollers can do it, for example from a claim field such as `max_hops` (0 for this firmware).
+
+The firmware's neighbor table keeps no paths and only zero-hop neighbors (50 entries with PSRAM, 20 without), so one-hop support would need new route tracking.
 
 ---
 
-## 4. HTTP (observer → analyzer)
+## 4. HTTP (observer → analyzer) — extension
+
+Everything in §4 is part of the coordination extension. A node in local mode makes no HTTP calls, and an analyzer that implements only the core needs none of these routes.
 
 ### 4.1 Transport
 - Base URL `poll.url` (`http://` or `https://`, ≤ 95 bytes, an optional path prefix before `/api`). HTTPS validates against the node's CA bundle; if the bundle is unavailable, no session starts. In a build without `BOARD_HAS_PSRAM`, no HTTPS session starts while more than one TLS broker slot holds a position; while a ready TLS slot is still starting, the session waits for it (up to 120 s).
@@ -181,7 +223,7 @@ Reply: HTTP 200 with literal `"ok": true` = accepted (the key is usable for 24 h
 
 ---
 
-## 5. Coordination
+## 5. Coordination — extension
 
 ### 5.1 Startup hold
 After boot (community on, URL set), scheduled polls wait until a claim has been published **and** owners has answered strictly after it, or 1260 s have passed.
@@ -205,9 +247,9 @@ Blocked outranks version, which outranks pause. A closed gate stops every new po
 - Claims and readings go out on **one** existing MQTT slot: `poll.slot` if set; otherwise the slot whose broker host matches the policy's `mqtt_hosts`; otherwise none. With an analyzer and no slot, nothing is claimed and nothing is polled ("nothing is polled that cannot be claimed"). The node never adds a broker.
 - QoS 1, retain false, over the slot's existing session (no separate connection). "Published" means the bridge queued it on the slot; the firmware does not wait for the PUBACK.
 - With several matching slots, the lowest-numbered enabled slot is used, even if its topic layout (MeshRank) carries no polling topics.
-- Topics, MeshCore layout: `meshcore/<IATA>/<NODE PUBKEY HEX UPPER>/<leaf>`, leaf `polling` (claims), `battery` (`v:1` readings), `telemetry` (`v:2` readings). A custom slot template uses `{type}` = the leaf. MeshRank slots carry none of these.
+- Topics, MeshCore layout: `meshcore/<IATA>/<NODE PUBKEY HEX UPPER>/<leaf>`, leaf `telemetry` (`v:2` readings, the only core topic), `polling` (claims, extension), `battery` (`v:1` readings, deprecated). A custom slot template uses `{type}` = the leaf. MeshRank slots carry none of these.
 
-### 6.2 Claims
+### 6.2 Claims (extension)
 Sent every 30 min and on a change, but never sooner than 60 s after the previous attempt, successful or not (urgent changes included), measured on the node's monotonic clock as well, so a clock step or a `poll.url` change cannot speed it up. With no reading mode, a claim can only retract a list. Not sent in local mode.
 
 - Encrypted mode: claims list targets only while a polling key is in use. A list already published this boot is taken back by one empty claim when the key is lost.
@@ -226,8 +268,8 @@ Sent every 30 min and on a change, but never sooner than 60 s after the previous
 
 **Extended claim (JSON modes)** adds envelope fields `accepts_requests`, `request_slots` (free seats), `max_slots` (`poll.limit`), `poll_interval` (minutes), `poll_url`, and per node `key` (`own`/`password`), `requested` (when true), `state` (`pending`/`ok`/`no_reply`/`login_failed`/`admin_stop`/`not_direct`), `misses`, `last_attempt`, `last_ok`; and ends with `sig` whenever `poll_url` is present. If the claim cannot be signed it is not sent (retried after 60 s). Field rules, the signed message and verification are in [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md). A change to an urgent state (`login_failed`, `admin_stop`), a key kind, the requested flag, the opt-in, the limit, the interval or the host sends a claim at once.
 
-### 6.3 Readings (local and JSON modes)
-One reading per message, compact JSON separators:
+### 6.3 Readings (local and JSON modes) — core
+One reading per message, compact JSON separators. The `v:2` envelope on `…/telemetry` is the core format; `v:1` on `…/battery` is deprecated.
 
 ```json
 {"v":2,"origin":"<node name>","origin_id":"<NODE PUBKEY HEX UPPER>",
@@ -244,10 +286,12 @@ One reading per message, compact JSON separators:
 | `battery_mv` | Always (0 if none) | Only if the reply had a voltage |
 | `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160) |
 | `stats` | Status replies | Status replies |
+| `reply_hops` | Hops the reply traveled. This firmware polls direct neighbors and always writes 0. Optional in the standard: a poller that cannot see the hop count (a companion-based client, whose firmware strips the RF header) leaves it out, and a receiver MUST read its absence as unknown, not 0 | same |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |
 | `rssi` | RSSI of the received reply packet, integer dBm, read when the radio hands over the packet (the same value the packet feed carries) | same |
 | `temperature_c` | Channel-1 MCU temperature if present | same |
 | `tag`, `packet_hash` | The request tag; first 8 bytes of SHA-256(payload type ‖ payload) of the reply packet (MeshCore's packet hash), to cross-check against the packet feed | same |
+| `requested` | Literal `true` when the target came from an analyzer request (§7); absent when the observer's operator chose it. Last field of the reading | same |
 
 `stats` carries the status fields present in the reply: `uptime_secs`, `noise_floor`, `last_rssi`, `last_snr`, `tx_queue`, `packets_recv`, `packets_sent`, `recv_flood`, `recv_direct`, `sent_flood`, `sent_direct`, `tx_air_secs`, `rx_air_secs`, `flood_dups`, `direct_dups`, `recv_errors`, `err_events`.
 
@@ -255,21 +299,29 @@ One reading per message, compact JSON separators:
 
 ```
 corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id lower>|<method>|<sampled_at>|<battery_mv>|
-  <temperature_c × 10>|<snr × 10>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp lower>|<stats>
+  <temperature_c × 10>|<snr × 10>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp lower>|<stats>|<requested>
 ```
 
-One line. Each part is the empty string when the field is absent (`v:1` always carries `battery_mv`). Numbers are decimal integers: `temperature_c` and `snr` are multiplied by 10 and rounded, so `16.5` → `165`. `<stats>` is the status stats as `name=value`, sorted by name and comma-joined, with `last_snr` multiplied by 100 (`1.25` → `125`); empty for telemetry. Signed: every reading field except `origin`, `plugin` and `source`. A reading that fails its own signature check is not published; it is retried once after 60 s and then dropped. Receivers MUST parse strictly (reject duplicate keys and `NaN`/`Infinity`) and MUST reject `temperature_c` or `snr` written finer than one decimal, or `last_snr` finer than two: the signature covers the scaled integer, so a finer value could be moved within one rounding step by a relay. Receivers SHOULD verify the signature against `origin_id`, judge freshness on `sampled_at` (a held reading can be published late), and drop a reading whose `sampled_at` is not newer than the last accepted one for the same node and target. [`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) verifies readings as well as claims (use its `load_message` for the strict parse), with firmware-signed test vectors.
+One line. Each part is the empty string when the field is absent (`v:1` always carries `battery_mv`); `<requested>` is `1` when the reading carries `"requested":true`. Readings signed by poll builds from before 2026-12-01 lack the `<requested>` part and do not verify under this format. Numbers are decimal integers: `temperature_c` and `snr` are multiplied by 10 and rounded, so `16.5` → `165`. `<stats>` is the status stats as `name=value`, sorted by name and comma-joined, with `last_snr` multiplied by 100 (`1.25` → `125`); empty for telemetry. Signed: every reading field except `origin`, `plugin` and `source`. A reading that fails its own signature check is not published; it is retried once after 60 s and then dropped.
+
+**Receiver rules.** An analyzer that accepts readings MUST:
+1. Parse strictly: reject duplicate keys and `NaN`/`Infinity`, and reject `temperature_c` or `snr` written finer than one decimal, or `last_snr` finer than two (the signature covers the scaled integer, so a finer value could be moved within one rounding step by a relay). `requested`, when present, MUST be literal `true`; `reply_hops`, when present, MUST be a non-negative integer.
+2. Verify `sig` against `origin_id`. This needs no broker ACL or observer allowlist.
+3. Judge freshness on `sampled_at`, not `timestamp` (a held reading can be published late).
+4. Drop a reading whose `sampled_at` is not newer than the last accepted one for the same observer (`origin_id`) and target (`node_id`).
+
+[`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) implements these rules for readings as well as claims (use its `load_message` for the strict parse, and `ReplayGuard` for rule 4), with firmware-signed test vectors.
 
 What the signature proves: that the observer holding `origin_id`'s key published these values. It does not prove the target measured them. The observer accepts a reply that authenticates under its polling key, so anyone holding that private key could feed it a reply; in local and JSON modes that key never leaves the node, and in encrypted mode the node publishes no readings at all.
 
 `timestamp` is when the message was built; `sampled_at` is when the reply arrived. Unpublished readings are held (newest per target, at most 8) and retried every 60 s while the slot is down or its broker changed. Held readings are dropped when their target is removed, when `poll.url` or the mode changes, or when polling is turned off. A poll on air when `poll.url` changes, polling is turned off, or the mode becomes unknown is abandoned (an admin-removal drill still finishes), and a reply to a poll started under other settings or another mode is never published. Each request tag is accepted once.
 
-### 6.4 Packet feed
+### 6.4 Packet feed (extension: encrypted mode)
 The target's encrypted reply is handed to the bridge like any received packet, so it travels in the node's normal packet uploads when those are enabled for the slot (subject to the node's RX/packet-upload settings and filters). In encrypted mode this is the only way the reading reaches the analyzer.
 
 ---
 
-## 7. Requested targets (JSON modes, opt-in)
+## 7. Requested targets (extension: JSON modes, opt-in)
 
 ### 7.1 Conditions
 A node accepts analyzer-chosen targets only when **all** hold: `poll.requests on`, `poll.url` is `https://`, a JSON mode is active, community on, polling on. Requested targets and their passwords are held in RAM only.
@@ -278,7 +330,7 @@ A node accepts analyzer-chosen targets only when **all** hold: `poll.requests on
 - An owners entry for a key the operator did not configure, with `"requested": true`, offers a target. Configured targets always keep their seats; requested ones fill the rest of `poll.limit` (1–8), best role first (poller, then standby by rank, then parked).
 - A requested target is polled only while its owners entry still says `requested: true` and its role is not excluded, paused or disabled. It is dropped when its entry goes away, when owners has not answered for more than 1800 s, when the URL changes, or when any §7.1 condition stops holding (opt-in, HTTPS, JSON mode, community, polling on). Ties in seat order go by standby rank, then key bytes.
 - An entry without `pw` is polled with the normal guest passwords (§3.4).
-- The claim reports requested targets with `"requested": true`, the key kind (`password` if it has an envelope password, else `own`) and their state.
+- The claim reports requested targets with `"requested": true`, the key kind (`password` if it has an envelope password, else `own`) and their state. Their readings carry `"requested":true` (§6.3).
 
 ### 7.3 Password envelope
 Owners entry field `pw`: `{"epk":"<hex32>","ct":"<hex16>","tag":"<hex32>","ver":<uint32>}` (`ver` optional, default 0).
@@ -305,7 +357,7 @@ A malformed envelope, a failed tag, or a bad plaintext marks the target unusable
 | `poll.url` | 95 bytes |
 | HTTP response body | 6144 bytes |
 | Claim JSON | 3328 bytes |
-| Reading JSON | 1664 bytes |
+| Reading JSON | 1680 bytes |
 | Policy `excluded_nodes` / `node_windows` / `mqtt_hosts` | 16 / 8 / 4 |
 | Control session | 1 per 600 s, 25 s budget |
 | Poll gap | ≥ 60 s between scheduled polls |
@@ -360,7 +412,7 @@ The firmware follows the plugin's guest-key path unless listed here. "Plugin" re
 | Requested targets with password envelopes | §7 |
 | Extended claim fields (`accepts_requests`, `request_slots`, `max_slots`, `poll_interval`, per-node `state`/`misses`/`last_attempt`/`last_ok`/`requested`) | §6.2 |
 | Claim `poll_url` and node-key signature `sig` | [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md) |
-| Reading `rssi` and node-key signature `sig` | §6.3 |
+| Reading `rssi`, `requested` and node-key signature `sig` | §6.3 |
 | Upload consent: the polling private key is registered only with `poll.consent yes`, and never in a JSON mode | §2, §4.4 |
 | No key exchange until a policy answer chooses encrypted mode | §4.2 |
 | Saved gate survives reboots and analyzer outages | §5.3 |

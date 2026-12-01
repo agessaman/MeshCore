@@ -7,6 +7,12 @@ separate polling key, asks for telemetry, and never floods: only direct neighbor
 Polling is in testing. It ships only in the poll test channel (`observer-firmware-poll`) and
 is not on the beta or production channels yet.
 
+A shared polling standard is being worked out in
+[CoreScope#2502](https://github.com/Kpa-clawbot/CoreScope/issues/2502). Its core is local mode:
+you choose the targets, the node polls on its own schedule within fixed limits, and any analyzer
+on your broker can use the signed readings. Talking to an analyzer (Beacon or CoreScope mode) is
+an optional extension. See [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md) §1.2.
+
 ## Three ways to run it
 
 Where readings go depends on whether a polling server (analyzer) is configured, and which kind.
@@ -72,8 +78,11 @@ One reading per message, published as JSON:
 - `snr` and `rssi` are measured on the reply packet. `sig` is the node key's signature over the
   reading's fields, so an analyzer can check the reading came from this node; see
   [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md) §6.3.
+- `"requested":true` marks a target an analyzer asked you to poll (`poll.requests on`). Your
+  own targets don't carry it.
 - Local and Beacon (`reading_format:"telemetry"`) use this envelope, `v:2`. Beacon's
-  `reading_format:"json"` publishes the older `v:1` envelope on `…/battery`.
+  `reading_format:"json"` publishes the older `v:1` envelope on `…/battery`, which is
+  deprecated.
 
 ## What is shared with whom
 
