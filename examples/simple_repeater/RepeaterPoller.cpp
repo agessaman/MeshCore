@@ -2196,6 +2196,7 @@ void RepeaterPoller::fillReading(const mesh::Packet* pkt, const poll::Reply& r, 
   poll::Reading& g = readings_->run;
   memset(&g, 0, sizeof(g));
   memcpy(g.node, meta_[run_idx_].pub, poll::kPubKeySize);
+  g.requested = meta_[run_idx_].requested;
   g.sampled_at = host_->pollNow();
   g.has_snr = true;
   g.snr_x4 = poll::clampSnrX4((int32_t)lroundf(pkt->getSNR() * 4.0f));

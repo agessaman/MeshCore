@@ -252,6 +252,7 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
   r.status_len = 56;
   r.battery_mv = 65535;
   r.tag = 4294967295u;
+  r.requested = true;
   uint8_t sig[poll::kReadingSigSize];
   memset(sig, 0xEE, sizeof(sig));
 
@@ -259,7 +260,7 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
   const size_t len = poll::buildReadingJson(buf.data(), poll::kReadingJsonMax, poll::kReadingV2,
                                             origin, g_origin_pub, kNowTs, plugin, r, sig);
   ASSERT_GT(len, 0u);
-  EXPECT_EQ(1657u, len);
+  EXPECT_EQ(1674u, len);
   EXPECT_LT(len + 1, (size_t)poll::kReadingJsonMax);
   EXPECT_EQ('\0', buf[len]);
   // One byte short of room for the payload and its terminator is refused whole.
@@ -314,14 +315,14 @@ TEST(PollReadings, SignedMessageUsesTheIntegersTheJsonCarries) {
   const std::string node(64, '3');
   EXPECT_EQ("corescope-reading/v1|2|" + origin + "|2023-11-14T22:13:23.000000+00:00|" + node +
                 "|telemetry|2023-11-14T22:13:20.000000+00:00|3940|165|92|-87|0|1794484800|0123456789abcdef|"
-                "0174018a016700a5|",
+                "0174018a016700a5||",
             std::string(msg, len));
 
   // Version 1 writes the battery even without a voltage (as 0), and never carries lpp.
   r.has_battery = false;
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV1, g_origin_pub, kNowTs, r);
   EXPECT_NE(std::string::npos, std::string(msg, len).find("|telemetry|2023-11-14T22:13:20.000000+00:00|0|165|"));
-  EXPECT_EQ('|', msg[len - 2]);  // empty lpp, then empty stats
+  EXPECT_EQ("|||", std::string(msg + len - 3, 3));  // empty lpp, stats and requested
   // Version 2 leaves an absent battery empty.
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
   EXPECT_NE(std::string::npos, std::string(msg, len).find("2023-11-14T22:13:20.000000+00:00||165|"));
@@ -329,7 +330,9 @@ TEST(PollReadings, SignedMessageUsesTheIntegersTheJsonCarries) {
   // A status reading signs its stats by name, last_snr in hundredths.
   const poll::Reading st = fullStatusReading(0x22);
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, st);
-  const std::string m(msg, len);
+  const std::string signed_msg(msg, len);
+  EXPECT_EQ('|', signed_msg.back());  // requested is empty for the operator's own target
+  const std::string m = signed_msg.substr(0, signed_msg.size() - 1);
   EXPECT_NE(std::string::npos, m.find("|status|"));
   EXPECT_EQ("direct_dups=36,err_events=2,flood_dups=56298,last_rssi=-114,last_snr=125,noise_floor=-116,"
             "packets_recv=81234,packets_sent=20276,recv_direct=5012,recv_errors=28074,recv_flood=76198,"
@@ -517,4 +520,25 @@ TEST(PollReadings, SnrIsClampedToThirtyDb) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+TEST(PollReadings, RequestedTargetIsMarkedAndSigned) {
+  initKeys();
+  const uint8_t data[8] = {1, 116, 0x01, 0x8A, 1, 103, 0x00, 0xA5};
+  poll::Reading r = telemetryReading(data, sizeof(data), 0x33);
+  r.has_tag = true;
+  r.tag = 7;
+  char buf[1024];
+  size_t len = build(buf, sizeof(buf), poll::kReadingV2, "o", r);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("requested"));
+
+  r.requested = true;
+  len = build(buf, sizeof(buf), poll::kReadingV2, "o", r);
+  EXPECT_NE(std::string::npos, std::string(buf, len).find(",\"tag\":7,\"requested\":true}]"));
+  len = build(buf, sizeof(buf), poll::kReadingV1, "o", r);
+  EXPECT_NE(std::string::npos, std::string(buf, len).find(",\"requested\":true}]"));
+
+  char msg[poll::kReadingSigMessageMax];
+  len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
+  EXPECT_EQ("|0174018a016700a5||1", std::string(msg, len).substr(len - 20));
 }

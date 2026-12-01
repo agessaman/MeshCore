@@ -23,11 +23,12 @@ A reading (a message with "readings", published on .../battery or
 
     corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id lower>|<method>|<sampled_at>|
         <battery_mv>|<temperature_c x10>|<snr x10>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|
-        <lpp lower>|<stats>
+        <lpp lower>|<stats>|<requested>
 
-(one line), each part "" when the field is absent, and <stats> the status stats as
-"name=value" sorted by name, comma-joined, last_snr x100. Every reading field is
-signed except origin, plugin and source.
+(one line), each part "" when the field is absent, <stats> the status stats as
+"name=value" sorted by name, comma-joined, last_snr x100, and <requested> "1" when
+the reading says "requested": true. Every reading field is signed except origin,
+plugin and source.
 
 Usage: verify_poll_claim.py [--host HOST] [--max-age SECONDS] [message.json | -]
 Exit status: 0 valid, 1 invalid, 2 unusable input.
@@ -205,8 +206,8 @@ def reading_message(msg):
         stats = ",".join(f"{k}={round(v * 100) if k == 'last_snr' else v}" for k, v in sorted(r["stats"].items()))
     parts = [READING_PREFIX, str(msg["v"]), msg["origin_id"].lower(), msg["timestamp"], r["node_id"].lower(),
              r["method"], r["sampled_at"], opt("battery_mv"), opt("temperature_c", 10), opt("snr", 10),
-             opt("rssi"), str(r["reply_hops"]), opt("tag"), r.get("packet_hash", "").lower(),
-             r.get("lpp", "").lower(), stats]
+             opt("rssi"), opt("reply_hops"), opt("tag"), r.get("packet_hash", "").lower(),
+             r.get("lpp", "").lower(), stats, "1" if r.get("requested") else ""]
     return "|".join(parts).encode()
 
 
@@ -233,7 +234,7 @@ def check_reading_fields(msg):
         return "method is not status or telemetry"
     if not isinstance(r.get("sampled_at"), str) or not TIMESTAMP.fullmatch(r["sampled_at"]):
         return "sampled_at is not YYYY-MM-DDTHH:MM:SS.ffffff+00:00"
-    if not _int(r.get("reply_hops")) or r["reply_hops"] < 0:
+    if "reply_hops" in r and (not _int(r["reply_hops"]) or r["reply_hops"] < 0):
         return "reply_hops is not a non-negative integer"
     for key in ("battery_mv", "rssi", "tag"):
         if key in r and not _int(r[key]):
@@ -247,6 +248,8 @@ def check_reading_fields(msg):
         return "packet_hash is not 16 hex digits"
     if "lpp" in r and (not isinstance(r["lpp"], str) or not HEXANY.fullmatch(r["lpp"])):
         return "lpp is not hex"
+    if "requested" in r and r["requested"] is not True:
+        return "requested is present but not true"
     if "stats" in r:
         stats = r["stats"]
         if not isinstance(stats, dict):
