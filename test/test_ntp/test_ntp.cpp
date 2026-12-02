@@ -332,6 +332,45 @@ TEST_F(ClientTest, SurvivesMillisWrap) {
   EXPECT_TRUE(client.hasSynced());
 }
 
+TEST_F(ClientTest, ExposesSyncStateForIntegrators) {
+  EXPECT_EQ(0u, client.syncCount());
+  EXPECT_EQ(NtpClient::SyncRequest::Started, client.requestSync(ms));
+  step();
+  EXPECT_TRUE(client.isBusy());
+  EXPECT_EQ(NtpClient::SyncRequest::Busy, client.requestSync(ms));
+  net.reply(NOW);
+  step(10);
+  EXPECT_EQ(1u, client.syncCount());
+  EXPECT_EQ(ms, client.lastSyncMs());
+  EXPECT_EQ(100, client.lastOffset());
+  EXPECT_EQ(nullptr, client.lastError());
+  EXPECT_EQ(NtpClient::SyncRequest::TooSoon, client.requestSync(ms));
+}
+
+TEST_F(ClientTest, ServerChangeCancelsAndResyncs) {
+  step();
+  ASSERT_TRUE(net.is_open);
+  client.setServer("time.example.org");
+  EXPECT_FALSE(net.is_open);
+  EXPECT_STREQ("time.example.org", client.server());
+  step();
+  EXPECT_EQ(2, net.sends);
+  client.setServer(NULL);
+  EXPECT_STREQ(NTP_SERVER, client.server());
+}
+
+TEST_F(ClientTest, AlwaysStepBackIsOptIn) {
+  client.setAlwaysStepBack(true);
+  step();
+  net.reply(NOW);
+  step(10);
+  clock.now = NOW + 500;
+  step(2 * NtpClient::kSyncIntervalMs);
+  net.reply(NOW);
+  step(10);
+  EXPECT_EQ(NOW, clock.now);
+}
+
 TEST(NtpClientPolicy, ShouldStep) {
   EXPECT_TRUE(NtpClient::shouldStep(100, 102, false));
   EXPECT_FALSE(NtpClient::shouldStep(100, 101, false));

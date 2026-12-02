@@ -63,12 +63,14 @@ NtpNetwork::Lookup ArduinoNtpNetwork::resolve(const char* host, uint32_t& ip) {
       }
       return Lookup::Pending;
     case kDnsDone:
+    case kDnsFailed: {
+      const bool done = dns_state.load() == kDnsDone;
+      dns_state.store(kDnsIdle);
+      if (dns_host != host) return resolve(host, ip);  // answer for a previous server
+      if (!done) return Lookup::Failed;
       ip = dns_ip.load();
-      dns_state.store(kDnsIdle);
       return Lookup::Done;
-    case kDnsFailed:
-      dns_state.store(kDnsIdle);
-      return Lookup::Failed;
+    }
     default:
       return Lookup::Pending;
   }

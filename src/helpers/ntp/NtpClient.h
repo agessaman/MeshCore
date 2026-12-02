@@ -38,10 +38,32 @@ public:
   static const uint32_t kReplyTimeoutMs = 2000;
   static const uint32_t kManualSyncGapMs = 15UL * 1000;
 
+  enum class SyncRequest : uint8_t { Started, Busy, TooSoon };
+
   NtpClient(NtpNetwork& net, mesh::RTCClock& clock, const char* server = NTP_SERVER)
       : _net(net), _clock(clock), _server(server) {}
 
   void loop(uint32_t now_ms, bool network_ready);
+
+  // The string must outlive the client. A change cancels any exchange in flight.
+  void setServer(const char* server);
+  const char* server() const { return _server; }
+
+  // Step backward on every sync, not just the first. For builds whose clock
+  // must never run ahead (signed tokens), at the cost of advert ordering.
+  void setAlwaysStepBack(bool on) { _always_step_back = on; }
+
+  // Sync as soon as the network allows; this sync may step the clock back.
+  SyncRequest requestSync(uint32_t now_ms);
+
+  bool hasSynced() const { return _synced; }
+  bool isBusy() const { return _state != State::Idle; }
+  uint32_t syncCount() const { return _sync_count; }    // bumps on every applied reply
+  uint32_t lastSyncMs() const { return _last_sync_ms; }  // millis() of that reply
+  int32_t lastOffset() const { return _last_offset; }   // NTP minus clock, seconds
+  const char* lastError() const { return _last_error; } // NULL after a success
+
+  void formatStatus(char* out, size_t size, uint32_t now_ms) const;
 
   // Handles "ntp" (status) and "ntp sync". Returns false for other commands.
   bool handleCommand(const char* command, char* reply, uint32_t now_ms);
@@ -53,8 +75,6 @@ public:
     if (ntp > current + 1) return true;
     return allow_backward && current > ntp + 1;
   }
-
-  bool hasSynced() const { return _synced; }
 
 private:
   enum class State : uint8_t { Idle, Resolving, Waiting };
@@ -71,7 +91,9 @@ private:
   State _state = State::Idle;
   bool _network_ready = false;
   bool _synced = false;          // a validated reply has been applied
-  bool _manual = false;          // "ntp sync" pending: allow a backward step
+  bool _manual = false;          // requestSync() pending: allow a backward step
+  bool _always_step_back = false;
+  uint32_t _sync_count = 0;
   uint32_t _next_due_ms = 0;
   uint32_t _started_ms = 0;      // current step (resolve or exchange) began
   uint32_t _last_attempt_ms = 0;

@@ -102,7 +102,7 @@ void NtpClient::finish(uint32_t now_ms, const char* error) {
 }
 
 void NtpClient::apply(uint32_t epoch) {
-  const bool allow_backward = !_synced || _manual;
+  const bool allow_backward = !_synced || _manual || _always_step_back;
   _net.setSystemTime(epoch, allow_backward);  // first, so a libc-backed RTCClock reads it back
 
   const uint32_t current = _clock.getCurrentTime();
@@ -114,6 +114,25 @@ void NtpClient::apply(uint32_t epoch) {
     _offset_left = true;
   }
   _synced = true;
+  _sync_count++;
+}
+
+void NtpClient::setServer(const char* server) {
+  // Always restarts, even for the same pointer: callers may edit a buffer in place.
+  _server = (server == NULL || server[0] == 0) ? NTP_SERVER : server;
+  if (_state == State::Waiting) _net.close();
+  _state = State::Idle;
+  _failures = 0;
+  _last_error = NULL;
+  _attempted = false;  // due on the next loop()
+}
+
+NtpClient::SyncRequest NtpClient::requestSync(uint32_t now_ms) {
+  if (_state != State::Idle) return SyncRequest::Busy;
+  if (_attempted && now_ms - _last_attempt_ms < kManualSyncGapMs) return SyncRequest::TooSoon;
+  _manual = true;
+  _next_due_ms = now_ms;
+  return SyncRequest::Started;
 }
 
 uint32_t NtpClient::jitter(uint32_t span) {
@@ -130,37 +149,41 @@ static void formatAge(char* out, size_t size, uint32_t ms) {
   else snprintf(out, size, "%luh", (unsigned long)(s / 3600));
 }
 
-bool NtpClient::handleCommand(const char* command, char* reply, uint32_t now_ms) {
-  if (strcmp(command, "ntp sync") == 0) {
-    if (_state != State::Idle) {
-      strcpy(reply, "NTP: sync in progress");
-    } else if (_attempted && now_ms - _last_attempt_ms < kManualSyncGapMs) {
-      strcpy(reply, "NTP: try again shortly");
-    } else {
-      _manual = true;
-      _next_due_ms = now_ms;
-      strcpy(reply, _network_ready ? "OK - NTP sync started" : "OK - NTP sync once network is up");
-    }
-    return true;
-  }
-  if (strcmp(command, "ntp") != 0 && strcmp(command, "ntp status") != 0) return false;
-
-  // Replies stay within the 160-byte CLI buffer.
+void NtpClient::formatStatus(char* out, size_t size, uint32_t now_ms) const {
   char age[12];
   if (_synced) {
     formatAge(age, sizeof(age), now_ms - _last_sync_ms);
-    int n = snprintf(reply, 160, "NTP: synced %s ago via %s, offset %+lds", age, _server,
+    int n = snprintf(out, size, "NTP: synced %s ago via %s, offset %+lds", age, _server,
                      (long)_last_offset);
-    if (_offset_left) n += snprintf(reply + n, 160 - n, " (ahead; 'ntp sync' to step back)");
-    if (_last_error) snprintf(reply + n, 160 - n, ", last try: %s", _last_error);
+    if (_offset_left && n > 0 && (size_t)n < size) {
+      n += snprintf(out + n, size - n, " (ahead; 'ntp sync' to step back)");
+    }
+    if (_last_error && n > 0 && (size_t)n < size) snprintf(out + n, size - n, ", last try: %s", _last_error);
   } else if (!_network_ready) {
-    strcpy(reply, "NTP: waiting for network");
+    snprintf(out, size, "NTP: waiting for network");
   } else if (_state != State::Idle) {
-    snprintf(reply, 160, "NTP: syncing with %s", _server);
+    snprintf(out, size, "NTP: syncing with %s", _server);
   } else if (_last_error) {
-    snprintf(reply, 160, "NTP: not synced, %s: %s", _server, _last_error);
+    snprintf(out, size, "NTP: not synced, %s: %s", _server, _last_error);
   } else {
-    strcpy(reply, "NTP: not synced yet");
+    snprintf(out, size, "NTP: not synced yet");
   }
-  return true;
+}
+
+bool NtpClient::handleCommand(const char* command, char* reply, uint32_t now_ms) {
+  if (strcmp(command, "ntp sync") == 0) {
+    switch (requestSync(now_ms)) {
+      case SyncRequest::Busy:    strcpy(reply, "NTP: sync in progress"); break;
+      case SyncRequest::TooSoon: strcpy(reply, "NTP: try again shortly"); break;
+      case SyncRequest::Started:
+        strcpy(reply, _network_ready ? "OK - NTP sync started" : "OK - NTP sync once network is up");
+        break;
+    }
+    return true;
+  }
+  if (strcmp(command, "ntp") == 0 || strcmp(command, "ntp status") == 0) {
+    formatStatus(reply, 160, now_ms);  // the CLI reply buffer is 160 bytes
+    return true;
+  }
+  return false;
 }
