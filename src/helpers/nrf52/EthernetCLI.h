@@ -7,6 +7,13 @@
 #include <RAK13800_W5100S.h>
 #include <helpers/nrf52/EthernetMac.h>
 
+#ifdef WITH_NTP
+  #include <helpers/ntp/ArduinoNtpNetwork.h>
+  static NtpUdp ntp_udp;
+  static ArduinoNtpNetwork ntp_network(ntp_udp);
+  static NtpClient ntp_client(ntp_network, rtc_clock);
+#endif
+
 #define PIN_SPI1_MISO (29)
 #define PIN_SPI1_MOSI (30)
 #define PIN_SPI1_SCK  (3)
@@ -86,6 +93,9 @@ static void ethernet_start_task() {
 
 // Format ethernet status into reply buffer. Returns true if command was handled.
 static bool ethernet_handle_command(const char* command, char* reply) {
+#ifdef WITH_NTP
+  if (ntp_client.handleCommand(command, reply, millis())) return true;
+#endif
   if (strcmp(command, "eth.status") == 0) {
     if (!ethernet_running) {
       strcpy(reply, "ETH: not connected");
@@ -119,6 +129,9 @@ static void ethernet_loop_maintain() {
     ethernet_check_client();
     Ethernet.maintain();
   }
+#ifdef WITH_NTP
+  ntp_client.loop(millis(), ethernet_running);
+#endif
 }
 
 // Read a line from the Ethernet client into the command buffer.

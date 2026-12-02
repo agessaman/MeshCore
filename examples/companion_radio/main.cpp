@@ -81,6 +81,13 @@ MultiSerialInterface interface_manager;
   ETHERNET_CLASS ethernet_interface;
 #endif
 
+#if defined(WITH_NTP) && defined(ETHERNET_USE_CH390)
+  #include <helpers/ntp/ArduinoNtpNetwork.h>
+  static NtpUdp ntp_udp;
+  static ArduinoNtpNetwork ntp_network(ntp_udp);
+  static NtpClient ntp_client(ntp_network, rtc_clock);
+#endif
+
 // include hardware serial interface
 #if defined(SERIAL_RX)
   #include <helpers/ArduinoSerialInterface.h>
@@ -356,6 +363,9 @@ void loop() {
   loopCore();
 #ifdef DISPLAY_CLASS
   ui_task.loop();
+#endif
+#if defined(WITH_NTP) && defined(ETHERNET_USE_CH390)
+  ntp_client.loop(millis(), (uint32_t)CH390.localIP() != 0);
 #endif
   rtc_clock.tick();
   board.loop();
