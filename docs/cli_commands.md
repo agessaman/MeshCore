@@ -6,6 +6,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 - [Operational](#operational)
 - [Neighbors](#neighbors-repeater-only)
+- [Posts](#posts-room-server-only)
 - [Statistics](#statistics)
 - [Logging](#logging)
 - [Information](#info)
@@ -155,6 +156,19 @@ Elsewhere it replies `Err - neighbors not enabled in this build`. If a
 
 ---
 
+## Posts (Room Server Only)
+
+### Post a message as the room server
+**Usage:**
+- `room.post <message>`
+
+**Parameters:**
+- `message`: The text of the post
+
+**Note:** The post is stored and pushed to logged-in clients like a client's post, with the room server as its author.
+
+---
+
 ## Statistics
 
 ### Clear Stats
@@ -167,6 +181,18 @@ Elsewhere it replies `Err - neighbors not enabled in this build`. If a
 - `stats-core`
 
 **Serial Only:** Yes
+
+**Note:** Output format: `{"battery_mv":<mV>,"uptime_secs":<secs>,"errors":<flags>,"queue_len":<count>}`
+
+**Note:** `errors` is a bitmask shown as "Debug flags" in the app's repeater status.
+
+| Value | Flag | Meaning |
+|-------|------|---------|
+| 1 | `ERR_EVENT_FULL` | A packet failed to send because the memory pool was full. |
+| 2 | `ERR_EVENT_CAD_TIMEOUT` | After waiting 4 seconds for a gap, a packet was transmitted into a busy network. |
+| 4 | `ERR_EVENT_STARTRX_TIMEOUT` | The radio was out of receive mode for more than 8 seconds. |
+
+Flags stay set until the node reboots or `clear stats` is run.
 
 ---
 
@@ -241,6 +267,10 @@ Elsewhere it replies `Err - neighbors not enabled in this build`. If a
 
 **Note:** Requires reboot to apply
 
+**Notes:** These settings control the setup of the radio parameters.
+Refer to the node's manual for the correct settings to use.
+**Setting a value too high or too low may violate the laws in your country.**
+
 ---
 
 #### View or change this node's transmit power
@@ -255,7 +285,9 @@ Elsewhere it replies `Err - neighbors not enabled in this build`. If a
 
 **Default:** Varies by board
 
-**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output. Refer to the node's manual for the correct setting to use. **Setting a value too high may violate the laws in your country.**
+**Notes:** This setting only controls the power level of the LoRa chip. Some nodes have an additional power amplifier stage which increases the total output.
+Refer to the node's manual for the correct setting to use.
+**Setting a value too high may violate the laws in your country.**
 
 ---
 
@@ -269,6 +301,10 @@ Elsewhere it replies `Err - neighbors not enabled in this build`. If a
 - `sf`: Spreading factor (5-12)
 - `cr`: Coding rate (5-8)
 - `timeout_mins`: Duration in minutes (must be > 0)
+
+**Notes:** These settings control the setup of the radio parameters.
+Refer to the node's manual for the correct settings to use.
+**Setting a value too high or too low may violate the laws in your country.**
 
 **Note:** This is not saved to preferences and will clear on reboot
 
@@ -621,6 +657,9 @@ Elsewhere it replies `Err - neighbors not enabled in this build`. If a
 - `set dutycycle 1` — 1% duty cycle (strictest EU requirement)
 
 > **Note:** Added in firmware v1.15.0
+
+**Notes:** Refer to the node's manual for the correct settings to use.
+**Setting a value too high may violate the laws in your country.**
 
 ---
 
@@ -1120,7 +1159,21 @@ region save
 **Parameters:**
 - `value`: `0` for continuous tracking, or a period. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default).
 
-**Note:** A periodic acquisition stops after receiving a valid fix, then resumes after the configured period.
+**Note:** A periodic acquisition stops after receiving a valid fix, then resumes after the configured period. Without a fix it stops after 5 minutes (`GPS_PERIODIC_ACQUISITION_TIMEOUT_MS`), or, until the first fix since boot, after the first fix timeout (see `gps firstfix`).
+
+---
+
+#### View or change the first fix timeout
+**Usage:**
+- `gps firstfix`
+- `gps firstfix <value>`
+
+**Parameters:**
+- `value`: `0` for no limit, or a duration up to `1d`. The value can be postfixed with `s`, `m`, `h` or `d` to specify the unit (seconds by default).
+
+**Default:** `1h` (`GPS_FIRST_FIX_TIMEOUT_MS`)
+
+**Note:** In periodic mode, limits an acquisition until the first valid fix since boot. A cold start can take much longer than the usual 5 minutes with a weak sky view; after the limit the GPS sleeps for the period and tries again. Saved with the other GPS settings.
 
 ---
 
@@ -1179,7 +1232,7 @@ GPS time is written to the clock only while such a fix is current, never earlier
 Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 **Usage:**
-- `gps guard`: status, e.g. `> ok 7sat time ok +1s`, `> rej region time rej nofix`, or `... ALERT gps-clk +3600s 75m` when a trusted fix has disagreed with the clock by the same offset for `GPS_GUARD_ALERT_MIN` minutes. While the alert is active, the offset in hours is also reported in telemetry on the next free channel.
+- `gps guard`: status, e.g. `> ok 7sat time ok +1s`, `> rej region time rej nofix`, `> ok 7sat time wait` (last check passed, no current trusted fix to check again, e.g. GPS asleep between periodic fixes), or `... ALERT gps-clk +3600s 75m` when a trusted fix has disagreed with the clock by the same offset for `GPS_GUARD_ALERT_MIN` minutes.
 - `gps guard on`, `gps guard off`: turn the guard on or off (saved, default on). While off, every fix and GPS time is accepted and `gps guard` shows `off`.
 - `gps guard accept`: while an alert is active, confirm that the GPS time is right and apply it to the clock.
 - `gps fence`, `gps fence <metres>`: fence radius around the configured `lat`/`lon` (`0` = off). Default `GPS_GUARD_FENCE_M` (1000); a value set here is saved.
@@ -1195,6 +1248,8 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 #### View or change the GPS advert policy
 **Usage:**
+- `get advert.loc`
+- `set advert.loc <policy>`
 - `gps advert`
 - `gps advert <policy>`
 
@@ -1202,9 +1257,11 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 - `policy`: `none`|`share`|`prefs` 
   - `none`: don't include location in adverts
   - `share`: share gps location (from SensorManager)
-  - `prefs`: location stored in node's lat and lon settings
+  - `prefs`: location stored in node's lat and lon settings (can be different from gps value)
 
 **Default:** `prefs`
+
+**Note:** `gps advert` command is the old format but is only accessible when a gps is attached to the unit. It has been kept for compatibility but one should prefer using `get/set` commands instead.
 
 ---
 
@@ -1532,13 +1589,6 @@ Requires WiFi connected and the MQTT bridge running.
 **Note:** Returns an error on boards without power management support.
 
 ---
-
-### Repeater health history
-
-History is queried over the mesh using the sensor-compatible `0x04` min/max/average
-request; there is no history CLI command. Retention and recording interval are controlled
-by `REPEATER_HISTORY_SLOTS` and `REPEATER_HISTORY_INTERVAL_SECS` at build time.
-See [Repeater health history](repeater_history.md) for the channel mapping and flags.
 
 ### Ethernet (when Ethernet support is compiled in)
 

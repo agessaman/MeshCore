@@ -126,6 +126,7 @@ typedef uint32_t  DispatcherAction;
 #define ERR_EVENT_CAD_TIMEOUT       (1 << 1)
 #define ERR_EVENT_STARTRX_TIMEOUT   (1 << 2)
 #define ERR_EVENT_RADIO_WATCHDOG    (1 << 3)
+#define ERR_EVENT_DIAG1             (1 << 8)    // role-specific error flag
 
 #ifndef RADIO_WATCHDOG_MS
   #define RADIO_WATCHDOG_MS  300000   // 5 minutes
