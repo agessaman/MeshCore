@@ -66,6 +66,7 @@ input.dirty,select.dirty{border-color:var(--warn)}
 .tgl u{position:absolute;inset:0;background:var(--in-line);border-radius:99px;transition:.15s;pointer-events:none}
 .tgl u:before{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;background:#fff;border-radius:50%;transition:.15s}
 .tgl input:checked+u{background:var(--acc)}
+.tgl input:checked+u:before{background:var(--acc-ink)}
 .tgl input:checked+u:before{left:21px}
 button.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;font:inherit;font-size:14px;font-weight:650;
   padding:9px 16px;border-radius:9px;cursor:pointer;background:var(--acc);color:var(--acc-ink)}

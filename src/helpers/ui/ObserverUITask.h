@@ -11,6 +11,7 @@ class ObserverUITask : public BaseUITask {
   char _version_info[32];
   unsigned long _powering_off_at = 0;
   unsigned long _started_at = 0;
+  bool _boot_screen_done = false;   // latched so a millis() rollover never re-shows it
   unsigned long _timeout_seen = 0;   // to notice a live `display.timeout` change
   uint8_t _flip_seen = 0xFF;         // 0xFF forces the first apply
 
@@ -22,6 +23,7 @@ class ObserverUITask : public BaseUITask {
 #endif
 
   void applyDisplayFlip();
+  bool inBootScreen();
 
 protected:
   NodePrefs* _node_prefs = NULL;

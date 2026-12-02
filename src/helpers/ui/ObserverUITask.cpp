@@ -66,6 +66,13 @@ unsigned long ObserverUITask::displayTimeoutMillis() const {
   return AUTO_OFF_MILLIS;
 }
 
+bool ObserverUITask::inBootScreen() {
+  if (!_boot_screen_done && (unsigned long)(millis() - _started_at) >= BOOT_SCREEN_MILLIS) {
+    _boot_screen_done = true;
+  }
+  return !_boot_screen_done;
+}
+
 void ObserverUITask::invalidateFrame() {
 #ifdef DISPLAY_REDRAW_ON_CHANGE
   _frame_valid = false;
@@ -140,7 +147,7 @@ void ObserverUITask::renderHome() {
 }
 
 long ObserverUITask::renderCurrScreen() {
-  if (millis() < _started_at + BOOT_SCREEN_MILLIS) { // boot screen
+  if (inBootScreen()) { // boot screen
     // meshcore logo
     _display->setColor(UIColor::corp_blue);
     int logoWidth = 128;
@@ -221,7 +228,7 @@ uint32_t ObserverUITask::getFrameSignature() {
   uint32_t signature = DisplayFrameSignature::INITIAL;
   char tmp[80];
 
-  if (millis() < _started_at + BOOT_SCREEN_MILLIS) {
+  if (inBootScreen()) {
     signature = DisplayFrameSignature::append(signature, "boot");
     return DisplayFrameSignature::append(signature, _version_info);
   }
