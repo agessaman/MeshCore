@@ -6,6 +6,8 @@
 #include <helpers/MQTTPresets.h>
 #include <helpers/MQTTNeighborsPolicy.h>
 #include <helpers/MQTTPrefsStorage.h>
+#include <helpers/poll/PollPrefsPolicy.h>
+#include <helpers/poll/PollWipe.h>
 #include <helpers/WifiPowerSavePolicy.h>
 #include <helpers/WifiTxPowerPolicy.h>
 
@@ -484,6 +486,7 @@ class MQTTPrefsSerializer : public ConfigSerializer {
       _prefs->display_flip = static_cast<uint8_t>(_flip);
     }
   };
+
 
   MQTTPrefs* _prefs;
   int32_t _version = MQTT_PREFS_JSON_FORMAT_VERSION;

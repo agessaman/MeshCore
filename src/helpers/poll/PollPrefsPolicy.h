@@ -3,9 +3,10 @@
 // Pure checks for repeater-poll settings. Shared by /mqtt.json repair and the
 // poll CLI so a value accepted on one path is accepted on the other. No Arduino.
 
-#include "PollPrefsValidation.h"
+#include "../MQTTPrefsStorage.h"
 #include "PollTypes.h"
 #include "PollWipe.h"
+#include "PollPrefsValidation.h"   // shared with the dev/prod poll-prefs serializer
 
 #include <stddef.h>
 #include <stdint.h>

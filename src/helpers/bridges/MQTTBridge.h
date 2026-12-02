@@ -17,7 +17,6 @@
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
 #include "helpers/MQTTConnectionPolicy.h"
-#include "helpers/ObserverBuildDefaults.h"
 #include "helpers/poll/PollBuild.h"
 #if defined(WITH_REPEATER_POLL)
 #include "helpers/poll/PollControlTypes.h"

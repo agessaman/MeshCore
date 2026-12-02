@@ -11,6 +11,9 @@
 //    first accepted sync), so a spoofer cannot walk the clock away.
 // A trusted fix that keeps disagreeing with the clock by the same offset raises an alert;
 // the operator can then accept that GPS time (acceptAlertedTime()).
+//
+// epochFromFields() is always available, with or without GPS_GUARD: the location providers use it
+// to turn the receiver's date and time into an epoch.
 
 #include <Arduino.h>
 #include <MeshCore.h>
@@ -106,6 +109,20 @@ class GpsGuard {
   }
 
 public:
+  // UTC date and time fields as reported by a receiver -> Unix epoch, or 0 if any field is out of
+  // range. Receivers (and their libraries) hand these over unchecked: MicroNMEA turns any two
+  // characters into a value 0..255, and both RTClib's DateTime and SparkFun's getUnixEpoch() index
+  // their days-per-month tables with the month without a range check.
+  static uint32_t epochFromFields(uint16_t year, uint8_t month, uint8_t day,
+                                  uint8_t hour, uint8_t minute, uint8_t second) {
+    static const uint8_t days_in_month[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (year < 2020 || year > 2099 || month < 1 || month > 12) return 0;
+    uint8_t mdays = days_in_month[month - 1];
+    if (month == 2 && year % 4 == 0) mdays = 29;   // 2020..2099: every fourth year is a leap year
+    if (day < 1 || day > mdays || hour > 23 || minute > 59 || second > 60) return 0;   // 60: leap second
+    return DateTime(year, month, day, hour, minute, second).unixtime();
+  }
+
   // Plausible GPS time window: not before this firmware was built, at most 10 years after.
   static uint32_t minEpoch() {
     static const uint32_t min_epoch = DateTime(__DATE__, __TIME__).unixtime() - 86400;
@@ -133,7 +150,6 @@ public:
     strcpy(_time_status, "-");
   }
   bool isTimeAlert() const { return _time_alert; }
-  long getAlertOffset() const { return _time_disagree_offset; }
 
   // Fix as reported by the receiver: lat/lon in micro-degrees, HDOP in tenths (255 = unknown),
   // gps_time = UTC epoch of the fix. Returns true if the fix can be stored as trusted.
@@ -280,16 +296,17 @@ public:
     return true;
   }
 
-  // e.g. "ok 7sat time ok +1s", "rej region time rej nofix",
+  // e.g. "ok 7sat time ok +1s", "ok 7sat time wait", "rej region time rej nofix",
   // "ok 9sat time rej step 3600s ALERT gps-clk +3600s 75m"
   void formatStatus(char* out, size_t out_size) const {
     if (!_enabled) {
       snprintf(out, out_size, "off");
       return;
     }
-    // The time status is only refreshed when a sync is due: without a current trusted fix,
-    // do not keep showing an old "ok" as if GPS time were usable now.
-    const char* time_status = (_time_status[0] == 'o' && !trustedFixIsCurrent()) ? "rej nofix" : _time_status;
+    // The time status is only refreshed when a sync is due. Without a current trusted fix
+    // (e.g. GPS asleep between periodic fixes) an old "ok" is not shown as current: the last
+    // check passed and the next one waits for a trusted fix.
+    const char* time_status = (_time_status[0] == 'o' && !trustedFixIsCurrent()) ? "wait" : _time_status;
     if (_time_alert) {
       snprintf(out, out_size, "%s time %s ALERT gps-clk %+lds %lum", _fix_status, time_status,
                _time_disagree_offset, (unsigned long)((uint32_t)(millis() - _time_disagree_since_ms) / 60000));

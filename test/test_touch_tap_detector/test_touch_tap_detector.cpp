@@ -1,4 +1,4 @@
-#include "helpers/ui/TouchTapDetector.h"
+#include "helpers/ui/observer-dashboard/TouchTapDetector.h"
 
 #include <gtest/gtest.h>
 

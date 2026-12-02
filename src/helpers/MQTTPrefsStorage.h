@@ -157,7 +157,6 @@ struct MQTTPrefs {
   // Bounded self-heal reboot when MQTT is stuck (mqtt.selfheal): 1 on, 0 off (default).
   // Runtime only, like display_timeout_secs.
   uint8_t mqtt_selfheal_enabled;
-
   // Repeater polling. Runtime only, like display_timeout_secs: absent from
   // LegacyV1MQTTPrefs so the frozen binary layouts stay unchanged.
   uint8_t  poll_enabled;          // master switch, default 0
