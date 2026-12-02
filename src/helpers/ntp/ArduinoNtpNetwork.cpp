@@ -33,7 +33,7 @@ namespace {
 enum : uint8_t { kDnsIdle, kDnsPending, kDnsDone, kDnsFailed };
 std::atomic<uint8_t> dns_state{kDnsIdle};
 std::atomic<uint32_t> dns_ip{0};
-const char* dns_host = NULL;
+char dns_name[64];  // our own copy: the lwIP thread reads it while the caller's may change
 
 void dnsFound(const char*, const ip_addr_t* addr, void*) {
   if (addr && IP_IS_V4(addr)) {
@@ -46,7 +46,7 @@ void dnsFound(const char*, const ip_addr_t* addr, void*) {
 
 void dnsStart(void*) {  // runs on the lwIP thread
   ip_addr_t addr;
-  err_t err = dns_gethostbyname_addrtype(dns_host, &addr, dnsFound, NULL, LWIP_DNS_ADDRTYPE_IPV4);
+  err_t err = dns_gethostbyname_addrtype(dns_name, &addr, dnsFound, NULL, LWIP_DNS_ADDRTYPE_IPV4);
   if (err == ERR_OK) dnsFound(NULL, &addr, NULL);
   else if (err != ERR_INPROGRESS) dns_state.store(kDnsFailed);
 }
@@ -55,9 +55,10 @@ void dnsStart(void*) {  // runs on the lwIP thread
 NtpNetwork::Lookup ArduinoNtpNetwork::resolve(const char* host, uint32_t& ip) {
   switch (dns_state.load()) {
     case kDnsIdle:
-      dns_host = host;
+      if (strlen(host) >= sizeof(dns_name)) return Lookup::Failed;
+      strcpy(dns_name, host);
       dns_state.store(kDnsPending);
-      if (tcpip_callback(dnsStart, NULL) != ERR_OK) {
+      if (tcpip_try_callback(dnsStart, NULL) != ERR_OK) {  // never blocks on a full mailbox
         dns_state.store(kDnsIdle);
         return Lookup::Failed;
       }
@@ -66,7 +67,7 @@ NtpNetwork::Lookup ArduinoNtpNetwork::resolve(const char* host, uint32_t& ip) {
     case kDnsFailed: {
       const bool done = dns_state.load() == kDnsDone;
       dns_state.store(kDnsIdle);
-      if (dns_host != host) return resolve(host, ip);  // answer for a previous server
+      if (strcmp(dns_name, host) != 0) return resolve(host, ip);  // answer for a previous server
       if (!done) return Lookup::Failed;
       ip = dns_ip.load();
       return Lookup::Done;

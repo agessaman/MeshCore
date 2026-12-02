@@ -6,24 +6,36 @@
 void NtpClient::loop(uint32_t now_ms, bool network_ready) {
   if (!network_ready) {
     if (_state == State::Waiting) _net.close();
-    if (_state != State::Idle) _next_due_ms = now_ms;  // retry once the link is back
     _state = State::Idle;
     _network_ready = false;
     return;
+  }
+  // Sync soon after any reconnect; this also keeps a deadline that went stale
+  // during a long outage from looking like a future one after millis() wraps.
+  if (!_network_ready && (!_attempted || now_ms - _last_attempt_ms >= kFirstRetryMs)) {
+    _next_due_ms = now_ms;
   }
   _network_ready = true;
 
   switch (_state) {
     case State::Idle:
       if (_attempted && (int32_t)(now_ms - _next_due_ms) < 0) return;
-      _state = State::Resolving;
       _started_ms = _last_attempt_ms = now_ms;
       _attempted = true;
+      // Reuse the last address while it keeps answering, so DNS (which blocks
+      // on nRF52) runs about once a day rather than every sync.
+      if (_ip_valid && now_ms - _resolved_ms < kDnsCacheMs) {
+        startExchange(now_ms);
+        return;
+      }
+      _state = State::Resolving;
       // fall through
 
     case State::Resolving:
       switch (_net.resolve(_server, _server_ip)) {
         case NtpNetwork::Lookup::Done:
+          _ip_valid = true;
+          _resolved_ms = now_ms;
           startExchange(now_ms);
           break;
         case NtpNetwork::Lookup::Failed:
@@ -85,6 +97,7 @@ void NtpClient::finish(uint32_t now_ms, const char* error) {
   if (_state == State::Waiting) _net.close();
   _state = State::Idle;
   _last_error = error;
+  if (error) _ip_valid = false;  // look the name up again next time
 
   uint32_t delay;
   if (error == NULL) {
@@ -122,6 +135,7 @@ void NtpClient::setServer(const char* server) {
   _server = (server == NULL || server[0] == 0) ? NTP_SERVER : server;
   if (_state == State::Waiting) _net.close();
   _state = State::Idle;
+  _ip_valid = false;
   _failures = 0;
   _last_error = NULL;
   _attempted = false;  // due on the next loop()

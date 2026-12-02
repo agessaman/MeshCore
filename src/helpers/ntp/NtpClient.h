@@ -37,6 +37,7 @@ public:
   static const uint32_t kResolveTimeoutMs = 20UL * 1000;
   static const uint32_t kReplyTimeoutMs = 2000;
   static const uint32_t kManualSyncGapMs = 15UL * 1000;
+  static const uint32_t kDnsCacheMs = 24UL * 60 * 60 * 1000;
 
   enum class SyncRequest : uint8_t { Started, Busy, TooSoon };
 
@@ -104,5 +105,7 @@ private:
   uint8_t _failures = 0;
   const char* _last_error = NULL;
   uint32_t _server_ip = 0;
+  bool _ip_valid = false;
+  uint32_t _resolved_ms = 0;
   NtpPacket::Nonce _nonce = { 0, 0 };
 };

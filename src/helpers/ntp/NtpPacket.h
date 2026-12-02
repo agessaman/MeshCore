@@ -25,7 +25,7 @@ enum Reject : uint8_t {
   kLeapAlarm,       // LI=3: the server's clock is not set
   kBadStratum,      // 0 (kiss-of-death) or 16+ (unsynchronized)
   kOriginMismatch,  // did not echo our request's transmit timestamp
-  kZeroTransmit,    // no transmit timestamp
+  kZeroTransmit,    // no receive or transmit timestamp
   kTooEarly,        // before the caller's floor
   kTooLate,         // after the caller's ceiling
 };
@@ -87,8 +87,13 @@ static inline Result validate(const uint8_t* data, size_t len, bool source_ok, N
     return r;
   }
 
+  // A server that answered fills in both its receive and transmit timestamps.
   const uint32_t tx_seconds = readU32(data + 40);
-  if (tx_seconds == 0 && readU32(data + 44) == 0) { r.reject = kZeroTransmit; return r; }
+  if ((tx_seconds == 0 && readU32(data + 44) == 0) ||
+      (readU32(data + 32) == 0 && readU32(data + 36) == 0)) {
+    r.reject = kZeroTransmit;
+    return r;
+  }
 
   const uint32_t epoch = unixFromNtpSeconds(tx_seconds);
   if (epoch < min_epoch) { r.reject = kTooEarly; return r; }

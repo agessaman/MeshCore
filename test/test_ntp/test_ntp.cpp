@@ -21,7 +21,8 @@ void makeReply(uint8_t out[48], Nonce nonce, uint32_t unix_epoch = NOW) {
   out[1] = 2;
   writeU32(out + 24, nonce.seconds);
   writeU32(out + 28, nonce.fraction);
-  writeU32(out + 40, unix_epoch + kUnixOffset);
+  writeU32(out + 32, unix_epoch + kUnixOffset);  // receive
+  writeU32(out + 40, unix_epoch + kUnixOffset);  // transmit
 }
 
 Result check(const uint8_t* data, size_t len, bool source_ok = true) {
@@ -104,6 +105,10 @@ TEST(NtpPacket, TransmitTimestampIsChecked) {
   writeU32(pkt + 44, 1);  // fractional second just after the 2036 rollover
   EXPECT_NE(kZeroTransmit, check(pkt, sizeof(pkt)).reject);
 
+  makeReply(pkt, NONCE);
+  writeU32(pkt + 32, 0);  // no receive timestamp
+  EXPECT_EQ(kZeroTransmit, check(pkt, sizeof(pkt)).reject);
+
   makeReply(pkt, NONCE, MIN_EPOCH - 1);
   EXPECT_EQ(kTooEarly, check(pkt, sizeof(pkt)).reject);
 
@@ -146,7 +151,10 @@ public:
   std::deque<Datagram> inbox;
   uint8_t next_random = 1;
 
+  int resolves = 0;
+
   Lookup resolve(const char*, uint32_t& ip) override {
+    resolves++;
     if (lookup == Lookup::Done) ip = SERVER_IP;
     return lookup;
   }
@@ -369,6 +377,29 @@ TEST_F(ClientTest, AlwaysStepBackIsOptIn) {
   net.reply(NOW);
   step(10);
   EXPECT_EQ(NOW, clock.now);
+}
+
+TEST_F(ClientTest, ReusesTheAddressUntilItFails) {
+  step();
+  net.reply(NOW);
+  step(10);
+  step(2 * NtpClient::kSyncIntervalMs);
+  EXPECT_EQ(2, net.sends);
+  EXPECT_EQ(1, net.resolves);  // cached
+  step(NtpClient::kReplyTimeoutMs);  // no reply: drop the cached address
+  step(NtpClient::kFirstRetryMs * 2);
+  EXPECT_EQ(3, net.sends);
+  EXPECT_EQ(2, net.resolves);
+}
+
+TEST_F(ClientTest, ReconnectAfterLongOutageSyncsPromptly) {
+  step();
+  net.reply(NOW);
+  step(10);
+  ms += 30UL * 24 * 3600 * 1000;  // a month offline: the old deadline is now "ahead"
+  client.loop(ms, false);
+  step(10);
+  EXPECT_EQ(2, net.sends);
 }
 
 TEST(NtpClientPolicy, ShouldStep) {
