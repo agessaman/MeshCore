@@ -1,5 +1,5 @@
 #include "MockDisplay.h"
-#include "helpers/ui/ObserverDashboard.h"
+#include "helpers/ui/observer-dashboard/ObserverDashboard.h"
 
 #include <gtest/gtest.h>
 

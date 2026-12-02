@@ -88,7 +88,6 @@ public:
       case LPP_TEMPERATURE:
       case LPP_CONCENTRATION:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
       case LPP_ALTITUDE:
       case LPP_VOLTAGE:
       case LPP_CURRENT:
@@ -111,8 +110,9 @@ public:
         return 100;
       case LPP_TEMPERATURE:
       case LPP_BAROMETRIC_PRESSURE:
-      case LPP_RELATIVE_HUMIDITY:
         return 10;
+      case LPP_RELATIVE_HUMIDITY:   // 1 byte, 0.5% units
+        return 2;
     }
     return 1;
   }
@@ -162,6 +162,12 @@ public:
     return size;
   }
 
+  static uint8_t readGPS(const uint8_t* _buf, float& lat, float& lon, float& alt) {
+    lat = getFloat(&_buf[0], 3, 10000, true);
+    lon = getFloat(&_buf[3], 3, 10000, true);
+    alt = getFloat(&_buf[6], 3, 100, true);
+    return 9;
+  }
 };
 
 class LPPReader {
