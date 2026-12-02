@@ -126,6 +126,7 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
     uint8_t ch = c->extra.sensor.min_deltas[i];    // Get channel #
     uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
     uint8_t sz = LPPData::getDataSize(t);
+    if (i + 2 + sz > c->extra.sensor.min_deltas_len) break;   // truncated record
 
     if (t == LPP_GPS) {  // special case for movement detection
       // NOTE: actual min_delta is NOT LPP_GPS but should be a LPP_DISTANCE value (4 byte, unsigned)
@@ -160,6 +161,7 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
       uint8_t ch = c->extra.sensor.min_deltas[i];    // Get channel #
       uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
       uint8_t sz = LPPData::getDataSize(t);
+      if (i + 2 + sz > c->extra.sensor.min_deltas_len) break;   // truncated record
 
       c->extra.sensor.prev_telem[i] = ch;
       c->extra.sensor.prev_telem[i + 1] = t;
@@ -251,7 +253,6 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
     }
   }
   if (req_type == REQ_TYPE_SUBSCRIBE && payload_len >= 8 && (perms & PERM_ACL_ROLE_MASK) >= PERM_ACL_READ_ONLY) {
-    memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
     uint16_t timeout_secs;
     memcpy(&timeout_secs, &payload[4], 2);
     uint8_t  reserved = payload[6];
@@ -263,7 +264,9 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
       r = region_map.getDefaultRegion();
     }
     uint8_t reply_len;
-    if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)) {
+    if (r && min_deltas_len >= 3 && min_deltas_len <= sizeof(from->extra.sensor.min_deltas)
+        && payload_len >= 8 + (size_t)min_deltas_len) {   // declared deltas must be present
+      memcpy(&from->extra.sensor.push_tag, &payload[0], 4);
       from->extra.sensor.scope_region_id = r->id;
       from->extra.sensor.expiry_timestamp = getRTCClock()->getCurrentTime() + timeout_secs;
       from->extra.sensor.min_deltas_len = min_deltas_len;
@@ -838,7 +841,7 @@ SensorMesh::SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Millise
 {
   next_local_advert = next_flood_advert = 0;
   dirty_contacts_expiry = 0;
-  last_read_time = 0;
+  last_read_time = (uint32_t)(0 - SENSOR_READ_INTERVAL_SECS * 1000UL);   // first read is due at once
   num_alert_tasks = 0;
   set_radio_at = revert_radio_at = 0;
   recv_pkt_region = NULL;
@@ -1077,7 +1080,7 @@ void SensorMesh::loop() {
   }
 
   uint32_t curr = getRTCClock()->getCurrentTime();
-  if (curr >= last_read_time + SENSOR_READ_INTERVAL_SECS) {
+  if ((uint32_t)(millis() - last_read_time) >= SENSOR_READ_INTERVAL_SECS * 1000UL) {   // millis(): immune to RTC corrections
     telemetry.reset();
     telemetry.addVoltage(TELEM_CHANNEL_SELF, (float)board.getBattMilliVolts() / 1000.0f);
     // query other sensors -- target specific
@@ -1118,7 +1121,7 @@ void SensorMesh::loop() {
 
     onSensorDataRead();
 
-    last_read_time = curr;
+    last_read_time = millis();
   }
 
   // check the alert send queue
