@@ -183,6 +183,13 @@ public:
     port = d.port;
     return (int)n;
   }
+  FakeClock* system_clock = nullptr;  // set to model a clock that is libc itself
+
+  void setSystemTime(uint32_t epoch, bool allow_backward) override {
+    if (system_clock && NtpClient::shouldStep(system_clock->now, epoch, allow_backward)) {
+      system_clock->now = epoch;
+    }
+  }
   void close() override { is_open = false; }
   void random(uint8_t* buf, size_t len) override {
     for (size_t i = 0; i < len; i++) buf[i] = next_random++;
@@ -400,6 +407,25 @@ TEST_F(ClientTest, ReconnectAfterLongOutageSyncsPromptly) {
   client.loop(ms, false);
   step(10);
   EXPECT_EQ(2, net.sends);
+}
+
+TEST_F(ClientTest, OffsetIsMeasuredBeforeASystemClockStep) {
+  net.system_clock = &clock;  // ESP32RTCClock: the RTCClock reads libc
+  clock.now = NOW + 500;
+  step();
+  net.reply(NOW);
+  step(10);
+  EXPECT_EQ(NOW, clock.now);
+  EXPECT_EQ(-500, client.lastOffset());
+  EXPECT_EQ(0, clock.sets);  // already set through the system clock
+}
+
+TEST_F(ClientTest, StatusNamesTheServerThatAnswered) {
+  step();
+  net.reply(NOW);
+  step(10);
+  client.setServer("other.example.org");
+  EXPECT_NE(nullptr, strstr(status(), "via " NTP_SERVER));
 }
 
 TEST(NtpClientPolicy, ShouldStep) {

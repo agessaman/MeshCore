@@ -116,16 +116,17 @@ void NtpClient::finish(uint32_t now_ms, const char* error) {
 
 void NtpClient::apply(uint32_t epoch) {
   const bool allow_backward = !_synced || _manual || _always_step_back;
-  _net.setSystemTime(epoch, allow_backward);  // first, so a libc-backed RTCClock reads it back
-
   const uint32_t current = _clock.getCurrentTime();
+  const bool step = shouldStep(current, epoch, allow_backward);
   _last_offset = (int32_t)(epoch - current);
-  _offset_left = false;
-  if (shouldStep(current, epoch, allow_backward)) {
-    _clock.setCurrentTime(epoch);
-  } else if (_last_offset < -1) {
-    _offset_left = true;
-  }
+  _offset_left = !step && _last_offset < -1;
+
+  _net.setSystemTime(epoch, allow_backward);
+  // The RTCClock may be the system clock itself, already set just above.
+  if (step && _clock.getCurrentTime() != epoch) _clock.setCurrentTime(epoch);
+
+  strncpy(_synced_from, _server, sizeof(_synced_from) - 1);
+  _synced_from[sizeof(_synced_from) - 1] = 0;
   _synced = true;
   _sync_count++;
 }
@@ -167,7 +168,7 @@ void NtpClient::formatStatus(char* out, size_t size, uint32_t now_ms) const {
   char age[12];
   if (_synced) {
     formatAge(age, sizeof(age), now_ms - _last_sync_ms);
-    int n = snprintf(out, size, "NTP: synced %s ago via %s, offset %+lds", age, _server,
+    int n = snprintf(out, size, "NTP: synced %s ago via %s, offset %+lds", age, _synced_from,
                      (long)_last_offset);
     if (_offset_left && n > 0 && (size_t)n < size) {
       n += snprintf(out + n, size - n, " (ahead; 'ntp sync' to step back)");

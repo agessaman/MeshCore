@@ -95,6 +95,7 @@ private:
   bool _manual = false;          // requestSync() pending: allow a backward step
   bool _always_step_back = false;
   uint32_t _sync_count = 0;
+  char _synced_from[40] = "";    // server of the last applied reply
   uint32_t _next_due_ms = 0;
   uint32_t _started_ms = 0;      // current step (resolve or exchange) began
   uint32_t _last_attempt_ms = 0;
