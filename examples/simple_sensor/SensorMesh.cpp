@@ -126,7 +126,8 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
     uint8_t ch = c->extra.sensor.min_deltas[i];    // Get channel #
     uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
     uint8_t sz = LPPData::getDataSize(t);
-    if (i + 2 + sz > c->extra.sensor.min_deltas_len) break;   // truncated record
+    uint8_t delta_sz = (t == LPP_GPS) ? LPPData::getDataSize(LPP_DISTANCE) : sz;   // GPS delta is a distance
+    if (i + 2 + delta_sz > c->extra.sensor.min_deltas_len || i + 2 + sz > sizeof(c->extra.sensor.prev_telem)) break;   // truncated record
 
     if (t == LPP_GPS) {  // special case for movement detection
       // NOTE: actual min_delta is NOT LPP_GPS but should be a LPP_DISTANCE value (4 byte, unsigned)
@@ -161,7 +162,8 @@ bool SensorMesh::telemHasChanged(ClientInfo* c) {
       uint8_t ch = c->extra.sensor.min_deltas[i];    // Get channel #
       uint8_t t = c->extra.sensor.min_deltas[i + 1];     // Get data type
       uint8_t sz = LPPData::getDataSize(t);
-      if (i + 2 + sz > c->extra.sensor.min_deltas_len) break;   // truncated record
+      uint8_t delta_sz = (t == LPP_GPS) ? LPPData::getDataSize(LPP_DISTANCE) : sz;   // GPS delta is a distance
+      if (i + 2 + delta_sz > c->extra.sensor.min_deltas_len || i + 2 + sz > sizeof(c->extra.sensor.prev_telem)) break;   // truncated record
 
       c->extra.sensor.prev_telem[i] = ch;
       c->extra.sensor.prev_telem[i + 1] = t;
@@ -227,6 +229,7 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
 
     for (int i = 0; i < n; i++) {
       auto d = &data[i];
+      if (ofs + 2 + 3 * LPPData::getDataSize(d->_lpp_type) > sizeof(reply_data)) break;   // reply full
       reply_data[ofs++] = d->_channel;
       reply_data[ofs++] = d->_lpp_type;
       uint8_t sz = LPPData::getDataSize(d->_lpp_type);
