@@ -39,6 +39,7 @@ public:
   float rx_delay_base = 0;
   float tx_delay_factor = 0;
   char guest_password[16];
+  char ro_password[16];
   float direct_tx_delay_factor = 0;
   uint32_t guard = 0;
   uint8_t sf = 0;
@@ -253,6 +254,7 @@ protected:
     def("name", node_name, sizeof(node_name));
     def("pass", password, sizeof(password));
     def("guest", guest_password, sizeof(guest_password));
+    def("ro_pass", ro_password, sizeof(ro_password));
     def("owner", owner_info, sizeof(owner_info));
     def("adv_int", advert_interval);
     def("f_adv_int", flood_advert_interval);
@@ -274,6 +276,7 @@ public:
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;
+    ro_password[0] = 0;
     bridge_secret[0] = 0;
     owner_info[0] = 0;
   }
