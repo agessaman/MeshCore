@@ -221,6 +221,7 @@ private:
   mesh::LocalIdentity dev_id_;    // device-only key (JSON and local modes); never uploaded
   bool     has_dev_ = false;
   bool     dev_blocked_ = false;  // its file is from a newer firmware: neither use nor overwrite it
+  bool     legacy_unsaved_ = false;   // a retired key is still in the flash record: make no new key until it is not
   uint32_t dev_retry_ms_ = 0UL - 60000UL;
   uint8_t  store_state_;   // poll::StateLoad of the last load
   uint8_t  recovered_from_;   // state file holding the newest record when it is not the main one
@@ -320,7 +321,7 @@ private:
   uint32_t id_retry_ms_;
   bool     ntp_seen_;
   bool     save_due_;
-  bool     save_safety_;   // an admin stop or drill result is not on flash yet
+  bool     save_safety_;   // an admin stop, drill result or key retirement is not on flash yet
   uint32_t save_retry_ms_;
   uint32_t ahead_save_ms_;
   bool     ahead_saved_;   // ahead_save_ms_ is set
