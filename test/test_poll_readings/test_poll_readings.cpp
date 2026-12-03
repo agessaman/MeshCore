@@ -104,7 +104,7 @@ TEST(PollReadings, BatteryV1StatusMatchesTheExample) {
   initKeys();
   const poll::Reading r = fullStatusReading(0x22);
   const std::string expected =
-      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"2222222222222222222222222222222222222222222222222222222222222222","battery_mv":4038,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":6.5,"stats":{"uptime_secs":788089,"noise_floor":-116,"last_rssi":-114,"last_snr":1.25,"tx_queue":0,"packets_recv":81234,"packets_sent":20276,"recv_flood":76198,"recv_direct":5012,"sent_flood":19211,"sent_direct":1065,"tx_air_secs":18301,"rx_air_secs":73835,"flood_dups":56298,"direct_dups":36,"recv_errors":28074,"err_events":2},"tag":1794484800,"packet_hash":"0123456789ABCDEF"}]})json";
+      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"2222222222222222222222222222222222222222222222222222222222222222","battery_mv":4038,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":6.5,"stats":{"uptime_secs":788089,"noise_floor":-116,"last_rssi":-114,"last_snr":1.25,"tx_queue":0,"packets_recv":81234,"packets_sent":20276,"recv_flood":76198,"recv_direct":5012,"sent_flood":19211,"sent_direct":1065,"tx_air_secs":18301,"rx_air_secs":73835,"flood_dups":56298,"direct_dups":36,"recv_errors":28074,"err_events":2},"tag":1794484800,"packet_hash":"0123456789ABCDEF","requested":false}]})json";
   expectReading(expected, poll::kReadingV1, "Cadham Village", r);
 }
 
@@ -122,7 +122,7 @@ TEST(PollReadings, ShortStatusWritesOnlyTheStatsItHad) {
   r.battery_mv = r.status.battery_mv;
 
   const std::string expected =
-      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"2222222222222222222222222222222222222222222222222222222222222222","battery_mv":3900,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","stats":{"noise_floor":-110,"last_rssi":-90,"tx_queue":0}}]})json";
+      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"2222222222222222222222222222222222222222222222222222222222222222","battery_mv":3900,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","stats":{"noise_floor":-110,"last_rssi":-90,"tx_queue":0},"requested":false}]})json";
   expectReading(expected, poll::kReadingV1, "Cadham Village", r);
 }
 
@@ -133,7 +133,7 @@ TEST(PollReadings, BatteryV1TelemetryCarriesNoLpp) {
   EXPECT_TRUE(r.has_battery);
   EXPECT_EQ(3940, r.battery_mv);
   const std::string expected =
-      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","temperature_c":16.5}]})json";
+      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","temperature_c":16.5,"requested":false}]})json";
   expectReading(expected, poll::kReadingV1, "Cadham Village", r);
 
   // Without a voltage the version 1 field is still written, as a zero.
@@ -142,7 +142,7 @@ TEST(PollReadings, BatteryV1TelemetryCarriesNoLpp) {
   EXPECT_FALSE(no_volts.has_battery);
   EXPECT_FALSE(poll::readingPublishable(poll::kReadingV1, no_volts));
   const std::string zero =
-      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":0,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","temperature_c":16.5}]})json";
+      R"json({"v":1,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":0,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","temperature_c":16.5,"requested":false}]})json";
   expectReading(zero, poll::kReadingV1, "Cadham Village", no_volts);
 }
 
@@ -151,7 +151,7 @@ TEST(PollReadings, TelemetryV2KeepsTheLppRecords) {
   const uint8_t data[8] = {1, 116, 0x01, 0x8A, 1, 103, 0x00, 0xA5};
   const poll::Reading r = telemetryReading(data, sizeof(data), 0x33);
   const std::string expected =
-      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","temperature_c":16.5,"lpp":"0174018a016700a5"}]})json";
+      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","temperature_c":16.5,"lpp":"0174018a016700a5","requested":false}]})json";
   expectReading(expected, poll::kReadingV2, "Cadham Village", r);
 }
 
@@ -165,7 +165,7 @@ TEST(PollReadings, TelemetryV2WithoutVoltageAndWithAnUnknownRecord) {
   EXPECT_EQ(6, r.lpp_len);
   EXPECT_TRUE(poll::readingPublishable(poll::kReadingV2, r));
   const std::string expected =
-      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"4444444444444444444444444444444444444444444444444444444444444444","source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","lpp":"0267006401fa"}]})json";
+      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"4444444444444444444444444444444444444444444444444444444444444444","source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","lpp":"0267006401fa","requested":false}]})json";
   expectReading(expected, poll::kReadingV2, "Cadham Village", r);
 }
 
@@ -179,7 +179,7 @@ TEST(PollReadings, TelemetryV2WithZeroVoltageAndPadding) {
   EXPECT_EQ(0, r.battery_mv);
   EXPECT_EQ(4, r.lpp_len);
   const std::string expected =
-      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"5555555555555555555555555555555555555555555555555555555555555555","battery_mv":0,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","lpp":"01740000"}]})json";
+      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"5555555555555555555555555555555555555555555555555555555555555555","battery_mv":0,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","lpp":"01740000","requested":false}]})json";
   expectReading(expected, poll::kReadingV2, "Cadham Village", r);
 }
 
@@ -187,7 +187,7 @@ TEST(PollReadings, TelemetryV2StatusReadsNoLpp) {
   initKeys();
   const poll::Reading r = fullStatusReading(0x22);
   const std::string expected =
-      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"2222222222222222222222222222222222222222222222222222222222222222","battery_mv":4038,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":6.5,"stats":{"uptime_secs":788089,"noise_floor":-116,"last_rssi":-114,"last_snr":1.25,"tx_queue":0,"packets_recv":81234,"packets_sent":20276,"recv_flood":76198,"recv_direct":5012,"sent_flood":19211,"sent_direct":1065,"tx_air_secs":18301,"rx_air_secs":73835,"flood_dups":56298,"direct_dups":36,"recv_errors":28074,"err_events":2},"tag":1794484800,"packet_hash":"0123456789ABCDEF"}]})json";
+      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"2222222222222222222222222222222222222222222222222222222222222222","battery_mv":4038,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":6.5,"stats":{"uptime_secs":788089,"noise_floor":-116,"last_rssi":-114,"last_snr":1.25,"tx_queue":0,"packets_recv":81234,"packets_sent":20276,"recv_flood":76198,"recv_direct":5012,"sent_flood":19211,"sent_direct":1065,"tx_air_secs":18301,"rx_air_secs":73835,"flood_dups":56298,"direct_dups":36,"recv_errors":28074,"err_events":2},"tag":1794484800,"packet_hash":"0123456789ABCDEF","requested":false}]})json";
   expectReading(expected, poll::kReadingV2, "Cadham Village", r);
   EXPECT_EQ(std::string::npos, expected.find("\"lpp\""));
 }
@@ -207,7 +207,7 @@ TEST(PollReadings, OriginIsEscapedLikeTheClaim) {
   r.battery_mv = r.status.battery_mv;
 
   const std::string expected =
-      R"json({"v":1,"origin":"Cadham \"Village\" \\ Caf\u00e9 \ud83d\ude00\n\t\u0001/<>","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"6666666666666666666666666666666666666666666666666666666666666666","battery_mv":500,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","stats":{}}]})json";
+      R"json({"v":1,"origin":"Cadham \"Village\" \\ Caf\u00e9 \ud83d\ude00\n\t\u0001/<>","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"6666666666666666666666666666666666666666666666666666666666666666","battery_mv":500,"source":"poll","reply_hops":0,"method":"status","sampled_at":"2023-11-14T22:13:20.000000+00:00","stats":{},"requested":false}]})json";
   expectReading(expected, poll::kReadingV1, origin, r);
 }
 
@@ -252,7 +252,11 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
   r.status_len = 56;
   r.battery_mv = 65535;
   r.tag = 4294967295u;
-  r.requested = true;
+  r.requested = false;   // "false" is one byte longer than "true"
+  r.has_poll_key = true;
+  memset(r.poll_key, 0xCD, sizeof(r.poll_key));
+  r.access = poll::ACCESS_READ_WRITE;
+  r.login_key = poll::CLAIM_KEY_PASSWORD;
   uint8_t sig[poll::kReadingSigSize];
   memset(sig, 0xEE, sizeof(sig));
 
@@ -260,7 +264,7 @@ TEST(PollReadings, WorstCaseFitsKReadingJsonMax) {
   const size_t len = poll::buildReadingJson(buf.data(), poll::kReadingJsonMax, poll::kReadingV2,
                                             origin, g_origin_pub, kNowTs, plugin, r, sig);
   ASSERT_GT(len, 0u);
-  EXPECT_EQ(1674u, len);
+  EXPECT_EQ(1792u, len);
   EXPECT_LT(len + 1, (size_t)poll::kReadingJsonMax);
   EXPECT_EQ('\0', buf[len]);
   // One byte short of room for the payload and its terminator is refused whole.
@@ -291,7 +295,7 @@ TEST(PollReadings, RssiFollowsSnrAndSigEndsTheEnvelope) {
   const size_t len = poll::buildReadingJson(buf, sizeof(buf), poll::kReadingV2, "Cadham Village", g_origin_pub,
                                             kNowTs, kPlugin, r, sig);
   const std::string expected =
-      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":16.5,"lpp":"0174018a016700a5"}],"sig":")json" +
+      R"json({"v":2,"origin":"Cadham Village","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","readings":[{"node_id":"3333333333333333333333333333333333333333333333333333333333333333","battery_mv":3940,"source":"poll","reply_hops":0,"method":"telemetry","sampled_at":"2023-11-14T22:13:20.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":16.5,"lpp":"0174018a016700a5","requested":false}],"sig":")json" +
       sig_hex + "\"}";
   ASSERT_EQ(expected.size(), len);
   EXPECT_EQ(expected, std::string(buf, len));
@@ -313,16 +317,16 @@ TEST(PollReadings, SignedMessageUsesTheIntegersTheJsonCarries) {
   size_t len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
   const std::string origin = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
   const std::string node(64, '3');
-  EXPECT_EQ("corescope-reading/v1|2|" + origin + "|2023-11-14T22:13:23.000000+00:00|" + node +
+  EXPECT_EQ("corescope-reading/v2|2|" + origin + "|2023-11-14T22:13:23.000000+00:00|" + node +
                 "|telemetry|2023-11-14T22:13:20.000000+00:00|3940|165|92|-87|0|1794484800|0123456789abcdef|"
-                "0174018a016700a5||",
+                "0174018a016700a5||0|||",
             std::string(msg, len));
 
   // Version 1 writes the battery even without a voltage (as 0), and never carries lpp.
   r.has_battery = false;
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV1, g_origin_pub, kNowTs, r);
   EXPECT_NE(std::string::npos, std::string(msg, len).find("|telemetry|2023-11-14T22:13:20.000000+00:00|0|165|"));
-  EXPECT_EQ("|||", std::string(msg + len - 3, 3));  // empty lpp, stats and requested
+  EXPECT_EQ("|||0|||", std::string(msg + len - 7, 7));  // empty lpp and stats, requested 0, no key or access
   // Version 2 leaves an absent battery empty.
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
   EXPECT_NE(std::string::npos, std::string(msg, len).find("2023-11-14T22:13:20.000000+00:00||165|"));
@@ -331,8 +335,9 @@ TEST(PollReadings, SignedMessageUsesTheIntegersTheJsonCarries) {
   const poll::Reading st = fullStatusReading(0x22);
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, st);
   const std::string signed_msg(msg, len);
-  EXPECT_EQ('|', signed_msg.back());  // requested is empty for the operator's own target
-  const std::string m = signed_msg.substr(0, signed_msg.size() - 1);
+  // The operator's own target, no polling key, access unknown.
+  EXPECT_EQ("|0|||", signed_msg.substr(signed_msg.size() - 5));
+  const std::string m = signed_msg.substr(0, signed_msg.size() - 5);
   EXPECT_NE(std::string::npos, m.find("|status|"));
   EXPECT_EQ("direct_dups=36,err_events=2,flood_dups=56298,last_rssi=-114,last_snr=125,noise_floor=-116,"
             "packets_recv=81234,packets_sent=20276,recv_direct=5012,recv_errors=28074,recv_flood=76198,"
@@ -530,7 +535,7 @@ TEST(PollReadings, RequestedTargetIsMarkedAndSigned) {
   r.tag = 7;
   char buf[1024];
   size_t len = build(buf, sizeof(buf), poll::kReadingV2, "o", r);
-  EXPECT_EQ(std::string::npos, std::string(buf, len).find("requested"));
+  EXPECT_NE(std::string::npos, std::string(buf, len).find(",\"tag\":7,\"requested\":false}]"));
 
   r.requested = true;
   len = build(buf, sizeof(buf), poll::kReadingV2, "o", r);
@@ -540,5 +545,70 @@ TEST(PollReadings, RequestedTargetIsMarkedAndSigned) {
 
   char msg[poll::kReadingSigMessageMax];
   len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
-  EXPECT_EQ("|0174018a016700a5||1", std::string(msg, len).substr(len - 20));
+  EXPECT_EQ("|0174018a016700a5||1|||", std::string(msg, len).substr(len - 23));
+}
+
+TEST(PollReadings, PollKeyAndAccessAreWrittenAndSigned) {
+  initKeys();
+  const uint8_t data[8] = {1, 116, 0x01, 0x8A, 1, 103, 0x00, 0xA5};
+  poll::Reading r = telemetryReading(data, sizeof(data), 0x33);
+  r.has_poll_key = true;
+  memset(r.poll_key, 0xAB, sizeof(r.poll_key));
+  r.access = poll::ACCESS_READ_ONLY;
+  r.login_key = poll::CLAIM_KEY_PASSWORD;
+  char buf[1024];
+  size_t len = build(buf, sizeof(buf), poll::kReadingV2, "o", r);
+  std::string want = ",\"poll_key\":\"";
+  for (int i = 0; i < 32; i++) want += "ab";
+  want += "\",\"access\":\"read_only\",\"key\":\"password\",\"requested\":false}]";
+  EXPECT_NE(std::string::npos, std::string(buf, len).find(want)) << std::string(buf, len);
+
+  char msg[poll::kReadingSigMessageMax];
+  len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
+  std::string tail = "|0|";
+  for (int i = 0; i < 32; i++) tail += "ab";
+  tail += "|read_only|password";
+  EXPECT_EQ(tail, std::string(msg, len).substr(len - tail.size()));
+
+  // Unknown access leaves both access and key out, in the JSON and the signed message.
+  r.access = poll::ACCESS_UNKNOWN;
+  len = build(buf, sizeof(buf), poll::kReadingV2, "o", r);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("\"access\""));
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("\"key\""));
+  len = poll::buildReadingSigMessage(msg, sizeof(msg), poll::kReadingV2, g_origin_pub, kNowTs, r);
+  EXPECT_EQ("||", std::string(msg, len).substr(len - 2));
+}
+
+TEST(PollReadings, PollKeyBindingNamesBothKeys) {
+  initKeys();
+  uint8_t poll_pub[32];
+  memset(poll_pub, 0x5A, sizeof(poll_pub));
+  char msg[poll::kPollKeyMessageMax];
+  const size_t mlen = poll::buildPollKeyMessage(msg, sizeof(msg), g_origin_pub, poll_pub, kNowTs);
+  std::string want = "corescope-poll-key/v1|000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f|";
+  for (int i = 0; i < 32; i++) want += "5a";
+  want += "|2023-11-14T22:13:23.000000+00:00";
+  EXPECT_EQ(want, std::string(msg, mlen));
+  EXPECT_LT(mlen, poll::kPollKeyMessageMax);
+
+  uint8_t s1[64], s2[64];
+  memset(s1, 0x11, sizeof(s1));
+  memset(s2, 0x22, sizeof(s2));
+  char buf[poll::kPollKeyJsonMax];
+  size_t len = poll::buildPollKeyJson(buf, sizeof(buf), "Bench", g_origin_pub, kNowTs, kPlugin, poll_pub, s1, s2);
+  std::string json = R"json({"v":1,"origin":"Bench","origin_id":"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F","timestamp":"2023-11-14T22:13:23.000000+00:00","plugin":"meshcore.observer_fw/example","poll_key":")json";
+  for (int i = 0; i < 32; i++) json += "5a";
+  json += "\",\"poll_key_sig\":\"" + std::string(128, '2') + "\",\"sig\":\"" + std::string(128, '1') + "\"}";
+  EXPECT_EQ(json, std::string(buf, len));
+
+  // Worst case: a 31-byte origin of control characters (\u escapes) and the widest plugin tag.
+  char origin[32];
+  memset(origin, 0x01, 31);
+  origin[31] = '\0';
+  char plugin[poll::kPluginTagMax];
+  memset(plugin, 0x01, sizeof(plugin) - 1);
+  plugin[sizeof(plugin) - 1] = '\0';
+  len = poll::buildPollKeyJson(buf, sizeof(buf), origin, g_origin_pub, kNowTs, plugin, poll_pub, s1, s2);
+  EXPECT_EQ(1178u, len);
+  EXPECT_LT(len + 1, sizeof(buf));
 }

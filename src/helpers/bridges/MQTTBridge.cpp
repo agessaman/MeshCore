@@ -3521,7 +3521,8 @@ bool MQTTBridge::buildTopicForSlot(int index, MQTTMessageType type, char* topic_
       static_cast<int>(MSG_NEIGHBORS) == MQTT_PUBLICATION_NEIGHBORS &&
       static_cast<int>(MSG_POLLING) == MQTT_PUBLICATION_POLLING &&
       static_cast<int>(MSG_BATTERY) == MQTT_PUBLICATION_BATTERY &&
-      static_cast<int>(MSG_TELEMETRY) == MQTT_PUBLICATION_TELEMETRY,
+      static_cast<int>(MSG_TELEMETRY) == MQTT_PUBLICATION_TELEMETRY &&
+      static_cast<int>(MSG_POLLKEY) == MQTT_PUBLICATION_POLLKEY,
       "topic router enum drift");
 
   if (!mqttTopicSlotIndexValid(index, RUNTIME_MQTT_SLOTS)) return false;
@@ -5181,7 +5182,9 @@ MQTTBridge::PollSendResult MQTTBridge::sendPollPublish(PollPublishBox& box) {
   if (!buildTopicForSlot(i, static_cast<MQTTMessageType>(box.type), topic, sizeof(topic))) {
     return PollSendResult::Failed;
   }
-  if (!publishToSlot(i, topic, box.buf, box.len, false, 1)) return PollSendResult::Failed;
+  // The observer/polling-key binding is retained so an analyzer that subscribes later still finds it.
+  const bool retained = box.type == MSG_POLLKEY;
+  if (!publishToSlot(i, topic, box.buf, box.len, retained, 1)) return PollSendResult::Failed;
   return PollSendResult::Published;
 }
 

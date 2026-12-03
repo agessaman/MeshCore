@@ -218,6 +218,18 @@ static inline uint8_t classifyReply(const Reply& r, const TargetState& t, const 
   return r.data[2] == 1 ? REPLY_LOGIN_ADMIN : REPLY_LOGIN_GUEST;
 }
 
+// The role byte of a non-admin login answer (repeaters before v1.9.0 always send 0, read as guest).
+// classifyReply has already checked the length.
+static inline uint8_t loginAnswerAccess(const Reply& r) {
+  if (!r.data || r.len < 4) return ACCESS_UNKNOWN;
+  switch (r.data[3] & 0x03) {
+    case 0: return ACCESS_GUEST;
+    case 1: return ACCESS_READ_ONLY;
+    case 2: return ACCESS_READ_WRITE;
+    default: return ACCESS_UNKNOWN;
+  }
+}
+
 // A login answer's identity: its stamp plus the code, flags and random blob after it. A clockless
 // target can repeat a stamp after a reboot, never the blob; trailing bytes differ by wrapping. Never 0.
 static inline uint32_t loginAnswerPrint(const Reply& r) {

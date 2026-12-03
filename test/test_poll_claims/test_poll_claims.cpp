@@ -40,8 +40,9 @@ size_t buildExtended(char* out, size_t cap, const char* origin, uint32_t ts, con
                      bool community, const poll::ClaimNode* nodes, uint8_t count,
                      bool accepts_requests, uint8_t request_slots, const char* plugin = kPlugin,
                      uint8_t max_slots = 0, uint16_t interval_min = 0, const char* poll_url = nullptr,
-                     const uint8_t* claim_sig = nullptr) {
+                     const uint8_t* claim_sig = nullptr, const uint8_t* poll_key = nullptr) {
   poll::ClaimOptions opts{};
+  opts.poll_key = poll_key;
   opts.extended = true;
   opts.accepts_requests = accepts_requests;
   opts.request_slots = request_slots;
@@ -549,11 +550,11 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   char msg[poll::kClaimSigMessageMax];
   const size_t len = poll::buildClaimSigMessage(msg, sizeof(msg), g_observer, kTs, true,
                                                 sigOpts("https://Live.MeshCore.ca/x"), nodes, 3);
-  std::string want = "corescope-claim/v1|000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-                     "|live.meshcore.ca|2023-11-14T22:13:20.000000+00:00|true|false|3|5|";
+  std::string want = "corescope-claim/v2|000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+                     "|live.meshcore.ca|2023-11-14T22:13:20.000000+00:00|true|false|3|5||";
   std::string a, b, c;
   for (int i = 0; i < 32; i++) { a += "0a"; b += "ab"; c += "cd"; }
-  want += a + ":pending:0:0," + b + ":pending:0:0," + c + ":pending:0:0";
+  want += a + ":pending:0:0:shared:," + b + ":pending:0:0:shared:," + c + ":pending:0:0:shared:";
   ASSERT_EQ(want.size(), len);
   EXPECT_EQ(want, std::string(msg, len));
 
@@ -576,11 +577,13 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   EXPECT_NE(std::string(msg, len), std::string(msg2, l2));
 
   // Each signed per-target field changes the message, and its values are written as the JSON writes them.
-  for (int field = 0; field < 3; field++) {
+  for (int field = 0; field < 5; field++) {
     poll::ClaimNode changed[3] = {nodes[0], nodes[1], nodes[2]};
     if (field == 0) changed[1].state = poll::CLAIM_STATE_ADMIN_STOP;
     if (field == 1) changed[1].misses = 3;
     if (field == 2) changed[1].requested = true;
+    if (field == 3) changed[1].key = poll::CLAIM_KEY_PASSWORD;
+    if (field == 4) changed[1].access = poll::ACCESS_READ_ONLY;
     const size_t lc = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, base, changed, 3);
     ASSERT_LT(0u, lc);
     EXPECT_NE(std::string(msg, len), std::string(msg2, lc));
@@ -589,9 +592,21 @@ TEST(PollClaims, ClaimSigMessageBindsObserverHostTimeAndSortedTargets) {
   one.state = poll::CLAIM_STATE_LOGIN_FAILED;
   one.misses = 12;
   one.requested = true;
+  one.key = poll::CLAIM_KEY_PASSWORD;
+  one.access = poll::ACCESS_READ_ONLY;
   l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, base, &one, 1);
   const std::string signed_one(msg2, l2);
-  EXPECT_EQ(c + ":login_failed:12:1", signed_one.substr(signed_one.rfind('|') + 1));
+  EXPECT_EQ(c + ":login_failed:12:1:password:read_only", signed_one.substr(signed_one.rfind('|') + 1));
+
+  // The own polling key sits between the slot counts and the targets.
+  uint8_t pk[poll::kPubKeySize];
+  memset(pk, 0x5a, sizeof(pk));
+  poll::ClaimOptions keyed = base;
+  keyed.poll_key = pk;
+  l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true, keyed, &one, 1);
+  std::string pk_hex;
+  for (int i = 0; i < 32; i++) pk_hex += "5a";
+  EXPECT_NE(std::string::npos, std::string(msg2, l2).find("|3|5|" + pk_hex + "|" + c + ":"));
 
   // Slot counts are clamped as the JSON writes them.
   l2 = poll::buildClaimSigMessage(msg2, sizeof(msg2), g_observer, kTs, true,
@@ -1005,15 +1020,18 @@ TEST(PollClaims, ExtendedWorstCaseFitsClaimBuffer) {
     nodes[i].state = poll::CLAIM_STATE_LOGIN_FAILED;
     nodes[i].misses = 255;
     nodes[i].requested = true;
+    nodes[i].access = poll::ACCESS_READ_WRITE;
     nodes[i].last_attempt = 4294967295u;
     nodes[i].last_ok = 4294967295u;
   }
+  uint8_t pk[poll::kPubKeySize];
+  memset(pk, 0x5a, sizeof(pk));
 
   std::vector<char> buf(poll::kClaimJsonMax + 1, 'X');
   const size_t len = buildExtended(buf.data(), buf.size(), origin.c_str(), 4294967295u,
                                    policy.c_str(), false, nodes, poll::kMaxTargets, true, 8,
-                                   plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig);
-  ASSERT_EQ(3318u, len);
+                                   plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig, pk);
+  ASSERT_EQ(3590u, len);
   EXPECT_LE(len, (size_t)poll::kClaimJsonMax);
   EXPECT_EQ(0u, poll::kClaimJsonMax % 64);
   EXPECT_LT((size_t)poll::kClaimJsonMax - len, 64u);
@@ -1024,14 +1042,38 @@ TEST(PollClaims, ExtendedWorstCaseFitsClaimBuffer) {
   std::vector<char> tight(len, 'X');
   EXPECT_EQ(0u, buildExtended(tight.data(), tight.size(), origin.c_str(), 4294967295u,
                               policy.c_str(), false, nodes, poll::kMaxTargets, true, 8,
-                              plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig));
+                              plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig, pk));
 
   // One more byte is enough for the terminator.
   std::vector<char> exact(len + 1, 'X');
   EXPECT_EQ(len, buildExtended(exact.data(), exact.size(), origin.c_str(), 4294967295u,
                                policy.c_str(), false, nodes, poll::kMaxTargets, true, 8,
-                               plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig));
+                               plugin.c_str(), poll::kMaxTargets, 1440, url.c_str(), sig, pk));
   EXPECT_EQ(0, memcmp(buf.data(), exact.data(), len));
+}
+
+TEST(PollClaims, ExtendedClaimNamesThePollKeyAndEachTargetsAccess) {
+  initKeys();
+  poll::ClaimNode nodes[2] = {makeNode(0x11, 0, false, 0, false, 0), makeNode(0x22, 0, false, 0, false, 0)};
+  nodes[0].access = poll::ACCESS_READ_ONLY;
+  uint8_t pk[poll::kPubKeySize];
+  memset(pk, 0x5a, sizeof(pk));
+  char buf[2048];
+  size_t len = buildExtended(buf, sizeof(buf), "o", kTs, "", true, nodes, 2, false, 0, kPlugin, 8, 0,
+                             "https://live.meshcore.ca", nullptr, pk);
+  const std::string json(buf, len);
+  std::string pk_hex;
+  for (int i = 0; i < 32; i++) pk_hex += "5a";
+  EXPECT_NE(std::string::npos, json.find(", \"poll_url\": \"live.meshcore.ca\", \"poll_key\": \"" + pk_hex + "\""));
+  EXPECT_NE(std::string::npos, json.find("\"state\": \"pending\", \"access\": \"read_only\", \"misses\""));
+  EXPECT_EQ(json.find("\"access\""), json.rfind("\"access\""));   // unknown access is left out
+
+  // Plain claims carry neither.
+  poll::ClaimOptions plain{};
+  plain.poll_key = pk;
+  len = poll::buildClaimJson(buf, sizeof(buf), "o", g_observer, kTs, kPlugin, "", true, nodes, 2, plain);
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("poll_key"));
+  EXPECT_EQ(std::string::npos, std::string(buf, len).find("access"));
 }
 
 }  // namespace

@@ -80,7 +80,8 @@ One reading per message, published as JSON:
  "plugin":"meshcore.observer_fw/v1.18.0.9",
  "readings":[{"node_id":"c8c8c858…","battery_mv":4226,"source":"poll","reply_hops":0,
    "method":"telemetry","sampled_at":"2026-11-22T18:04:09.000000+00:00","snr":9.2,"rssi":-87,"temperature_c":21.5,
-   "lpp":"0174107e…","tag":1763834649,"packet_hash":"9F3C…"}],
+   "lpp":"0174107e…","tag":1763834649,"packet_hash":"9F3C…",
+   "poll_key":"7d0e…","access":"guest","key":"own","requested":false}],
  "sig":"5b1e…"}
 ```
 
@@ -97,8 +98,16 @@ One reading per message, published as JSON:
 - `snr` and `rssi` are measured on the reply packet. `sig` is the node key's signature over the
   reading's fields, so an analyzer can check the reading came from this node; see
   [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md) §6.3.
-- `"requested":true` marks a target an analyzer asked you to poll (`poll.requests on`). Your
-  own targets don't carry it.
+- `poll_key` is your polling public key (`get poll.key`). `access` is the role the target gave it
+  at its last login this boot (`guest`, `read_only` or `read_write`), and `key` says whether that
+  login used a password you or the analyzer set (`password`) or the key alone (`own`). Both are
+  left out until a login is answered. An analyzer can use them to tell a repeater's owner which
+  key to grant: `setperm <poll_key> 1`.
+- Before its first reading on a slot each boot, the node also publishes a retained message on
+  `…/pollkey` that both the node key and the polling key sign, so an analyzer can check the
+  polling key really is yours.
+- `requested` is `true` for a target an analyzer asked you to poll (`poll.requests on`) and
+  `false` for your own targets.
 - Local and Beacon (`reading_format:"telemetry"`) use this envelope, `v:2`. Beacon's
   `reading_format:"json"` publishes the older `v:1` envelope on `…/battery`, which is
   deprecated.
@@ -130,11 +139,13 @@ Notes:
 - In JSON reading mode the claim also reports `accepts_requests`, `request_slots` (free
   seats), `max_slots` (`poll.limit`), `poll_interval` (`poll.interval`, in minutes) and
   `poll_url` (the host of `poll.url`, e.g. `live.meshcore.ca`; left out when the host has a
-  character outside `a-z 0-9 . - : [ ]`). Such a claim always carries
+  character outside `a-z 0-9 . - : [ ]`), `poll_key` (your polling public key) and, per
+  target, `access` once a login has been answered. Such a claim always carries
   `sig`, an Ed25519 signature by the node key (`origin_id`) over
-  `corescope-claim/v1|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<targets>`
+  `corescope-claim/v2|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<poll_key>|<targets>`
   (booleans as `true`/`false`, slot counts as integers), where `<targets>` is each target as
-  `<node_id>:<state>:<misses>:<1 if requested, else 0>`, sorted by node_id and comma-joined.
+  `<node_id>:<state>:<misses>:<1 if requested, else 0>:<key>:<access>`, sorted by node_id and
+  comma-joined.
   The message is rebuilt from the claim's fields, so re-encoded claims still verify; a valid
   signature proves the node named that analyzer, not that the analyzer accepted the node.
   Signed: `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`,

@@ -199,6 +199,7 @@ TEST(MQTTTopicRouter, PollReadingTopicsRouteLikePolling) {
   const struct { int type; const char* name; } kinds[] = {
     {MQTT_PUBLICATION_BATTERY, "battery"},
     {MQTT_PUBLICATION_TELEMETRY, "telemetry"},
+    {MQTT_PUBLICATION_POLLKEY, "pollkey"},
   };
   for (const auto& k : kinds) {
     char topic[128];
@@ -244,8 +245,10 @@ TEST(MQTTTopicRouter, PublicationTypeEnumValuesAreFrozen) {
   EXPECT_STREQ("neighbors", mqttPublicationTypeName(MQTT_PUBLICATION_NEIGHBORS));
   EXPECT_STREQ("polling", mqttPublicationTypeName(MQTT_PUBLICATION_POLLING));
   EXPECT_STREQ("battery", mqttPublicationTypeName(MQTT_PUBLICATION_BATTERY));
+  EXPECT_EQ(7, MQTT_PUBLICATION_POLLKEY);
   EXPECT_STREQ("telemetry", mqttPublicationTypeName(MQTT_PUBLICATION_TELEMETRY));
-  EXPECT_EQ(nullptr, mqttPublicationTypeName(MQTT_PUBLICATION_TELEMETRY + 1));
+  EXPECT_STREQ("pollkey", mqttPublicationTypeName(MQTT_PUBLICATION_POLLKEY));
+  EXPECT_EQ(nullptr, mqttPublicationTypeName(MQTT_PUBLICATION_POLLKEY + 1));
 }
 
 TEST(MQTTTopicRouter, SlotIataOverridesTheGlobalCodeOnlyWhenUsable) {

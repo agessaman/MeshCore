@@ -182,6 +182,8 @@ private:
     uint8_t  secret[PUB_KEY_SIZE];
     bool     custom;       // the operator set a password for this target
     char     custom_pw[poll::kCustomPasswordMax + 1];
+    uint8_t  access;       // poll::Access from the last answered login this boot
+    uint8_t  access_key;   // poll::ClaimKey that login presented: own key or a password
   };
 
   struct Event {
@@ -280,6 +282,9 @@ private:
   uint32_t reading_retry_ms_;     // millis() when that wait started
   uint8_t  reading_node_[8];      // the held reading in flight: node prefix and sample time
   uint32_t reading_sampled_;
+  bool     pollkey_pending_ = false;   // the publication in flight is the retained polling-key binding
+  uint8_t  pollkey_slot_ = 0;          // slot the binding went to this boot, 0 = none yet
+  uint8_t  pollkey_pub_[8] = {};       // prefix of the key it named
 
   // Schedule
   uint32_t last_tick_ms_;
@@ -444,6 +449,9 @@ private:
   void dropReadings(const char* why);
   void takeReading();
   void maybePublishReading(uint32_t now);
+  bool pollKeyDue() const;
+  bool publishPollKey(uint32_t now);
+  void forgetAccess(uint8_t idx);
   void updateKey(uint32_t now);
   void bindKey();
   bool nowRefused(uint8_t idx, uint32_t now, char* reply, bool local_only);

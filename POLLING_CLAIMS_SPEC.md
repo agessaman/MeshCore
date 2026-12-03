@@ -37,8 +37,10 @@ Fields added by this spec, on top of the extended claim schema:
 |---|---|---|
 | `poll_url` | string | Analyzer host (§1). Present only when `poll.url` is set and its host uses only `a-z 0-9 . - : [ ]`. Lowercase. |
 | `sig` | string, 128 lowercase hex | Ed25519 signature by the node key over the message in §4. Present exactly when `poll_url` is present. |
+| `poll_key` | string, 64 lowercase hex | The observer's own polling public key. Left out when no own key is in use (a shared key is never named). The retained binding on `…/pollkey` (POLLING_PROTOCOL.md §6.4) proves the observer holds it. |
+| `nodes[].access` | string | `guest`, `read_only` or `read_write`: the role the target's last answered login granted the polling key. Left out while unknown. |
 
-Fields the signature depends on (already in the schema): `origin_id` (64 hex, firmware emits uppercase), `community` and `accepts_requests` (booleans), `request_slots` and `max_slots` (integers), `nodes[].state` (one of `pending`, `ok`, `no_reply`, `login_failed`, `admin_stop`, `not_direct`), `nodes[].misses` (integer), `nodes[].requested` (`true` or absent), `timestamp` (string, `YYYY-MM-DDTHH:MM:SS.000000+00:00`), `nodes[].node_id` (64 hex, lowercase).
+Fields the signature depends on (already in the schema): `origin_id` (64 hex, firmware emits uppercase), `community` and `accepts_requests` (booleans), `request_slots` and `max_slots` (integers), `nodes[].state` (one of `pending`, `ok`, `no_reply`, `login_failed`, `admin_stop`, `not_direct`), `nodes[].misses` (integer), `nodes[].requested` (`true` or absent), `nodes[].key` (`own`, `password` or `shared`), `timestamp` (string, `YYYY-MM-DDTHH:MM:SS.000000+00:00`), `nodes[].node_id` (64 hex, lowercase).
 
 Firmware never sends `poll_url` without `sig`: if signing fails its own check, the claim is not sent and is retried after 60 s.
 
@@ -51,12 +53,12 @@ The plain v2 claim (non-JSON modes) carries neither field and is unchanged.
 ASCII bytes, `|`-separated, no trailing newline:
 
 ```
-corescope-claim/v1|<origin_id>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<targets>
+corescope-claim/v2|<origin_id>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<poll_key>|<targets>
 ```
 
 | Part | Value |
 |---|---|
-| `corescope-claim/v1` | Domain tag. Distinct from `corescope-guest-key/v1` (registration) and from JWTs (which start with a base64url header), so a signature cannot be replayed across protocols. |
+| `corescope-claim/v2` | Domain tag. Distinct from `corescope-guest-key/v1` (registration) and from JWTs (which start with a base64url header), so a signature cannot be replayed across protocols. |
 | `origin_id` | Lowercase hex of the node public key. |
 | `poll_url` | Exactly the claim's `poll_url` string. |
 | `timestamp` | Exactly the claim's `timestamp` string. |
@@ -64,11 +66,14 @@ corescope-claim/v1|<origin_id>|<poll_url>|<timestamp>|<community>|<accepts_reque
 | `accepts_requests` | The claim's `accepts_requests` boolean, written `true` or `false`. |
 | `request_slots` | The claim's `request_slots`, a decimal integer 0-8 with no sign or leading zeros. |
 | `max_slots` | The claim's `max_slots`, a decimal integer 1-8. A signed claim always carries it. |
-| `targets` | One entry per `nodes[]` element: `<node_id lowercased>:<state>:<misses>:<requested>`, where `state` is the claim's state string, `misses` a decimal integer 0-255, and `requested` is `1` if the node has `"requested": true`, else `0` (the field is omitted when false). Entries sorted ascending (equivalently by `node_id`, which is fixed-width and unique) and joined with `,`. Empty string for an empty claim (message then ends in `|`). |
+| `poll_key` | The claim's `poll_key`, lowercase; empty when absent. |
+| `targets` | One entry per `nodes[]` element: `<node_id lowercased>:<state>:<misses>:<requested>:<key>:<access>`, where `state` is the claim's state string, `misses` a decimal integer 0-255, `requested` is `1` if the node has `"requested": true`, else `0` (the field is omitted when false), `key` the node's `key` string, and `access` the node's `access` string or empty when absent. Entries sorted ascending (equivalently by `node_id`, which is fixed-width and unique) and joined with `,`. Empty string for an empty claim (message then ends in `|`). |
 
 The message is built from field values, not from JSON bytes, so a relay that re-encodes, reorders keys or reorders `nodes` does not break it.
 
-**Signed:** `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`, `max_slots`, and each target's `node_id`, `state`, `misses`, `requested`. Beacon acts on all of these: slot counts size requested-target assignments; `admin_stop`/`not_direct` drop the observer from a target; 3+ `misses` ranks it as failing and can replace it as poller; `admin_stop`/`login_failed` on a requested target update the request (admin stop recorded, password marked bad); `requested` separates local from handed-out targets and counts against seats. **Not signed (advisory, a relay can change them):** the other envelope fields (`v`, `origin`, `plugin`, `policy_version`, `poll_interval`) and the other per-target fields (`reply_hops`, `via`, `key`, `snr`, `last_attempt`, `last_ok`). Receivers MUST NOT make trust decisions on unsigned fields.
+**Signed:** `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`, `max_slots`, `poll_key`, and each target's `node_id`, `state`, `misses`, `requested`, `key`, `access`. Beacon acts on all of these: slot counts size requested-target assignments; `admin_stop`/`not_direct` drop the observer from a target; 3+ `misses` ranks it as failing and can replace it as poller; `admin_stop`/`login_failed` on a requested target update the request (admin stop recorded, password marked bad); `requested` separates local from handed-out targets and counts against seats. **Not signed (advisory, a relay can change them):** the other envelope fields (`v`, `origin`, `plugin`, `policy_version`, `poll_interval`) and the other per-target fields (`reply_hops`, `via`, `snr`, `last_attempt`, `last_ok`). Receivers MUST NOT make trust decisions on unsigned fields.
+
+**Older format.** Poll builds before 2026-12-03 signed `corescope-claim/v1`: no `<poll_key>` part, and targets of `<node_id>:<state>:<misses>:<requested>` only. A receiver MAY accept `v1`, but only for a claim with no `poll_key` and no `nodes[].access`, so a relay cannot add unsigned values to an old claim.
 
 ### 4.2 Signing (observer)
 
@@ -78,14 +83,14 @@ The message is built from field values, not from JSON bytes, so a relay that re-
 
 ### 4.3 Verification (receiver)
 
-1. Require `v == 2`, at most 8 `nodes`, `community`/`accepts_requests` as JSON booleans, `request_slots` an integer 0-8, `max_slots` an integer 1-8 (JSON integers, not booleans, strings or floats), and exact wire shapes: `origin_id` 64 hex, `sig` 128 hex, `poll_url` matching `[a-z0-9.:\[\]-]+`, `timestamp` matching `YYYY-MM-DDTHH:MM:SS.ffffff+00:00`, `nodes` a list of unique `node_id`s, each 64 hex, each with a known `state`, an integer `misses` 0-255, and `requested` either absent or a boolean. Reject anything else (this keeps `|` and `,` out of the fields, so the message parses one way only).
+1. Require `v == 2`, at most 8 `nodes`, `community`/`accepts_requests` as JSON booleans, `request_slots` an integer 0-8, `max_slots` an integer 1-8 (JSON integers, not booleans, strings or floats), and exact wire shapes: `origin_id` 64 hex, `sig` 128 hex, `poll_url` matching `[a-z0-9.:\[\]-]+`, `timestamp` matching `YYYY-MM-DDTHH:MM:SS.ffffff+00:00`, `nodes` a list of unique `node_id`s, each 64 hex, each with a known `state`, an integer `misses` 0-255, `requested` either absent or a boolean, a known `key`, and `access` either absent or known; `poll_key`, when present, 64 hex. Reject anything else (this keeps `|` and `,` out of the fields, so the message parses one way only).
 2. Rebuild the message per §4.1 from the received fields.
 3. Verify `sig` with the Ed25519 public key `bytes.fromhex(origin_id)`. Reject on failure.
 4. MUST reject claims whose `timestamp` is older than a freshness window (default 3600 s; claims refresh every 1800 s) or more than 300 s in the future. The reference verifier applies this by default.
 5. If the receiver serves a specific analyzer, MUST compare `poll_url` to its own host (lowercase) before acting.
 6. SHOULD keep the newest accepted `timestamp` per `origin_id` and ignore older or equal ones (replay of a stale but genuine claim). The reference verifier ships `ReplayGuard` for this.
 
-Reference implementation: [`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) (Python, `cryptography`), with a firmware-signed test vector in [`scripts/tests/test_verify_poll_claim.py`](scripts/tests/test_verify_poll_claim.py).
+Reference implementation: [`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) (Python, `cryptography`), with firmware-signed test vectors (both formats) in [`scripts/tests/test_verify_poll_claim.py`](scripts/tests/test_verify_poll_claim.py).
 
 ### 4.4 Known limits of L1
 
@@ -146,20 +151,20 @@ token    = base64url(payload) + "." + hex(Ed25519(analyzer_key, payload))
 - Store the latest token in RAM; replace on each renewal; drop it when `poll.url` changes.
 - Copy it verbatim into extended claims as `"attestation": "<token>"`.
 - Include it in the L1 signed message so it cannot be moved to another claim:
-  `corescope-claim/v2|<origin_id>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<targets>|<attestation or empty>`.
-  (`v1` stays valid for claims without an attestation.)
+  `corescope-claim/v3|<origin_id>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<poll_key>|<targets>|<attestation or empty>`.
+  (`v2` stays valid for claims without an attestation.)
 - The observer does not verify the token.
 
 ### 6.4 Receiver verification (L2)
-1. Verify L1 (§4.3, `claim/v2` message when `attestation` is present).
+1. Verify L1 (§4.3, `claim/v3` message when `attestation` is present).
 2. Fetch and cache the analyzer key for `poll_url` from its well-known URL **over HTTPS**.
 3. Pick the key by `kid`; reject if that key's `not_after` has passed. Verify the token signature; check `host == poll_url`, `observer == origin_id`, `now < expires_at`.
 4. Pass ⇒ analyzer `poll_url` vouched for observer `origin_id` until `expires_at`, and this claim came from that observer.
 
 ## 7. Compatibility and versioning
 - New fields are additive; receivers MUST ignore unknown fields.
-- Domain tags carry the version (`corescope-claim/v1`, `/v2`, `corescope-attest/v1`). Any change to message layout bumps the tag.
-- Firmware claim buffer: 3328 bytes today (worst case 3318 with L1 and a fully escaped policy version; the poller lists direct targets only, so `via` is always null). L2 adds ≈ 330 bytes (token and its field); buffer would move to 3712, and `kClaimSigMessageMax` (903 today) grows by the token length because `claim/v2` signs it.
+- Domain tags carry the version (`corescope-claim/v1`, `/v2`, proposed `/v3`, `corescope-attest/v1`). Any change to message layout bumps the tag.
+- Firmware claim buffer: 3648 bytes today (worst case 3590 with L1, `poll_key`, `access` on every target and a fully escaped policy version; the poller lists direct targets only, so `via` is always null). L2 adds ≈ 330 bytes (token and its field); buffer would move to 3968, and `kClaimSigMessageMax` grows by the token length because `claim/v3` signs it.
 - Openhop plugin (CoreScope Observer Plus) does not sign claims; receivers MUST NOT require `sig` from `plugin` values other than `meshcore.observer_fw/*` until the plugin adopts this spec.
 
 ## 8. Open questions

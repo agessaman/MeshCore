@@ -76,6 +76,7 @@ struct ClaimNode {
   bool     requested;     // supplied by the analyzer, not configured locally
   uint32_t last_attempt;  // 0 -> JSON null
   uint32_t last_ok;       // 0 -> JSON null
+  uint8_t  access;        // Access from the last answered login; unknown leaves it out
 };
 
 // The optional fields of the extended claim schema. The zero value writes the
@@ -88,12 +89,13 @@ struct ClaimOptions {
   uint16_t poll_interval_min = 0;    // poll.interval, a floor under the policy window; 0 leaves it out
   const char* poll_url = nullptr;    // poll.url; written as its lowercase host[:port], null or blank leaves it out
   const uint8_t* claim_sig = nullptr;  // node-key Ed25519 signature over buildClaimSigMessage; null leaves "sig" out
+  const uint8_t* poll_key = nullptr;   // the observer's own polling public key; null (shared key or none) leaves it out
 };
 
 static const size_t kClaimSigSize = 64;
-// "corescope-claim/v1|" + origin_id + "|" + host + "|" + timestamp + "|false|false|8|8|" + 8 targets of
-// "<node_id>:login_failed:255:1" and commas.
-static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 17 + kMaxTargets * (64 + 19 + 1) + 1;
+// "corescope-claim/v2|" + origin_id + "|" + host + "|" + timestamp + "|false|false|8|8|" + poll_key + "|" + 8 targets
+// of "<node_id>:login_failed:255:1:password:read_write" and commas.
+static const size_t kClaimSigMessageMax = 19 + 64 + 1 + kControlUrlMax + 1 + 32 + 17 + 64 + 1 + kMaxTargets * (64 + 39 + 1) + 1;
 
 // request_slots and max_slots as claims carry them, signed or not.
 static inline uint8_t claimSlotCount(uint8_t n) { return n > kMaxTargets ? kMaxTargets : n; }
@@ -380,9 +382,10 @@ static inline void jsonTimestamp(Out& o, uint32_t epoch) {
 }  // namespace detail
 
 // The bytes a JSON claim's "sig" covers, rebuilt by a verifier from the claim's own fields:
-// corescope-claim/v1|<origin_id lower hex>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
-//   <request_slots>|<max_slots>|<targets, sorted by node_id, comma-joined>   (booleans as true/false)
-// where each target is <node_id lower hex>:<state>:<misses>:<1 if requested, else 0>.
+// corescope-claim/v2|<origin_id lower hex>|<poll_url>|<timestamp>|<community>|<accepts_requests>|
+//   <request_slots>|<max_slots>|<poll_key lower or "">|<targets, sorted by node_id, comma-joined>
+// (booleans as true/false) where each target is
+// <node_id lower hex>:<state>:<misses>:<1 if requested, else 0>:<key>:<access or "">.
 // Field-based, so it survives a rebroadcaster re-encoding the JSON. Takes poll_url, the opt-in and the
 // slot counts from opts, exactly as buildClaimJson writes them. Returns 0 with no host or no max_slots.
 static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t observer_pub[kPubKeySize],
@@ -405,7 +408,7 @@ static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t o
     order[j] = v;
   }
   detail::Out o(out, cap);
-  o.lit("corescope-claim/v1|");
+  o.lit("corescope-claim/v2|");
   detail::hex(o, observer_pub, kPubKeySize, false);
   o.ch('|');
   o.lit(host);
@@ -417,6 +420,8 @@ static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t o
   o.ch('|');
   detail::writeUint(o, claimSlotCount(opts.max_slots));
   o.ch('|');
+  if (opts.poll_key) detail::hex(o, opts.poll_key, kPubKeySize, false);
+  o.ch('|');
   for (uint8_t i = 0; i < count; i++) {
     if (i) o.ch(',');
     const ClaimNode& n = nodes[order[i]];
@@ -425,7 +430,10 @@ static inline size_t buildClaimSigMessage(char* out, size_t cap, const uint8_t o
     o.lit(claimStateName(n.state));
     o.ch(':');
     detail::writeUint(o, n.misses);
-    o.lit(n.requested ? ":1" : ":0");
+    o.lit(n.requested ? ":1:" : ":0:");
+    o.lit(claimKeyName(claimKeyFor(n)));
+    o.ch(':');
+    o.lit(accessName(n.access));
   }
   return o.ok ? o.len : 0;
 }
@@ -468,6 +476,11 @@ static inline size_t buildClaimJson(char* out, size_t cap, const char* origin,
       o.lit(", \"poll_url\": ");
       detail::jsonString(o, host);
     }
+    if (opts.poll_key) {
+      o.lit(", \"poll_key\": \"");
+      detail::hex(o, opts.poll_key, kPubKeySize, false);
+      o.ch('"');
+    }
   }
   o.lit(", \"nodes\": [");
   for (uint8_t i = 0; i < count; i++) {
@@ -497,6 +510,10 @@ static inline size_t buildClaimJson(char* out, size_t cap, const char* origin,
       if (n.requested) o.lit(", \"requested\": true");
       o.lit(", \"state\": ");
       detail::jsonString(o, claimStateName(n.state));
+      if (n.access != ACCESS_UNKNOWN) {
+        o.lit(", \"access\": ");
+        detail::jsonString(o, accessName(n.access));
+      }
       o.lit(", \"misses\": ");
       detail::writeUint(o, n.misses);
       o.lit(", \"last_attempt\": ");
