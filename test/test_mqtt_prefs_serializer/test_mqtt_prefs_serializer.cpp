@@ -1169,6 +1169,35 @@ TEST(MQTTPrefsSerializer, PollLimitRoundTripsAndRepairs) {
   }
 }
 
+TEST(MQTTPrefsSerializer, PollGpsRoundTripsAndRepairs) {
+  MQTTPrefs source = defaults();
+  EXPECT_EQ(0, source.poll_gps);
+  source.poll_gps = 1;
+  OutputStream output;
+  MQTTPrefsSerializer writer(&source);
+  ASSERT_TRUE(writer.saveSerial(output));
+  EXPECT_NE(std::string::npos, output.text().find("gps:1")) << output.text();
+  MQTTPrefs loaded = defaults();
+  InputStream input(output.text());
+  MQTTPrefsSerializer reader(&loaded);
+  ASSERT_TRUE(reader.loadSerial(input)) << output.text();
+  bool repaired = true;
+  ASSERT_TRUE(reader.apply(&repaired));
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(1, loaded.poll_gps);
+
+  repaired = false;
+  MQTTPrefs prefs = loadPoll("{version:1,poll:{gps:2}}", &repaired);
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(MQTT_POLL_GPS_DEFAULT, prefs.poll_gps);
+
+  // Written before poll.gps existed: off, no rewrite.
+  repaired = false;
+  prefs = loadPoll("{version:1,poll:{limit:3}}", &repaired);
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(0, prefs.poll_gps);
+}
+
 TEST(MQTTPrefsSerializer, PollRepairsRequestsAndPasswords) {
   bool repaired = false;
   MQTTPrefs prefs = loadPoll("{version:1,poll:{requests:2}}", &repaired);

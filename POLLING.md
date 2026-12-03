@@ -74,7 +74,10 @@ One reading per message, published as JSON:
   Cayenne LPP bytes) or `status` (every `poll.status` hours; `stats` carries the repeater's
   status fields instead of `lpp`).
 - A repeater answering a guest sends only base telemetry. Other sensors appear only if the
-  repeater's owner gives the polling key a higher role (`setperm <polling key> 1`).
+  repeater's owner gives the polling key a higher role (`setperm <polling key> 1`) or shares
+  the repeater's read-only password (`ro.password`, firmware with meshcore-dev/MeshCore#4014),
+  which you set with `poll pw <key> set <password>`. GPS records are removed unless
+  `poll.gps on`.
 - `snr` and `rssi` are measured on the reply packet. `sig` is the node key's signature over the
   reading's fields, so an analyzer can check the reading came from this node; see
   [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md) §6.3.
@@ -151,6 +154,7 @@ Notes:
 | `set poll.status <1\|3\|6\|12\|24>` | Hours between status requests | 6 |
 | `set poll.requests on\|off` | Accept analyzer-requested targets (Beacon over HTTPS) | off |
 | `set poll.limit <1-8>` | Most targets polled. Your own targets count first and are never dropped; requested targets fill the rest | 8 |
+| `set poll.gps on\|off` | Keep GPS records in published readings. A read-only login gets the target's live GPS fix, which may differ from its advertised location; off removes it, and stops at a record the node cannot decode | off |
 | `set poll.community on\|off` | Share polling with other observers of the same analyzer | on |
 | `poll add <key \| prefix>` | Add a target (up to 8). A prefix must match one heard neighbor | |
 | `poll remove <key>`, `poll clear`, `poll list` | Edit or show targets | |

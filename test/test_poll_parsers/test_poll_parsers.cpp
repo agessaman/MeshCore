@@ -348,6 +348,40 @@ TEST(PollReplyParsers, TelemetryLppLengthStopsAtPaddingOrABadRecord) {
   EXPECT_FALSE(t.other_records);
 }
 
+TEST(PollReplyParsers, CopyLppWithoutGpsDropsOnlyGps) {
+  // voltage, GPS (9 bytes), temperature, humidity on channel 2
+  const uint8_t in[] = {0x01, 0x74, 0x01, 0x97,
+                        0x01, 0x88, 0x06, 0x76, 0x5F, 0xF2, 0x96, 0x0A, 0x00, 0x03, 0xE8,
+                        0x01, 0x67, 0x00, 0xA7,
+                        0x02, 0x68, 0x00, 0x50};
+  const uint8_t want[] = {0x01, 0x74, 0x01, 0x97, 0x01, 0x67, 0x00, 0xA7, 0x02, 0x68, 0x00, 0x50};
+  uint8_t out[32];
+  ASSERT_EQ(sizeof(want), poll::copyLppWithoutGps(in, sizeof(in), out, sizeof(out)));
+  EXPECT_EQ(0, memcmp(want, out, sizeof(want)));
+
+  // Without GPS the records come through unchanged.
+  ASSERT_EQ(sizeof(want), poll::copyLppWithoutGps(want, sizeof(want), out, sizeof(out)));
+  EXPECT_EQ(0, memcmp(want, out, sizeof(want)));
+}
+
+TEST(PollReplyParsers, CopyLppWithoutGpsStopsWhereItCannotWalk) {
+  // An unknown type (0x99) may hide a GPS record behind it: nothing after it is kept.
+  const uint8_t unknown[] = {0x01, 0x74, 0x01, 0x97, 0x02, 0x99, 0x01,
+                             0x01, 0x88, 0x06, 0x76, 0x5F, 0xF2, 0x96, 0x0A, 0x00, 0x03, 0xE8};
+  uint8_t out[32];
+  EXPECT_EQ(4u, poll::copyLppWithoutGps(unknown, sizeof(unknown), out, sizeof(out)));
+
+  // Channel-0 padding ends the records.
+  const uint8_t padded[] = {0x01, 0x74, 0x01, 0x97, 0x00, 0x00};
+  EXPECT_EQ(4u, poll::copyLppWithoutGps(padded, sizeof(padded), out, sizeof(out)));
+
+  // A truncated record and a record past cap are left out whole.
+  const uint8_t cut[] = {0x01, 0x74, 0x01, 0x97, 0x01, 0x67, 0x00};
+  EXPECT_EQ(4u, poll::copyLppWithoutGps(cut, sizeof(cut), out, sizeof(out)));
+  const uint8_t two[] = {0x01, 0x74, 0x01, 0x97, 0x01, 0x67, 0x00, 0xA7};
+  EXPECT_EQ(4u, poll::copyLppWithoutGps(two, sizeof(two), out, 7));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

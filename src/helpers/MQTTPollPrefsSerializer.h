@@ -9,14 +9,14 @@
 // upgrading does not rewrite every node's file. Out-of-range values are.
 class MQTTPollPrefsSerializer : public ConfigSerializer {
   MQTTPrefs* _prefs;
-  int32_t _enabled, _consent, _slot, _interval, _status_hours, _community, _requests, _limit;
+  int32_t _enabled, _consent, _slot, _interval, _status_hours, _community, _requests, _limit, _gps;
   int32_t _pw[MQTT_POLL_MAX_TARGETS];
   char _url[MQTT_POLL_URL_LEN];
   char _t[MQTT_POLL_MAX_TARGETS][65];
   char _pass[MQTT_POLL_MAX_TARGETS][poll::kPwBufSize];
   bool _seen_enabled = false, _seen_consent = false, _seen_url = false;
   bool _seen_slot = false, _seen_interval = false, _seen_status = false;
-  bool _seen_community = false, _seen_requests = false, _seen_limit = false;
+  bool _seen_community = false, _seen_requests = false, _seen_limit = false, _seen_gps = false;
   bool _seen_t[MQTT_POLL_MAX_TARGETS] = {};
   bool _seen_pw[MQTT_POLL_MAX_TARGETS] = {};
   bool _seen_pass[MQTT_POLL_MAX_TARGETS] = {};
@@ -56,13 +56,14 @@ protected:
     defStrict("pass7", _pass[6], sizeof(_pass[6]), _seen_pass[6]);
     defStrict("pass8", _pass[7], sizeof(_pass[7]), _seen_pass[7]);
     defStrict("limit", _limit, _seen_limit);
+    defStrict("gps", _gps, _seen_gps);
   }
 public:
   explicit MQTTPollPrefsSerializer(MQTTPrefs* prefs)
       : _prefs(prefs), _enabled(prefs->poll_enabled), _consent(prefs->poll_consent),
         _slot(prefs->poll_slot), _interval(prefs->poll_interval_min),
         _status_hours(prefs->poll_status_hours), _community(prefs->poll_community),
-        _requests(prefs->poll_requests), _limit(prefs->poll_limit) {
+        _requests(prefs->poll_requests), _limit(prefs->poll_limit), _gps(prefs->poll_gps) {
     memcpy(_url, prefs->poll_url, sizeof(_url));
     for (int i = 0; i < MQTT_POLL_MAX_TARGETS; i++) {
       _pw[i] = prefs->poll_pw_mode[i];
@@ -105,6 +106,11 @@ public:
     if (_requests != 0 && _requests != 1) {
       _requests = MQTT_POLL_REQUESTS_DEFAULT;
       *repaired = true;
+    }
+    // Same as limit: prefs never defaulted read as off without a rewrite.
+    if (_gps != 0 && _gps != 1) {
+      _gps = MQTT_POLL_GPS_DEFAULT;
+      if (_seen_gps) *repaired = true;
     }
     // A file without the key, or prefs never defaulted, take eight without a rewrite.
     if (!poll::pollLimitValid(_limit)) {
@@ -166,5 +172,6 @@ public:
     _prefs->poll_community = static_cast<uint8_t>(_community);
     _prefs->poll_requests = static_cast<uint8_t>(_requests);
     _prefs->poll_limit = static_cast<uint8_t>(_limit);
+    _prefs->poll_gps = static_cast<uint8_t>(_gps);
   }
 };

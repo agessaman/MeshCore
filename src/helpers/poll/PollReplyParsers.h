@@ -235,4 +235,27 @@ static inline bool parseTelemetry(const uint8_t* data, size_t len, TelemetryRead
   return true;
 }
 
+static const uint8_t kLppGps = 136;
+
+// Copies the whole LPP records of data[0..len) except GPS into out, up to cap bytes. Stops at a
+// channel-0 byte, at a record it cannot walk (a GPS record could hide behind it) and at the first
+// record that does not fit. Returns the bytes copied.
+static inline uint8_t copyLppWithoutGps(const uint8_t* data, size_t len, uint8_t* out, size_t cap) {
+  if (!data || !out) return 0;
+  if (cap > 255) cap = 255;
+  size_t i = 0, n = 0;
+  while (i + 2 <= len && data[i] != 0) {
+    const int sz = lppValueSize(data[i + 1]);
+    const size_t rec = 2u + (size_t)(sz < 0 ? 0 : sz);
+    if (sz < 0 || i + rec > len) break;
+    if (data[i + 1] != kLppGps) {
+      if (n + rec > cap) break;
+      memcpy(out + n, data + i, rec);
+      n += rec;
+    }
+    i += rec;
+  }
+  return (uint8_t)n;
+}
+
 }  // namespace poll
