@@ -96,11 +96,12 @@ public:
   // Drops the operator's password for this target from the saved settings: it was answered as admin.
   virtual void pollDiscardPassword(const uint8_t* pub) = 0;
   // One reading at a time, beside the claim; kind is an MQTTPollReadingKind.
+  // A nonzero session holds the publication to that MQTT session of the slot.
   virtual bool pollRequestReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
-                                  bool automatic, const char* host, uint32_t generation) = 0;
+                                  bool automatic, const char* host, uint32_t generation, uint32_t session) = 0;
   virtual uint8_t pollTakeReadingResult() = 0;
-  // Drops the reading handed over unless it already went to the MQTT client.
-  virtual void pollCancelReading() = 0;
+  // Drops the reading handed over unless the MQTT task already took it; false when it did.
+  virtual bool pollCancelReading() = 0;
   // Changes whenever the slot's MQTT client opens a new session.
   virtual uint32_t pollSlotSession(uint8_t slot) = 0;
   // 1-based slot whose broker matches, or 0. Optional outs receive that host and generation.
@@ -143,10 +144,21 @@ public:
   // Top-level commands the poller owns; false when the command is not one of them.
   bool handleCommand(const char* command, char* reply);
 
-  // Creates the polling identity if there is none; false if it cannot.
+  // Creates the uploadable polling identity (and the device key it needs) if there is none; false if it cannot.
   bool ensureIdentity();
+  // `set poll on`: local mode needs only the device key; CoreScope with consent the uploadable one too.
+  bool ensureKeyFor(bool local) { return local ? ensureDeviceKey() : ensureIdentity(); }
+  // A poll setting just changed: apply it now rather than on the next tick (poll.gps off must not wait).
+  void settingsChanged() { readSettings(); }
   void loadDeviceKey();
   bool ensureDeviceKey();
+  void retireLegacyKey();
+  // States' learned passwords may go to flash only while they are the device key's.
+  bool learnedIsDevice() const {
+    static const uint8_t kUnbound[sizeof(acl_pub_)] = {0};
+    return memcmp(acl_pub_, kUnbound, sizeof(acl_pub_)) == 0 ||
+           (has_dev_ && memcmp(acl_pub_, dev_id_.pub_key, sizeof(acl_pub_)) == 0);
+  }
   bool anyKey() const { return has_id_ || has_dev_; }
   bool ownKeyInUse() const { return key_in_use_ == poll::KEY_OWN || key_in_use_ == poll::KEY_DEVICE; }
 
@@ -197,6 +209,7 @@ private:
   struct Event {
     uint8_t ev;
     bool    flooded;
+    uint8_t access;   // EV_LOGIN_GUEST: the Access the answer reported
   };
 
   RepeaterPollHost* host_;
@@ -338,7 +351,8 @@ private:
                               const uint8_t* plain, size_t len);
   uint32_t nextTag();
   bool inflightIntact() const;
-  void pushEvent(uint8_t ev, bool flooded);
+  void pushEvent(uint8_t ev, bool flooded, uint8_t access = 0);
+  bool     access_noted_ = false;   // this run's accepted guest answer already went to meta_
   void processEvents();
   void recallForAdmin();
   void finishRun();
@@ -352,7 +366,7 @@ private:
 
   void cmdGetPoll(char* reply);
   void cmdGetStatus(const char* arg, char* reply);
-  void cmdGetKey(char* reply);
+  void cmdGetKey(char* reply, bool upload);
   void cmdNow(const char* arg, char* reply);
   void cmdEnable(const char* arg, char* reply);
   bool enableRemoved(const char* arg, char* reply);
@@ -469,6 +483,7 @@ private:
   bool pollKeyDue() const;
   bool publishPollKey(uint32_t now);
   void forgetAccess(uint8_t idx);
+  void noteAccess();
   void updateKey(uint32_t now);
   void bindKey();
   bool nowRefused(uint8_t idx, uint32_t now, char* reply, bool local_only);

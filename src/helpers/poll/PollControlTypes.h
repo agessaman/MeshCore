@@ -100,11 +100,12 @@ enum ClaimPublish : uint8_t {
   CLAIM_PUBLISHED,
   CLAIM_FAILED,       // slot down, not allowed on that slot, or the broker did not take it
   CLAIM_WRONG_HOST,   // automatic slot's broker is no longer the one that was matched
+  CLAIM_SENDING,      // the MQTT task took it: past the point a cancel can reach (reads as pending)
 };
 
 // Wrong host, a refusal, or a dropped answer: unsent, and a reading stays held.
 static inline bool publishAttemptFailed(uint8_t result) {
-  return result != CLAIM_PENDING && result != CLAIM_PUBLISHED;
+  return result != CLAIM_PENDING && result != CLAIM_SENDING && result != CLAIM_PUBLISHED;
 }
 
 }  // namespace poll

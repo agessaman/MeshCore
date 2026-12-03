@@ -72,7 +72,11 @@ Local mode is the core of the standard. The JSON and encrypted modes are the coo
 
 Key in use: JSON and local modes always use the device key. Encrypted mode needs `poll.consent yes` for any key: then the uploadable key while a registration accepted in the last 24 h exists, else the shared key, else none (no polling).
 
-The two own keys are never the same key, so a role an owner grants the advertised device key cannot reach whoever received an uploaded key. Nodes from before the split keep their existing key as the uploadable one (it may have been uploaded) and make a fresh device key; firmware from before the split ignores the device key's file and goes on using the old key. Without consent, encrypted mode polls nothing. Leaving a JSON mode clears the registration; a cached shared key can cover the gap until the own key is registered again.
+The two own keys are never the same key, so a role an owner grants the advertised device key cannot reach whoever received an uploaded key. Both are made from the ESP32 hardware RNG. The uploadable key is only ever made after the device key's file exists.
+
+Upgrade: a key in the poll state record with no device-key file predates the split. It may hold roles granted by owners and may have been uploaded, so it is retired: removed from the record with the learned passwords, and used for nothing. Fresh device and uploadable keys are made as needed; a role granted to the old key does not carry over, and owners who granted one should revoke it (`setperm <old key> 0`). Downgrade: firmware from before the split ignores the device-key file and uses whatever uploadable key the record holds, for every mode; it never names a key in a reading, but `get poll.key` there shows it, so do not grant it a role.
+
+Learned passwords (blank or `hello`) in the record are the device key's only; ones learned under the uploadable or a shared key stay in RAM. Without consent, encrypted mode polls nothing. Leaving a JSON mode clears the registration; a cached shared key can cover the gap until the own key is registered again.
 
 ---
 
@@ -288,7 +292,7 @@ One reading per message, compact JSON separators. The `v:2` envelope on `…/tel
 |---|---|---|
 | Published for | Status replies, and telemetry replies with a voltage | Any decodable data reply |
 | `battery_mv` | Always (0 if none) | Only if the reply had a voltage |
-| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk. Turning `poll.gps` off drops held readings and a reading handed to the bridge but not yet given to the MQTT client |
+| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk. `set poll.gps off` takes effect before it answers: held readings are dropped, and so is a reading handed to the bridge that the MQTT task has not yet taken (one it already took is sent; the log says so) |
 | `stats` | Status replies | Status replies |
 | `reply_hops` | Hops the reply traveled. This firmware polls direct neighbors and always writes 0. Optional in the standard: a poller that cannot see the hop count (a companion-based client, whose firmware strips the RF header) leaves it out, and a receiver MUST read its absence as unknown, not 0 | same |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |
@@ -327,7 +331,7 @@ What the signature proves: that the observer holding `origin_id`'s key published
 `timestamp` is when the message was built; `sampled_at` is when the reply arrived. Unpublished readings are held (newest per target, at most 8) and retried every 60 s while the slot is down or its broker changed. Held readings are dropped when their target is removed, when `poll.url` or the mode changes, or when polling is turned off. A poll on air when `poll.url` changes, polling is turned off, or the mode becomes unknown is abandoned (an admin-removal drill still finishes), and a reply to a poll started under other settings or another mode is never published. Each request tag is accepted once.
 
 ### 6.4 Polling-key binding — core
-Before its first reading on each MQTT session of a slot (so after every reconnect: a binding left in a dropped client's outbox may never have arrived), and again when the slot or the device key changes, the node publishes a **retained** message on `…/pollkey`:
+Before its first reading on each MQTT session of a slot (so after every reconnect: a binding left in a dropped client's outbox may never have arrived), and again when the slot or the device key changes, the node publishes a **retained** message on `…/pollkey`. A reading is handed to the MQTT client only on the session its binding went out on; after a reconnect it waits for the binding to go first, so on any one session the broker receives the binding before the readings that name its key:
 
 ```json
 {"v":1,"origin":"<node name>","origin_id":"<NODE PUBKEY HEX UPPER>","timestamp":"<ISO>",

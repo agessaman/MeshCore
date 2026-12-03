@@ -919,7 +919,7 @@ MQTTBridge::MQTTBridge(NodePrefs *prefs, MQTTPrefs *obs, mesh::PacketManager *mg
     box->host[0] = '\0';
     box->generation = 0;
     box->state.store(poll::CLAIM_NONE, std::memory_order_relaxed);
-    box->cancelled.store(false, std::memory_order_relaxed);
+    box->session = 0;
   }
   memset(_poll_slot_broker, 0, sizeof(_poll_slot_broker));
   _poll_slot_seq.store(0, std::memory_order_relaxed);
@@ -5122,11 +5122,12 @@ bool MQTTBridge::copyPollSlotBrokers(PollSlotBroker* out) const {
 
 bool MQTTBridge::queuePollPublish(PollPublishBox& box, const char* json, size_t len, size_t cap,
                                   uint8_t slot, uint8_t type, bool automatic, const char* host,
-                                  uint32_t generation) {
+                                  uint32_t generation, uint32_t session) {
   // A cut publication would be invalid JSON, so an oversized one is refused whole.
   if (!json || len == 0 || len > cap) return false;
   if (slot < 1 || slot > RUNTIME_MQTT_SLOTS) return false;
-  if (box.state.load(std::memory_order_acquire) == poll::CLAIM_PENDING) return false;
+  const uint8_t busy = box.state.load(std::memory_order_acquire);
+  if (busy == poll::CLAIM_PENDING || busy == poll::CLAIM_SENDING) return false;
   if (!isRunning()) return false;
   box.buf = static_cast<char*>(MQTTRuntimeBufferLifecycle::allocateIfMissing(
       box.buf, cap + 1, psram_malloc));
@@ -5143,7 +5144,7 @@ bool MQTTBridge::queuePollPublish(PollPublishBox& box, const char* json, size_t 
     strncpy(box.host, host, sizeof(box.host) - 1);
     box.host[sizeof(box.host) - 1] = '\0';
   }
-  box.cancelled.store(false, std::memory_order_relaxed);
+  box.session = session;
   box.state.store(poll::CLAIM_PENDING, std::memory_order_release);
   _poll_used.store(true, std::memory_order_release);
   return true;
@@ -5151,6 +5152,7 @@ bool MQTTBridge::queuePollPublish(PollPublishBox& box, const char* json, size_t 
 
 uint8_t MQTTBridge::takePollPublishResult(PollPublishBox& box) {
   uint8_t s = box.state.load(std::memory_order_acquire);
+  if (s == poll::CLAIM_SENDING) return poll::CLAIM_PENDING;
   if (s != poll::CLAIM_PUBLISHED && s != poll::CLAIM_FAILED && s != poll::CLAIM_WRONG_HOST) return s;
   // The MQTT task writes only while PENDING, so this cannot lose a newer answer.
   box.state.store(poll::CLAIM_NONE, std::memory_order_release);
@@ -5193,7 +5195,9 @@ MQTTBridge::PollSendResult MQTTBridge::sendPollPublish(PollPublishBox& box) {
       return PollSendResult::SharedTopic;
     }
   }
-  if (box.cancelled.load(std::memory_order_acquire)) return PollSendResult::Cancelled;
+  if (box.session != 0 && __atomic_load_n(&_slots[i].connect_count, __ATOMIC_ACQUIRE) != box.session) {
+    return PollSendResult::OtherSession;
+  }
   if (!publishToSlot(i, topic, box.buf, box.len, retained, 1)) return PollSendResult::Failed;
   return PollSendResult::Published;
 }
@@ -5234,21 +5238,25 @@ void MQTTBridge::servicePollClaim() {
 }
 
 bool MQTTBridge::requestPublishPollReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
-                                           bool automatic, const char* host, uint32_t generation) {
+                                           bool automatic, const char* host, uint32_t generation,
+                                           uint32_t session) {
   const int type = mqttPollReadingPublication(kind);
   if (type < 0) return false;
-  return queuePollPublish(_poll_reading, json, len, kMQTTPollReadingJsonMax, slot, (uint8_t)type,
-                          automatic, host, generation);
+  return queuePollPublish(_poll_reading, json, len, kMQTTPollReadingJsonMax, slot, (uint8_t)type, automatic,
+                          host, generation, session);
 }
 
 uint8_t MQTTBridge::takePollReadingResult() {
   return takePollPublishResult(_poll_reading);
 }
 
-void MQTTBridge::cancelPollReading() {
-  if (_poll_reading.state.load(std::memory_order_acquire) == poll::CLAIM_PENDING) {
-    _poll_reading.cancelled.store(true, std::memory_order_release);
+bool MQTTBridge::cancelPollReading() {
+  uint8_t expected = poll::CLAIM_PENDING;
+  if (_poll_reading.state.compare_exchange_strong(expected, poll::CLAIM_FAILED, std::memory_order_acq_rel)) {
+    POLL_BRIDGE_LOG("queued reading dropped");
+    return true;
   }
+  return expected != poll::CLAIM_SENDING;
 }
 
 uint32_t MQTTBridge::pollSlotSession(uint8_t slot) const {
@@ -5257,14 +5265,16 @@ uint32_t MQTTBridge::pollSlotSession(uint8_t slot) const {
 }
 
 void MQTTBridge::servicePollReading() {
-  if (_poll_reading.state.load(std::memory_order_acquire) != poll::CLAIM_PENDING) return;
+  // Taking the box first means a cancel from the mesh loop either lands before this or not at all.
+  uint8_t expected = poll::CLAIM_PENDING;
+  if (!_poll_reading.state.compare_exchange_strong(expected, poll::CLAIM_SENDING, std::memory_order_acq_rel)) return;
   const PollSendResult r = sendPollPublish(_poll_reading);
   if (r == PollSendResult::Published) {
     POLL_BRIDGE_LOG("reading queued on MQTT%d (%u bytes)", _poll_reading.slot, (unsigned)_poll_reading.len);
   } else if (r == PollSendResult::WrongHost) {
     POLL_BRIDGE_LOG("reading refused: MQTT%d broker changed", _poll_reading.slot);
-  } else if (r == PollSendResult::Cancelled) {
-    POLL_BRIDGE_LOG("reading dropped before sending on MQTT%d", _poll_reading.slot);
+  } else if (r == PollSendResult::OtherSession) {
+    POLL_BRIDGE_LOG("reading held: MQTT%d reconnected since it was filed", _poll_reading.slot);
   } else if (r == PollSendResult::SharedTopic) {
     POLL_BRIDGE_LOG("polling key not retained: MQTT%d topic has no {type}", _poll_reading.slot);
   } else {

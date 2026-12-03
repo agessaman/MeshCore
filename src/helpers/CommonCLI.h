@@ -441,8 +441,10 @@ public:
 
   // Repeater-poll CLI. The poller overrides this on builds that include it.
   virtual bool supportsRepeaterPoll() { return false; }
-  // `set poll on`: create the polling key if there is none; false refuses the switch.
-  virtual bool ensureRepeaterPollKey() { return false; }
+  // `set poll on`: create the polling key if there is none (only the device key when local); false refuses the switch.
+  virtual bool ensureRepeaterPollKey(bool /*local*/) { return false; }
+  // A poll setting was saved; the poller applies it before the reply goes out.
+  virtual void onRepeaterPollSettingsChanged() {}
   // `poll add <prefix>`: heard neighbors whose key starts with hex; pub_out set when exactly one.
   virtual int resolveRepeaterPollPrefix(const char* /*hex*/, uint8_t* /*pub_out*/) { return 0; }
   // `poll add`: false when adding pub would leave no room for a removed target's admin stop.

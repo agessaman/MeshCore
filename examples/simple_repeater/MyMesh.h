@@ -509,7 +509,8 @@ public:
 #ifdef WITH_REPEATER_POLL
   // CommonCLICallbacks
   bool supportsRepeaterPoll() override { return true; }
-  bool ensureRepeaterPollKey() override { return _poller.ensureIdentity(); }
+  bool ensureRepeaterPollKey(bool local) override { return _poller.ensureKeyFor(local); }
+  void onRepeaterPollSettingsChanged() override { _poller.settingsChanged(); }
   int resolveRepeaterPollPrefix(const char* hex, uint8_t* pub_out) override { return pollResolveNeighborPrefix(hex, pub_out); }
   bool repeaterPollRoomFor(const uint8_t* pub) override { return _poller.roomFor(pub); }
   void appendRepeaterPollStatus(char* reply, size_t reply_size) override;
@@ -549,11 +550,11 @@ public:
   void pollDiscardPassword(const uint8_t* pub) override;
   uint8_t pollTakeClaimResult() override { return bridge ? bridge->takePollClaimResult() : (uint8_t)poll::CLAIM_NONE; }
   bool pollRequestReading(const char* json, size_t len, uint8_t slot, uint8_t kind, bool automatic,
-                          const char* host, uint32_t generation) override {
-    return bridge && bridge->requestPublishPollReading(json, len, slot, kind, automatic, host, generation);
+                          const char* host, uint32_t generation, uint32_t session) override {
+    return bridge && bridge->requestPublishPollReading(json, len, slot, kind, automatic, host, generation, session);
   }
   uint8_t pollTakeReadingResult() override { return bridge ? bridge->takePollReadingResult() : (uint8_t)poll::CLAIM_NONE; }
-  void pollCancelReading() override { if (bridge) bridge->cancelPollReading(); }
+  bool pollCancelReading() override { return !bridge || bridge->cancelPollReading(); }
   uint32_t pollSlotSession(uint8_t slot) override { return bridge ? bridge->pollSlotSession(slot) : 0; }
   uint8_t pollSlotForHosts(const char hosts[][poll::kPolicyHostLen], uint8_t count, char* matched_host,
                            uint32_t* matched_gen) override {

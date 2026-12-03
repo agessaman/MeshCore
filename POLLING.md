@@ -131,8 +131,11 @@ Notes:
   **uploadable key** exists only for CoreScope: its private half is uploaded so CoreScope can read
   the replies the observer network overhears, and anyone holding it can read those replies and
   log in to targets as that guest. Never grant it more than guest access. `poll.consent no` stops
-  further uploads. A node updated from an older poll build keeps its old key as the uploadable
-  one and makes a new device key, so a role granted to the old key does not carry over.
+  further uploads. `get poll.upload.key` shows the uploadable key, for diagnosis only.
+- Updating from an older poll build retires the old polling key (it may hold owners' grants and
+  may have been uploaded) and makes new ones, so a role granted to the old key does not carry
+  over: give owners the new `get poll.key`, and ask them to revoke the old one
+  (`setperm <old key> 0`).
 - If CoreScope takes no per-observer keys (404 on registration), the node uses a shared key
   CoreScope hands out instead, and uploads nothing.
 - The encrypted replies themselves travel in the normal packet feed in every mode, like any
@@ -194,7 +197,8 @@ Notes:
 | `poll enable <key \| prefix>` | Clear an admin stop | |
 | `get poll` | Switch, mode (`local`, `encrypted`, `json`, `telemetry`, `unknown`), slot, requests, targets, key, gate, clock | |
 | `get poll.status [n]` | One line per target, or details of target n (battery, temperature, route, SNR, next poll) | |
-| `get poll.key` | Device polling public key (the one to give repeater owners); on a CoreScope-only node, the uploadable key, marked as such | |
+| `get poll.key` | Device polling public key (the one to give repeater owners) | |
+| `get poll.upload.key` | Uploadable polling public key (CoreScope with consent only). Never grant it more than guest | |
 | `get poll.control` | Last analyzer session: registration, policy, owners, session result, claim | |
 
 `get mqtt.status` ends with `, poll: <ok>/<targets>` while polling is on.
