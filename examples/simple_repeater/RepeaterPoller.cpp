@@ -1665,7 +1665,9 @@ void RepeaterPoller::cmdGetStatus(const char* arg, char* reply) {
     strcpy(next, "off");
   } else {
     const uint32_t at = poll::nextDueAt(t, meta_[idx].interval_s, now, meta_[idx].phase_s);
-    snprintf(next, sizeof(next), "%lus", (unsigned long)(at > now ? at - now : 0));
+    char in[12];
+    fmtAge(in, sizeof(in), at > now ? at - now : 0);   // same units as the age
+    snprintf(next, sizeof(next), "in %s", in);
   }
   const char* pw = t.learned_pw == poll::LEARNED_HELLO ? "hello" : t.learned_pw == poll::LEARNED_BLANK ? "blank" : "?";
   const uint8_t role = controlFor((uint8_t)idx).role;
