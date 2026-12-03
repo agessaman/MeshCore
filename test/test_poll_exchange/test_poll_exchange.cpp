@@ -188,6 +188,44 @@ std::vector<uint8_t> acts(std::initializer_list<uint8_t> l) { return std::vector
 
 }  // namespace
 
+// The access a login answer reports, and what that login sent, come out of the exchange together.
+static const ExchangeResult& pollNoting(Sim& s, uint8_t access) {
+  s.tx.clear();
+  s.waits.clear();
+  s.air.clear();
+  Step st = s.x.start(s.t, s.cfg, s.now());
+  s.drive(st, [&s, access](uint8_t ev, bool fl) {
+    if (ev == EV_LOGIN_GUEST) s.x.noteAnswerAccess(access);
+    return s.x.onEvent(s.t, ev, fl, s.now());
+  });
+  return s.x.result();
+}
+
+TEST(PollExchange, AcceptedLoginCarriesItsAccessAndPassword) {
+  Sim s;
+  s.t.status_checked_at = kNow;
+  const ExchangeResult& r = pollNoting(s, ACCESS_READ_ONLY);
+  EXPECT_TRUE(r.login_guest);
+  EXPECT_EQ(ACCESS_READ_ONLY, r.login_access);
+  EXPECT_NE(PW_CUSTOM, r.login_pw);
+
+  Sim c;
+  c.t.status_checked_at = kNow;
+  c.cfg.custom_pw = true;
+  const ExchangeResult& rc = pollNoting(c, ACCESS_READ_WRITE);
+  EXPECT_TRUE(rc.login_guest);
+  EXPECT_EQ(ACCESS_READ_WRITE, rc.login_access);
+  EXPECT_EQ(PW_CUSTOM, rc.login_pw);
+}
+
+TEST(PollExchange, NoLoginMeansNoAccess) {
+  Sim s;
+  s.steadyState();
+  const ExchangeResult& r = pollNoting(s, ACCESS_READ_ONLY);
+  EXPECT_FALSE(r.login_guest);
+  EXPECT_EQ(0, r.login_access);
+}
+
 // ---- first contact ---------------------------------------------------------
 
 TEST(PollExchange, FirstContactIsLoginFloodClearTeachRequest) {

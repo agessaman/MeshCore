@@ -82,6 +82,9 @@ struct ExchangeResult {
   bool    login_tried;     // the login path ran
   bool    login_answered;
   bool    login_flooded;   // the login answer came back flooded
+  bool    login_guest;     // a guest-class login answer was accepted
+  uint8_t login_access;    // its Access, as noted with noteAnswerAccess
+  uint8_t login_pw;        // the Password of the login it answered
   uint8_t logins, teaches, requests;   // packets that left the radio (EV_TX_DONE)
   uint8_t reason;          // ExchangeReason
 };
@@ -184,6 +187,8 @@ class PollExchange {
   bool expectsData() const { return active() && req_asked_ && !res_.got_reply; }
 
   const ExchangeResult& result() const { return res_; }
+  // The Access a guest-class answer reports; call before feeding its EV_LOGIN_GUEST.
+  void noteAnswerAccess(uint8_t access) { answer_access_in_ = access; }
 
  private:
   enum Phase : uint8_t {
@@ -219,6 +224,8 @@ class PollExchange {
     out_pw_ = PW_BLANK;
     handed_pw_ = PW_BLANK;
     answer_pw_ = PW_BLANK;
+    answer_access_ = 0;
+    answer_access_in_ = 0;
     login_handed_ = false;
     in_acl_ = false;
     req_asked_ = false;
@@ -376,6 +383,7 @@ class PollExchange {
     if (!admin) {
       // With an earlier login on the air the answer is most likely to that one; otherwise to the unreported one.
       answer_pw_ = login_out_ ? out_pw_ : handed_pw_;
+      answer_access_ = answer_access_in_;
     }
     if (awaitingTx()) {
       // An admin answer replaces a held guest answer.
@@ -398,6 +406,9 @@ class PollExchange {
       res_.discard_password = cfg_.custom_pw;
       return finish(t, XR_ADMIN);
     }
+    res_.login_guest = true;
+    res_.login_access = answer_access_;
+    res_.login_pw = answer_pw_;
     if (answer_pw_ != PW_CUSTOM && (answer_pw_ == PW_HELLO || cfg_.personal)) {
       t.learned_pw = answer_pw_ == PW_HELLO ? LEARNED_HELLO : LEARNED_BLANK;
     }
@@ -439,6 +450,8 @@ class PollExchange {
   uint8_t  out_pw_;      // password of the last login that left the radio
   uint8_t  handed_pw_;   // password of the last login handed to the owner
   uint8_t  answer_pw_;
+  uint8_t  answer_access_;      // Access of the answer taken for answer_pw_
+  uint8_t  answer_access_in_;   // Access of the answer being fed
   bool     login_handed_;
   bool     in_acl_;
   bool     req_asked_;

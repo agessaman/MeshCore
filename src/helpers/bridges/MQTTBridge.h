@@ -496,7 +496,7 @@ private:
     char host[kMQTTPollHostSize]; // broker that automatic selection matched
     uint32_t generation;          // snapshot generation that match was read from
     std::atomic<uint8_t> state;   // poll::ClaimPublish
-    std::atomic<bool> cancelled;  // set by the mesh loop: drop it if not yet handed to the client
+    uint32_t session;             // slot session it must go out on, 0 = any
   };
   PollPublishBox _poll_claim;
   PollPublishBox _poll_reading;   // separate box so a claim and a reading never wait on each other
@@ -519,10 +519,10 @@ private:
   void servicePollControl();
   void servicePollClaim();
   void servicePollReading();
-  enum class PollSendResult : uint8_t { Failed, Published, WrongHost, Cancelled, SharedTopic };
+  enum class PollSendResult : uint8_t { Failed, Published, WrongHost, SharedTopic, OtherSession };
   bool queuePollPublish(PollPublishBox& box, const char* json, size_t len, size_t cap,
                         uint8_t slot, uint8_t type, bool automatic, const char* host,
-                        uint32_t generation);
+                        uint32_t generation, uint32_t session = 0);
   PollSendResult sendPollPublish(PollPublishBox& box);
   static uint8_t takePollPublishResult(PollPublishBox& box);
   static void releasePollPublish(PollPublishBox& box);
@@ -888,11 +888,12 @@ public:
                                const char* host, uint32_t generation);
   uint8_t takePollClaimResult();   // poll::ClaimPublish; a final answer is returned once
   // One reading at a time, beside the claim; kind is an MQTTPollReadingKind.
+  // A nonzero session holds it to that MQTT session of the slot (the one its polling-key binding went to).
   bool requestPublishPollReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
-                                 bool automatic, const char* host, uint32_t generation);
+                                 bool automatic, const char* host, uint32_t generation, uint32_t session = 0);
   uint8_t takePollReadingResult(); // poll::ClaimPublish; a final answer is returned once
-  // Drops the queued reading unless the MQTT task already handed it to the client.
-  void cancelPollReading();
+  // Drops the queued reading unless the MQTT task already took it; true when dropped or nothing was queued.
+  bool cancelPollReading();
   // Sessions the slot's client has opened since boot (1-based slot; 0 when out of range).
   uint32_t pollSlotSession(uint8_t slot) const;
   // 1-based slot whose broker matches, or 0. Optional outs receive that host and generation.

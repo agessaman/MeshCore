@@ -8,6 +8,7 @@
 #include <helpers/MQTTConnectionPolicy.h>
 #include <helpers/MQTTPollRouting.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <math.h>
 #include <helpers/poll/PollControlPlan.h>
 #include <helpers/poll/PollPacketCodec.h>
@@ -373,14 +374,28 @@ void RepeaterPoller::flush() {
   if (tag_hw_ != tag_hw_saved_ || save_due_ || save_safety_) saveState("flush");
 }
 
+#ifdef ESP_PLATFORM
+// The mesh RNG is Arduino random(), a seeded software PRNG once randomSeed() ran; keys need the hardware one.
+class PollKeyRng : public mesh::RNG {
+ public:
+  void random(uint8_t* dest, size_t sz) override { esp_fill_random(dest, sz); }
+};
+#endif
+
 // Reserved hashes, and the node's own: a reply to a polling key must never look like one to the node.
 static bool makePollIdentity(RepeaterPollHost* host, mesh::LocalIdentity& out) {
   const uint8_t node_hash = host->pollNodeHash();
-  mesh::LocalIdentity id(host->pollRng());
+#ifdef ESP_PLATFORM
+  PollKeyRng hw;
+  mesh::RNG* rng = &hw;
+#else
+  mesh::RNG* rng = host->pollRng();
+#endif
+  mesh::LocalIdentity id(rng);
   for (uint8_t tries = 0; tries < 20; tries++) {
     const uint8_t h = id.pub_key[0];
     if (h != 0x00 && h != 0xFF && h != node_hash) break;
-    id = mesh::LocalIdentity(host->pollRng());
+    id = mesh::LocalIdentity(rng);
   }
   const uint8_t h = id.pub_key[0];
   if (h == 0x00 || h == 0xFF || h == node_hash) return false;
@@ -391,7 +406,17 @@ static bool makePollIdentity(RepeaterPollHost* host, mesh::LocalIdentity& out) {
 void RepeaterPoller::loadDeviceKey() {
   has_dev_ = false;
   dev_blocked_ = false;
-  if (!fs_ || !fs_->exists(kDevKeyFile)) return;
+  if (!fs_) return;
+#ifdef POLL_TEST_FORGET_DEVICE_KEY
+  // Bench only: start as a node updated from a build before the key split.
+  if (fs_->exists(kDevKeyFile)) fs_->remove(kDevKeyFile);
+#endif
+  if (!fs_->exists(kDevKeyFile)) {
+    // This firmware never keeps an uploadable key without a device key file, so a key in the state record
+    // here predates the split: it may hold owners' grants and may have been uploaded. Use it for nothing.
+    if (has_id_ && store_state_ != poll::STATE_NEWER) retireLegacyKey();
+    return;
+  }
   File f = fs_->open(kDevKeyFile, "r");
   if (!f) return;
   uint8_t buf[poll::kDeviceKeyRecordSize + 8];
@@ -414,6 +439,19 @@ void RepeaterPoller::loadDeviceKey() {
   char pfx[9];
   hex8(pfx, dev_id_.pub_key);
   POLL_LOG("device key %s", has_dev_ ? pfx : dev_blocked_ ? "from newer firmware, not used" : "unreadable, a new one is made when needed");
+}
+
+void RepeaterPoller::retireLegacyKey() {
+  char pfx[9];
+  hex8(pfx, poll_id_.pub_key);
+  has_id_ = false;
+  poll_id_ = mesh::LocalIdentity();
+  key_created_at_ = 0;
+  // Learned passwords were that key's.
+  for (uint8_t k = 0; k < poll::kStoredTargets; k++) stored_[k].learned_pw = poll::LEARNED_NONE;
+  POLL_LOG("polling key %s retired: fresh device and uploadable keys are made as needed", pfx);
+  // Unsaved, it is retired again next boot; this boot never uses it.
+  saveState("legacy key retired");
 }
 
 // The device-only key is written once; a torn write leaves the temp file, and no key, behind.
@@ -451,6 +489,8 @@ bool RepeaterPoller::ensureDeviceKey() {
 bool RepeaterPoller::ensureIdentity() {
   if (has_id_) return true;
   if (!host_ || store_state_ == poll::STATE_NEWER) return false;
+  // The device key file must exist first: without it the next boot would take this key for a legacy one.
+  if (!ensureDeviceKey()) return false;
   mesh::LocalIdentity id;
   if (!makePollIdentity(host_, id)) return false;
   poll_id_ = id;
@@ -497,7 +537,7 @@ void RepeaterPoller::foldSlots() {
     memcpy(e.pub, meta_[i].pub, poll::kPubKeySize);
     e.admin_seen = states_[i].admin_seen;
     e.admin_removed = states_[i].admin_removed;
-    e.learned_pw = meta_[i].requested ? (uint8_t)poll::LEARNED_NONE : states_[i].learned_pw;
+    e.learned_pw = meta_[i].requested || !learnedIsDevice() ? (uint8_t)poll::LEARNED_NONE : states_[i].learned_pw;
     if (meta_[i].requested && !e.admin_seen) continue;
     const uint8_t rank = poll::storedRank(e);
     const int k = poll::storedSlotFor(stored_, poll::kStoredTargets, e.pub, rank, !meta_[i].orphan, keep, n_keep);
@@ -757,7 +797,9 @@ void RepeaterPoller::readSettings() {
   if (gps_ && !s.gps) {
     // Held readings may carry a position, and so may one handed to the bridge but not yet sent.
     dropReadings("poll.gps off");
-    if (reading_pending_ && !pollkey_pending_) host_->pollCancelReading();
+    if (reading_pending_ && !pollkey_pending_ && !host_->pollCancelReading()) {
+      POLL_LOG("poll.gps off: the reading being sent could not be recalled");
+    }
   }
   gps_ = s.gps;
   local_count_ = s.count;
@@ -1029,6 +1071,7 @@ void RepeaterPoller::startPoll(uint8_t idx, bool scheduled) {
   cfg.timing.request_listen_ms = listen > kMinRequestListenMs ? listen : kMinRequestListenMs;
 
   run_kind_ = RUN_EXCHANGE;
+  access_noted_ = false;
   run_idx_ = (int8_t)idx;
   run_scheduled_ = scheduled;
   run_epoch_ = host_->pollControlEpoch();
@@ -1185,7 +1228,7 @@ bool RepeaterPoller::sendFor(const poll::Step& s) {
 
 bool RepeaterPoller::inflightIntact() const { return inflight_ && sameSig(sigOf(inflight_), inflight_sig_); }
 
-void RepeaterPoller::pushEvent(uint8_t ev, bool flooded) {
+void RepeaterPoller::pushEvent(uint8_t ev, bool flooded, uint8_t access) {
   if (event_count_ >= kEventQueue) {
     // Only a TX report (the machines wait for it) makes room; an exchange's admin answer is latched outside the queue.
     if (ev != poll::EV_TX_DONE && ev != poll::EV_TX_FAILED) return;
@@ -1197,12 +1240,14 @@ void RepeaterPoller::pushEvent(uint8_t ev, bool flooded) {
   }
   events_[event_count_].ev = ev;
   events_[event_count_].flooded = flooded;
+  events_[event_count_].access = access;
   event_count_++;
 }
 
 void RepeaterPoller::processEvents() {
   while (run_kind_ != RUN_NONE) {
     Event e;
+    e.access = 0;
     if (run_kind_ == RUN_EXCHANGE && meta_[run_idx_].admin_held) {
       // Ahead of a queued TX report that could end the exchange first; a pending report still resolves it.
       meta_[run_idx_].admin_held = false;
@@ -1215,7 +1260,9 @@ void RepeaterPoller::processEvents() {
     } else {
       break;
     }
+    if (run_kind_ == RUN_EXCHANGE && e.ev == poll::EV_LOGIN_GUEST) exchange_.noteAnswerAccess(e.access);
     poll::Step s = feed(e.ev, e.flooded);
+    noteAccess();
     const bool listen = e.ev == poll::EV_TX_DONE &&
                         (inflight_act_ == poll::ACT_SEND_LOGIN || inflight_act_ == poll::ACT_SEND_REQUEST);
     apply(s);
@@ -1318,9 +1365,6 @@ void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
         meta_[idx].admin_answer_print = print;
       } else {
         meta_[idx].guest_answer_print = print;
-        meta_[idx].access = poll::loginAnswerAccess(r);
-        // What the answered login actually sent, not the password set now.
-        meta_[idx].access_key = listen_pw_ == poll::PW_CUSTOM ? poll::CLAIM_KEY_PASSWORD : poll::CLAIM_KEY_OWN;
       }
       POLL_LOG("rx login %s tag=%lu %s snr=%.2f", cls == poll::REPLY_LOGIN_ADMIN ? "admin" : "guest",
                (unsigned long)r.tag, flooded ? "flooded" : "direct", snr);
@@ -1328,7 +1372,8 @@ void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
         meta_[idx].admin_held = true;
         meta_[idx].admin_held_flooded = flooded;
       } else {
-        pushEvent(cls == poll::REPLY_LOGIN_ADMIN ? poll::EV_LOGIN_ADMIN : poll::EV_LOGIN_GUEST, flooded);
+        pushEvent(cls == poll::REPLY_LOGIN_ADMIN ? poll::EV_LOGIN_ADMIN : poll::EV_LOGIN_GUEST, flooded,
+                  cls == poll::REPLY_LOGIN_GUEST ? poll::loginAnswerAccess(r) : (uint8_t)poll::ACCESS_UNKNOWN);
       }
       // The dispatcher sends right after this tap returns, before the loop could stop the next packet.
       if (cls == poll::REPLY_LOGIN_ADMIN) recallForAdmin();
@@ -1506,7 +1551,9 @@ bool RepeaterPoller::handleCommand(const char* command, char* reply) {
   if (strcmp(command, "get poll") == 0) {
     cmdGetPoll(reply);
   } else if (strcmp(command, "get poll.key") == 0) {
-    cmdGetKey(reply);
+    cmdGetKey(reply, false);
+  } else if (strcmp(command, "get poll.upload.key") == 0) {
+    cmdGetKey(reply, true);
   } else if (strcmp(command, "get poll.control") == 0) {
     readSettings();
     fmtControl(reply, 160, host_->pollNow());
@@ -1538,16 +1585,17 @@ void RepeaterPoller::cmdGetPoll(char* reply) {
            poll::gateName(gate), clockOk() ? "ok" : "not synced");
 }
 
-// The device-only key is the one to hand to repeater owners; an uploadable key is named as such.
-void RepeaterPoller::cmdGetKey(char* reply) {
-  if (!anyKey()) {
-    strcpy(reply, "Error: no polling key yet (set poll on)");
+// Only the device key is ever shown here: it is the one to hand to repeater owners.
+void RepeaterPoller::cmdGetKey(char* reply, bool upload) {
+  const bool have = upload ? has_id_ : has_dev_;
+  if (!have) {
+    strcpy(reply, upload ? "Error: no uploadable polling key (CoreScope with poll.consent yes only)"
+                         : "Error: no device polling key yet (set poll on)");
     return;
   }
   reply[0] = '>';
   reply[1] = ' ';
-  mesh::Utils::toHex(&reply[2], has_dev_ ? dev_id_.pub_key : poll_id_.pub_key, PUB_KEY_SIZE);
-  if (!has_dev_) strcat(reply, " (uploadable: guest access only)");
+  mesh::Utils::toHex(&reply[2], upload ? poll_id_.pub_key : dev_id_.pub_key, PUB_KEY_SIZE);
 }
 
 void RepeaterPoller::cmdGetStatus(const char* arg, char* reply) {
@@ -2075,8 +2123,8 @@ void RepeaterPoller::bindKey() {
   const uint8_t* pub = pollKey().pub_key;
   static const uint8_t kUnbound[sizeof(acl_pub_)] = {0};
   if (memcmp(acl_pub_, kUnbound, sizeof(acl_pub_)) == 0) {
-    // Learned passwords in flash belong to the observer's own key of the current mode.
-    if (ownKeyInUse()) {
+    // Learned passwords in flash are the device key's only (foldSlots keeps no others).
+    if (key_in_use_ == poll::KEY_DEVICE) {
       memcpy(acl_pub_, pub, sizeof(acl_pub_));
       return;
     }
@@ -2433,7 +2481,9 @@ void RepeaterPoller::maybePublishReading(uint32_t now) {
   char host[poll::kPolicyHostLen];
   uint32_t gen = 0;
   if (!claimBroker(host, &gen)) return;
-  if (!host_->pollRequestReading(json_, len, claim_slot_, kind, slot_setting_ == 0, host, gen)) {
+  // Held to the session its binding went out on: after a reconnect the binding goes first again.
+  const uint32_t session = key_in_use_ == poll::KEY_DEVICE ? pollkey_session_ : 0;
+  if (!host_->pollRequestReading(json_, len, claim_slot_, kind, slot_setting_ == 0, host, gen, session)) {
     reading_retry_ = true;
     reading_retry_ms_ = millis();
     POLL_LOG("reading not handed to the bridge (stopped or busy); retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
@@ -2515,6 +2565,16 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
   return req.reg_body_len != 0;
 }
 
+// Access and what earned it come from the answer the exchange accepted, and the login it matched.
+void RepeaterPoller::noteAccess() {
+  if (run_kind_ != RUN_EXCHANGE || access_noted_ || run_idx_ < 0) return;
+  const poll::ExchangeResult& res = exchange_.result();
+  if (!res.login_guest) return;
+  access_noted_ = true;
+  meta_[run_idx_].access = res.login_access;
+  meta_[run_idx_].access_key = res.login_pw == poll::PW_CUSTOM ? poll::CLAIM_KEY_PASSWORD : poll::CLAIM_KEY_OWN;
+}
+
 void RepeaterPoller::forgetAccess(uint8_t idx) {
   if (idx >= kSlots) return;
   meta_[idx].access = poll::ACCESS_UNKNOWN;
@@ -2556,7 +2616,7 @@ __attribute__((noinline)) bool RepeaterPoller::publishPollKey(uint32_t now) {
   const size_t len = poll::buildPollKeyJson(json_, poll::kPollKeyJsonMax, host_->pollNodeName(), self_pub, now, tag,
                                             dev_id_.pub_key, node_sig, key_sig);
   if (len == 0) return false;
-  if (!host_->pollRequestReading(json_, len, claim_slot_, MQTT_POLL_READING_POLLKEY, slot_setting_ == 0, host, gen)) {
+  if (!host_->pollRequestReading(json_, len, claim_slot_, MQTT_POLL_READING_POLLKEY, slot_setting_ == 0, host, gen, 0)) {
     POLL_LOG("polling key not handed to the bridge (stopped or busy); retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
     return false;
   }

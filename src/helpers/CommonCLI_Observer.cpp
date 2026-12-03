@@ -329,7 +329,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, CommonCLICallbacks* cb,
     } else if (prefs->poll_slot > RUNTIME_MQTT_SLOTS) {
       snprintf(reply, 160, "Error: poll.slot must be 1-%d", RUNTIME_MQTT_SLOTS);
     // Without consent the key waits for a JSON mode, where it never leaves the device.
-    } else if ((local || prefs->poll_consent != 0) && !cb->ensureRepeaterPollKey()) {
+    } else if ((local || prefs->poll_consent != 0) && !cb->ensureRepeaterPollKey(local)) {
       strcpy(reply, "Error: could not create the polling key");
     } else {
       prefs->poll_enabled = 1;
@@ -1311,6 +1311,9 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
     } else if (poll_set == PollSetResult::Changed && !persistObserverPrefs(reply)) {
       return true;
     }
+#if defined(WITH_REPEATER_POLL)
+    if (poll_set == PollSetResult::Changed) _callbacks->onRepeaterPollSettingsChanged();
+#endif
   }
   return handled;
 #else
