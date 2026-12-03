@@ -133,6 +133,7 @@ TEST(WebConfigKeys, MasksEverySecretReadTheCliCanReach) {
     "get prv.key",           // this node's identity — the worst one to leak
     "get wifi.pwd",          // grants the operator's LAN, not just the node
     "get guest.password",
+    "get ro.password",
     "get alert.psk",
     "get bridge.secret",
     "get mqtt1.password", "get mqtt1.token",

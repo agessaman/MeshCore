@@ -599,9 +599,11 @@ void WebConfigServer::drainBatch(uint32_t now) {
       if (e.reply[0] == 0) strcpy(e.reply, "OK");
       // The upstream `password` command echoes the new password back in its
       // reply, and replies are served to the client over the open setup AP.
-      // Overwrite it: the command cannot fail, so there is nothing to report.
+      // Overwrite a success; a rejection (a password equal to the guest or
+      // read-only one) carries no secret and is passed through as an error.
       // Config entries carry the key; a CLI entry is matched on the command.
-      const bool set_admin_pwd = wcIsAdminPasswordKey(e.key) || wcCliEchoesSecret(e.cmd);
+      const bool set_admin_pwd = (wcIsAdminPasswordKey(e.key) || wcCliEchoesSecret(e.cmd)) &&
+                                 !WebConfigBatch::cliReplyIsFailure(e.reply);
       if (set_admin_pwd) strcpy(e.reply, "OK");
       // Satisfies the initial-setup invariant for the rest of this session, so
       // the operator can set the password and configure WiFi in separate steps
