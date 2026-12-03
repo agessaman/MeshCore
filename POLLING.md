@@ -75,21 +75,22 @@ One reading per message, published as JSON:
   Cayenne LPP bytes) or `status` (every `poll.status` hours; `stats` carries the repeater's
   status fields instead of `lpp`).
 - A repeater answering a guest sends only base telemetry. Other sensors appear only if the
-  repeater's owner gives the polling key a higher role (`setperm <polling key> 1`) or shares
+  repeater's owner gives your device polling key (`get poll.key`) a higher role
+  (`setperm <that key> 1`) or shares
   the repeater's read-only password (`ro.password`, firmware with meshcore-dev/MeshCore#4014),
   which you set with `poll pw <key> set <password>`. GPS records are removed unless
   `poll.gps on`.
 - `snr` and `rssi` are measured on the reply packet. `sig` is the node key's signature over the
   reading's fields, so an analyzer can check the reading came from this node; see
   [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md) §6.3.
-- `poll_key` is your polling public key (`get poll.key`). `access` is the role the target gave it
+- `poll_key` is your device polling public key (`get poll.key`). `access` is the role the target gave it
   at its last login this boot (`guest`, `read_only` or `read_write`), and `key` says whether that
   login used a password you or the analyzer set (`password`) or the key alone (`own`). Both are
   left out until a login is answered. An analyzer can use them to tell a repeater's owner which
   key to grant: `setperm <poll_key> 1`.
 - Before its first reading on each MQTT connection, the node also publishes a retained message on
-  `…/pollkey` that both the node key and the polling key sign, so an analyzer can check the
-  polling key really is yours.
+  `…/pollkey` that both the node key and the device polling key sign, so an analyzer can check
+  that key really is yours.
 - `requested` is `true` for a target an analyzer asked you to poll (`poll.requests on`) and
   `false` for your own targets.
 - Local and Beacon (`reading_format:"telemetry"`) use this envelope, `v:2`. Beacon's
@@ -130,7 +131,7 @@ Notes:
 - In JSON reading mode the claim also reports `accepts_requests`, `request_slots` (free
   seats), `max_slots` (`poll.limit`), `poll_interval` (`poll.interval`, in minutes) and
   `poll_url` (the host of `poll.url`, e.g. `live.meshcore.ca`; left out when the host has a
-  character outside `a-z 0-9 . - : [ ]`), `poll_key` (your polling public key) and, per
+  character outside `a-z 0-9 . - : [ ]`), `poll_key` (your device polling public key) and, per
   target, `access` once a login has been answered. Such a claim always carries
   `sig`, an Ed25519 signature by the node key (`origin_id`) over
   `corescope-claim/v2|<origin_id lower>|<poll_url>|<timestamp>|<community>|<accepts_requests>|<request_slots>|<max_slots>|<poll_key>|<targets>`
