@@ -74,7 +74,7 @@ Key in use: JSON and local modes always use the device key. Encrypted mode needs
 
 The two own keys are never the same key, so a role an owner grants the advertised device key cannot reach whoever received an uploaded key. Both are made from the ESP32 hardware RNG. The uploadable key is only ever made after the device key's file exists.
 
-Upgrade: a key in the poll state record with no device-key file predates the split. It may hold roles granted by owners and may have been uploaded, so it is retired: removed from the record with the learned passwords, and used for nothing. Fresh device and uploadable keys are made as needed; a role granted to the old key does not carry over, and owners who granted one should revoke it (`setperm <old key> 0`). Downgrade: firmware from before the split ignores the device-key file and uses whatever uploadable key the record holds, for every mode; it never names a key in a reading, but `get poll.key` there shows it, so do not grant it a role.
+Upgrade: a key in the poll state record with no device-key file predates the split. It may hold roles granted by owners and may have been uploaded, so it is retired: removed from the record with the learned passwords, and used for nothing. No new key is made until the retirement is on flash (a failed save is retried; until then nothing is polled), so a device-key file never sits beside a pre-split key. Fresh device and uploadable keys are made as needed; a role granted to the old key does not carry over, and owners who granted one should revoke it (`setperm <old key> 0`). Downgrade: firmware from before the split ignores the device-key file and uses whatever uploadable key the record holds, for every mode; it never names a key in a reading, but `get poll.key` there shows it, so do not grant it a role.
 
 Learned passwords (blank or `hello`) in the record are the device key's only; ones learned under the uploadable or a shared key stay in RAM.
 
@@ -292,7 +292,7 @@ One reading per message, compact JSON separators. The `v:2` envelope on `…/tel
 |---|---|---|
 | Published for | Status replies, and telemetry replies with a voltage | Any decodable data reply |
 | `battery_mv` | Always (0 if none) | Only if the reply had a voltage |
-| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk. `set poll.gps off` takes effect before it answers: held readings are dropped, and so is a reading handed to the bridge that the MQTT task has not yet taken (one it already took is sent; the log says so) |
+| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk. `set poll.gps off` takes effect before it answers: held readings are dropped, and so is a reading handed to the bridge that the MQTT task has not yet taken (one it already took is sent; the log says so). A poll in progress when it is set is redacted when it finishes |
 | `stats` | Status replies | Status replies |
 | `reply_hops` | Hops the reply traveled. This firmware polls direct neighbors and always writes 0. Optional in the standard: a poller that cannot see the hop count (a companion-based client, whose firmware strips the RF header) leaves it out, and a receiver MUST read its absence as unknown, not 0 | same |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |
@@ -346,6 +346,8 @@ corescope-poll-key/v1|<origin_id lower>|<poll_key lower>|<timestamp>
 ```
 
 A reading's signed `poll_key` only shows which key the observer *says* it polls with; the binding's `poll_key_sig` shows the observer holds that key, so an observer cannot pass off another's key as its own. A receiver MUST verify both signatures and SHOULD keep the newest binding per `origin_id`. Because it is retained, a binding may be old; only one dated more than 300 s in the future is refused. Only the device key is ever bound; a node in encrypted mode publishes none. A failed publish is retried after 60 s, ahead of the held readings. A slot whose custom topic template has no `{type}` would put the binding on its status topic, so there it is not published at all. The binding is not withdrawn when polling stops.
+
+**Known limitation:** a reading is held to the MQTT session its binding went out on, but the check happens when the reading is handed to the MQTT client. If the slot's broker is changed live and the client is reused, a QoS 1 reading still in the client's outbox can reach the new broker before that broker's binding (sent right after). A receiver that sees a reading whose `poll_key` it has no binding for yet SHOULD hold it briefly or show its key as unverified, not drop it.
 
 ### 6.5 Packet feed (extension: encrypted mode)
 The target's encrypted reply is handed to the bridge like any received packet, so it travels in the node's normal packet uploads when those are enabled for the slot (subject to the node's RX/packet-upload settings and filters). In encrypted mode this is the only way the reading reaches the analyzer.

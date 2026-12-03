@@ -362,6 +362,7 @@ bool RepeaterPoller::saveState(const char* why) {
     return false;
   }
   store_state_ = poll::STATE_OK;
+  legacy_unsaved_ = false;
   tag_hw_saved_ = tag_hw_;
   save_due_ = false;
   save_safety_ = false;
@@ -450,14 +451,16 @@ void RepeaterPoller::retireLegacyKey() {
   // Learned passwords were that key's.
   for (uint8_t k = 0; k < poll::kStoredTargets; k++) stored_[k].learned_pw = poll::LEARNED_NONE;
   POLL_LOG("polling key %s retired: fresh device and uploadable keys are made as needed", pfx);
-  // Unsaved, it is retired again next boot; this boot never uses it.
-  saveState("legacy key retired");
+  // A device key file made while the old key is still on flash would let the next boot take it for a split-era
+  // uploadable key, so no key is made until the retirement is saved. Unsaved, it is retired again next boot.
+  save_safety_ = true;
+  legacy_unsaved_ = !saveState("legacy key retired");
 }
 
 // The device-only key is written once; a torn write leaves the temp file, and no key, behind.
 bool RepeaterPoller::ensureDeviceKey() {
   if (has_dev_) return true;
-  if (!host_ || !fs_ || dev_blocked_) return false;
+  if (!host_ || !fs_ || dev_blocked_ || legacy_unsaved_) return false;
   mesh::LocalIdentity id;
   if (!makePollIdentity(host_, id)) return false;
   uint8_t keys[PRV_KEY_SIZE + PUB_KEY_SIZE];
@@ -1441,6 +1444,12 @@ void RepeaterPoller::finishRun() {
   if ((code == poll::CODE_OK || code == poll::CODE_NO_BATTERY) && rd_full_ && readings_ && fmt != 0 &&
       poll::readingPublishable(fmt, readings_->run)) {
     if (same_settings) {
+      // poll.gps does not move the run epoch: a sample taken while it was on is redacted if it is off now.
+      if (!gps_ && readings_->run.method == poll::REQ_TELEMETRY) {
+        uint8_t lpp[poll::kReadingLppMax];
+        readings_->run.lpp_len = poll::copyLppWithoutGps(readings_->run.lpp, readings_->run.lpp_len, lpp, sizeof(lpp));
+        memcpy(readings_->run.lpp, lpp, readings_->run.lpp_len);
+      }
       poll::readingHoldPut(readings_->hold, readings_->run);
       POLL_LOG("reading held for publication (%u waiting)", (unsigned)readings_->hold.count);
     } else {
