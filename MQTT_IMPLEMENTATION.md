@@ -64,7 +64,8 @@ set mqtt3.preset none         # disable the slot
 
 Broker address, transport, and credentials ship in the firmware. The **Extra setup**
 column lists the presets that need more. Every preset except `meshrank` uses the
-`meshcore/{iata}/…` topic layout, so `mqtt.iata` must be set.
+`meshcore/{iata}/…` topic layout, so `mqtt.iata` must be set (or `mqttN.iata` for
+that slot, see [Per-slot region codes](#per-slot-region-codes)).
 
 `get mqtt.presets` lists what the running firmware ships. The table matches the current build.
 
@@ -127,6 +128,8 @@ Fresh installs use `analyzer-us` in slot 1, `analyzer-eu` in slot 2, and `none` 
 - **Without PSRAM:** at most two TLS slots (`wss://` or `mqtts://`); each needs about 40 KB
   of internal heap. Extra slots show as `(inactive)` in `get mqtt.status` and stay saved,
   so they activate if the settings move to a PSRAM board.
+- **Classic ESP32 without PSRAM** (Heltec V2): plan on one TLS slot. A second usually
+  fails with `mbedtls_ssl_setup` / esp-tls `0x8017`. Set the other slot to `none`.
 
 **Neighbors publication** (`WITH_MQTT_NEIGHBORS`) is on for every PSRAM board, and for the
 ESP32-S3 boards without PSRAM that set `-D MQTT_NEIGHBORS_WITHOUT_PSRAM=1` (Heltec V3/WSL3,
@@ -152,7 +155,9 @@ Commands work over serial and over a remote admin login unless marked *serial on
 | `get/set mqttN.token <token>` | Per-slot token, e.g. MeshRank; `get` shows the value on serial only |
 | `get/set mqttN.topic <template>` | Topic template, `custom` slots only |
 | `get/set mqttN.audience <aud>` | Switches a `custom` slot to JWT auth; bare `set` clears it |
+| `get/set mqttN.iata <code>` | Region code for this slot's topics; bare `set` clears it back to `mqtt.iata` |
 | `get/set mqttN.filter <all\|none\|list>` | Packet types sent to this slot |
+| `get/set mqttN.neighbors auto\|on\|off` | Neighbor snapshots for this slot; `auto` follows `mqtt.neighbors` (neighbors builds) |
 | `get mqttN.diag` | Last connection error and timing for the slot |
 
 Server and port apply only to `custom` slots. The username and password apply to
@@ -233,10 +238,28 @@ or the scheme's default.
 
 | Placeholder | Value |
 |-------------|-------|
-| `{iata}` | `mqtt.iata` |
+| `{iata}` | `mqttN.iata`, else `mqtt.iata` |
 | `{device}` | public key, 64 hex chars |
 | `{token}` | `mqttN.token` |
 | `{type}` | `status`, `packets`, `raw`, or `neighbors` |
+
+### Per-slot region codes
+
+Brokers don't all draw regions the same way. A code one network expects can be
+unknown to another, and some brokers reject codes they don't recognize.
+`mqttN.iata` lets one observer publish to each slot under the code that network
+uses:
+
+```bash
+set mqtt.iata SAT          # node-wide default, used by every slot without an override
+set mqtt2.iata CRP         # slot 2 publishes meshcore/CRP/... instead
+get mqtt2.iata             # > CRP
+set mqtt2.iata             # clear: slot 2 follows mqtt.iata again
+```
+
+The override applies to every `meshcore/{iata}/…` topic the slot publishes and to
+`{iata}` in a `custom` topic template. MeshRank topics don't carry a region code, so
+it has no effect there. An empty or invalid override falls back to `mqtt.iata`.
 
 ### MQTT Shared Settings
 
@@ -251,10 +274,12 @@ or the scheme's default.
 | `get/set mqtt.tx on\|off\|advert` | Publish transmitted packets; `advert` sends only this node's own adverts | advert |
 | `get/set mqtt.advert.verify on\|off` | Drop received adverts with bad signatures (counted as `badsig=` in `mqtt.stats`) | off |
 | `get/set mqtt.interval <1-60>` | Status interval, minutes | 5 |
-| `get/set mqtt.neighbors on\|off` | Periodic neighbors publish (neighbors builds) | off |
+| `get/set mqtt.neighbors auto\|on\|off` | Periodic neighbors publish (neighbors builds); `auto` only for presets that ask for it | auto |
 | `get/set mqtt.neighbors.interval <12-336>` | Neighbors interval, hours | 24 |
+| `get/set mqtt.breaker.interval <10-30>` | Minutes between retries once a slot stops reconnecting | 30 |
+| `get/set mqtt.selfheal on\|off` | Reboot when MQTT is stuck in a state only a reboot clears; `get` shows the last cause and count | off |
 | `get/set mqtt.ntp <host\|none>` | Primary NTP server; `set` syncs once to test it | `pool.ntp.org` |
-| `get mqtt.ntp.diag` | Probe every NTP server without changing the clock | |
+| `get mqtt.ntp.diag` | Probe every NTP server without changing the clock; returns immediately and reports the last completed probe | |
 | `get/set mqtt.owner <64 hex>` | Owner public key for JWT (`get` is serial only) | |
 | `get/set mqtt.email <email>` | Owner email for JWT (`get` is serial only) | |
 | `get mqtt.presets [start]` | List presets, paged; continue from `next:<idx>` | |
@@ -270,6 +295,7 @@ RX/TX, filter, and neighbors changes apply live. `get mqtt.analyzer.us` and
 | `get/set wifi.ssid <ssid>` | Up to 31 characters |
 | `get/set wifi.pwd <password>` | Up to 63 characters; `get` shows it on serial only. `set wifi.pwd ` (trailing space) for an open network |
 | `get/set wifi.powersave none\|min\|max` | Default `none` |
+| `get/set wifi.txpower default\|2..20` | WiFi TX power cap in whole dBm; `default` follows the build's `MQTT_WIFI_TX_POWER`. Applies at once and on every WiFi start, including the setup AP. Replies show what the radio actually applied, which the chip rounds to its own steps |
 | `get link.status` | Active medium, IP, signal, uptime, or the last disconnect reason |
 | `get link.diag` | Why Ethernet or WiFi was chosen |
 | `get link.dns` | Live DNS servers and what each medium's DHCP lease supplied |
@@ -293,7 +319,7 @@ Observer builds update themselves from the release manifest on observer.gessaman
 
 | Command | Purpose |
 |---------|---------|
-| `ota check` | Report whether a newer build exists. Does not flash |
+| `ota check` | Start a background check or read its cached result and age. Does not flash |
 | `ota update` | Download and flash the newer build, then reboot (about 30 s offline) |
 | `ota branch` | Show the selected channel, the channel this build came from, and the manifest URL |
 | `ota branch prod` | Follow production (alias `stable`) |
@@ -310,11 +336,20 @@ Older builds need a normal update on their current channel to pick up `ota branc
 
 ```bash
 ota branch beta
-ota check     # update available: v1.18.0.3 (...) -> v1.18.0.7 (...) (channel switch)
+ota check     # check started; read again in a few seconds
+ota check     # [2s ago] update available: v1.18.0.3 (...) -> v1.18.0.7 (...) (channel switch)
 ota update
 ```
 
-`ota check` replies:
+`ota check` returns immediately. The first read starts a short-lived background task;
+read again in a few seconds for the result, prefixed with its age. Reads reuse the
+cache for 60 seconds, then return the cached result while starting one refresh.
+Errors are cached too. Changing channels requires a result for that channel.
+The bridge stays up, and a check does not defer MQTT self-heal. `ota update`
+refuses while a check runs; retry after it finishes.
+Checks are refused while an accepted update is pending or executing.
+
+Cached `ota check` replies include:
 
 - `up to date: <version>`
 - `update available: <current> -> <new> (<n> behind | new base | channel switch)`
@@ -388,9 +423,12 @@ restart. See [MQTT_SNMP.md](MQTT_SNMP.md).
 
 | Command | Shows |
 |---------|-------|
-| `get mqtt.status` | Each slot's state; with neighbors on, `nbr: <next>/<last>` |
+| `get mqtt.status` | Each slot's state; while periodic neighbors run, `nbr: <next>/<last>` |
 | `get mqttN.diag` | Last error for slot N (TLS, socket, clock) and its filter |
 | `get mqtt.stats` | Heap, queue depth, outbox, drops, `filt=`, `badsig=` |
+| `get mqtt.stacks` | Free stack bytes per task: `b=` bridge, `l=` loop, `a=` async_tcp, `mN=` slot N client task |
+| `get crash` | Last panic read from the flash core dump at boot: task, `pc`, `exc` (EXCCAUSE), `va` (EXCVADDR), ELF `sha` prefix, up to 8 backtrace PCs (`!` = corrupt backtrace); `none` if there was none |
+| `clear crash` | Erase the flash core dump and forget the record |
 | `get mqtt.config.valid` | `valid` when the saved MQTT settings pass validation |
 | `memory` | Heap, internal RAM, largest free block, PSRAM |
 | `tls.bundletest <host[:port]>` | Test a TLS handshake against the built-in certificate bundle |
@@ -407,7 +445,17 @@ restart. See [MQTT_SNMP.md](MQTT_SNMP.md).
 `{PUBLIC_KEY}` is 64 hex characters. MeshRank uses `meshrank/uplink/{token}/{PUBLIC_KEY}/<type>`.
 
 **Neighbors** publish after `discover.scopes`, or every `mqtt.neighbors.interval` hours
-when `mqtt.neighbors` is on. A periodic run first refreshes the neighbor table for 60 s
+when periodic neighbors run. Which slots get the periodic snapshot:
+
+- `mqttN.neighbors on` or `off` decides for that slot.
+- `mqttN.neighbors auto` (the default) follows the node: `mqtt.neighbors on` sends to
+  the slot; `mqtt.neighbors auto` (the default) sends only if the slot's preset asks
+  for neighbor data (`cascadiamesh`, `chimesh`, `comchan`, `meshat.se`, `meshmapper`,
+  `rflab`, `virginiamesh`).
+- `mqtt.neighbors off` stops periodic snapshots on every slot.
+
+The periodic cycle runs only while at least one slot would receive it. A manual
+`discover.scopes` goes to every connected slot not set `off`. A periodic run first refreshes the neighbor table for 60 s
 (like `discover.neighbors`), then queries each neighbor's scopes. A manual
 `discover.scopes` during a refresh waits for it and says so:
 `OK - scopes queued (47s discovery remaining)`.
@@ -447,6 +495,19 @@ All timestamps are UTC with an explicit `+00:00` offset.
 
 `stats` and its fields are omitted when no value is available. Packet counts are totals
 since boot.
+
+After a panic, every status message for the rest of that boot also carries the record
+`get crash` prints, read from the flash core dump:
+
+```json
+"crash": {"task": "loopTask", "pc": "400d1a2b", "exc": 28, "va": "00000010",
+          "sha": "1a2b3c4d", "bt": "400d1a2b 400d5678 40089abc"}
+```
+
+Addresses are hex without `0x`; decode them against the ELF whose SHA-256 starts with
+`sha`. A trailing `!` in `bt` marks a corrupt backtrace. The field is dropped if it would
+overflow the status buffer. The flash dump is erased once a status carrying it has been
+published (or on `clear crash`), so it survives boots where MQTT never connects.
 
 ### Packet
 
@@ -521,9 +582,26 @@ since boot.
 ## Behavior
 
 **Connections.** Each slot reconnects with exponential backoff, then drops to a slow
-periodic retry. Packets queue while a slot is down. When the network route changes
+periodic retry (`mqtt.breaker.interval`, default 30 min). Packets queue while a slot is down. When the network route changes
 (Ethernet to WiFi or back), every slot disconnects cleanly and retries at once on the new
-route. Each medium keeps its own DHCP DNS servers.
+route. Each medium keeps its own DHCP DNS servers. When Wi-Fi or Ethernet drops and
+comes back, every slot retries at once; a session the outage cut does not count against
+the broker, unless the link keeps dropping within 30 s of coming up (40 s when the slot is
+still marked connected at the polled edge).
+
+**Self-heal.** With `mqtt.selfheal on`, the node alerts and reboots 1 min later when a
+bridge stop never completes (10 min), an MQTT client cannot be stopped (30 min), or every
+slot is down for 2 h while an NTP reply in the last hour shows the internet is reachable.
+The all-slots-down hold adds up to 30 min of per-node random delay, chosen once at boot.
+Slots refused by their broker do not count. It waits for 30 min of uptime, doubles the
+hold per consecutive self-heal reboot (up to 8x), and only alerts after 5 in a row.
+All-slots-down gets one reboot per outage, and only if no self-heal reboot of any cause
+has occurred since the last healthy period; after that it only alerts. Ten healthy
+minutes resets the count and re-arms all-slots-down, either with a connected slot or
+with the bridge deliberately off and clean. Until then, the status payload carries `selfheal`
+(`stop_unproven`, `client_quarantined` or `all_slots_down`) and `selfheal_n` (count) next
+to `reset_reason`. While no slot is connected, the bridge
+probes NTP about every 20 min without changing the clock.
 
 **Ethernet (ThinkNode M7).** The observer uses Ethernet when it has a DHCP lease at boot,
 otherwise WiFi, and switches at runtime. Without a cable, boot waits about 1 s for
@@ -584,7 +662,7 @@ esptool.py write_flash 0x0 .pio/build/LilyGo_T3S3_sx1262_repeater_observer_mqtt/
 | `WITH_MQTT_BRIDGE=1` | MQTT bridge (required) |
 | `WITH_SNMP=1` | SNMP agent |
 | `MQTT_DEBUG=1` | Debug logging |
-| `MQTT_WIFI_TX_POWER` | WiFi TX power (default `WIFI_POWER_11dBm`) |
+| `MQTT_WIFI_TX_POWER` | Board default WiFi TX power (default `WIFI_POWER_11dBm`); `set wifi.txpower` overrides it per node |
 
 These set fresh-install defaults (see `src/helpers/MQTTDefaults.h`). They don't change a
 node that already has `/mqtt.json`.
@@ -636,6 +714,16 @@ get mqtt1.filter           # none sends no packets
 ```
 
 **JWT brokers reject the login:** check the clock with `get mqtt.ntp.diag`.
+
+**Slots connect, then drop a few seconds later and the queue stays full:** usually a weak WiFi
+uplink. The small handshake frames get through, but full-size publishes do not.
+
+```bash
+get link.status            # signal below about -70 dBm is marginal
+set wifi.txpower 20        # raise the TX power cap; `default` reverts
+```
+
+Most builds, the Station G3 included, start at the 11 dBm build default (`MQTT_WIFI_TX_POWER`).
 
 ## Fault Alerts
 
