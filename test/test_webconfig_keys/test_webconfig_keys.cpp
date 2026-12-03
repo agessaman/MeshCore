@@ -26,6 +26,8 @@ TEST(WebConfigKeys, AllowsPerSlotKeys) {
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt1.token"));
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt2.filter"));
   EXPECT_TRUE(wcIsAllowedSetKey("mqtt6.audience"));  // MAX_MQTT_SLOTS == 6
+  EXPECT_TRUE(wcIsAllowedSetKey("mqtt2.iata"));
+  EXPECT_TRUE(wcIsAllowedSetKey("mqtt3.neighbors"));
 }
 
 TEST(WebConfigKeys, RejectsDangerousOrUnknownKeys) {
@@ -131,6 +133,7 @@ TEST(WebConfigKeys, MasksEverySecretReadTheCliCanReach) {
     "get prv.key",           // this node's identity — the worst one to leak
     "get wifi.pwd",          // grants the operator's LAN, not just the node
     "get guest.password",
+    "get ro.password",
     "get alert.psk",
     "get bridge.secret",
     "get mqtt1.password", "get mqtt1.token",

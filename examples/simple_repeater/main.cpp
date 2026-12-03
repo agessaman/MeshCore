@@ -2,10 +2,9 @@
 #include <Mesh.h>
 
 #include "MyMesh.h"
+#include <helpers/CrashReport.h>
 
 #ifdef DISPLAY_CLASS
-  #include "UITask.h"
-  static UITask ui_task(board, display);
   static bool display_ready = false;
 #endif
 
@@ -41,6 +40,7 @@ void setup() {
   delay(1000);
 
   board.begin();
+  CrashReport::captureAtBoot();
 
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.begin();
@@ -118,7 +118,7 @@ void setup() {
 #ifdef WITH_MQTT_BRIDGE
     ui_task.setObserverPrefs(the_mesh.getObserverPrefs());
 #endif
-    ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION);
+    ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
     ui_task.setActivityWindow(the_mesh.getActivityWindow());
 #endif
