@@ -37,7 +37,7 @@ Fields added by this spec, on top of the extended claim schema:
 |---|---|---|
 | `poll_url` | string | Analyzer host (§1). Present only when `poll.url` is set and its host uses only `a-z 0-9 . - : [ ]`. Lowercase. |
 | `sig` | string, 128 lowercase hex | Ed25519 signature by the node key over the message in §4. Present exactly when `poll_url` is present. |
-| `poll_key` | string, 64 lowercase hex | The observer's own polling public key. Left out when no own key is in use (a shared key is never named). The retained binding on `…/pollkey` (POLLING_PROTOCOL.md §6.4) proves the observer holds it. |
+| `poll_key` | string, 64 lowercase hex | The observer's device polling public key (POLLING_PROTOCOL.md §2). Left out when it is not the key in use (an uploadable or shared key is never named). The retained binding on `…/pollkey` (POLLING_PROTOCOL.md §6.4) proves the observer holds it. |
 | `nodes[].access` | string | `guest`, `read_only` or `read_write`: the role the target's last answered login granted the polling key. Left out while unknown. |
 
 Fields the signature depends on (already in the schema): `origin_id` (64 hex, firmware emits uppercase), `community` and `accepts_requests` (booleans), `request_slots` and `max_slots` (integers), `nodes[].state` (one of `pending`, `ok`, `no_reply`, `login_failed`, `admin_stop`, `not_direct`), `nodes[].misses` (integer), `nodes[].requested` (`true` or absent), `nodes[].key` (`own`, `password` or `shared`), `timestamp` (string, `YYYY-MM-DDTHH:MM:SS.000000+00:00`), `nodes[].node_id` (64 hex, lowercase).
@@ -73,7 +73,7 @@ The message is built from field values, not from JSON bytes, so a relay that re-
 
 **Signed:** `origin_id`, `poll_url`, `timestamp`, `community`, `accepts_requests`, `request_slots`, `max_slots`, `poll_key`, and each target's `node_id`, `state`, `misses`, `requested`, `key`, `access`. Beacon acts on all of these: slot counts size requested-target assignments; `admin_stop`/`not_direct` drop the observer from a target; 3+ `misses` ranks it as failing and can replace it as poller; `admin_stop`/`login_failed` on a requested target update the request (admin stop recorded, password marked bad); `requested` separates local from handed-out targets and counts against seats. **Not signed (advisory, a relay can change them):** the other envelope fields (`v`, `origin`, `plugin`, `policy_version`, `poll_interval`) and the other per-target fields (`reply_hops`, `via`, `snr`, `last_attempt`, `last_ok`). Receivers MUST NOT make trust decisions on unsigned fields.
 
-**Older format.** Poll builds before 2026-12-03 signed `corescope-claim/v1`: no `<poll_key>` part, and targets of `<node_id>:<state>:<misses>:<requested>` only. A receiver MAY accept `v1`, but only for a claim with no `poll_key` and no `nodes[].access`, so a relay cannot add unsigned values to an old claim.
+**Older format.** Poll builds before 2026-12-03 signed `corescope-claim/v1`: no `<poll_key>` part, and targets of `<node_id>:<state>:<misses>:<requested>` only. A receiver MAY accept `v1`, but only for a claim with no `poll_key` and no `nodes[].access`, so a relay cannot add unsigned values to an old claim. In a `v1` claim `nodes[].key` is unsigned: treat it as unknown (the reference verifier's `signed_format()` returns 1 for such a claim).
 
 ### 4.2 Signing (observer)
 
@@ -84,7 +84,7 @@ The message is built from field values, not from JSON bytes, so a relay that re-
 ### 4.3 Verification (receiver)
 
 1. Require `v == 2`, at most 8 `nodes`, `community`/`accepts_requests` as JSON booleans, `request_slots` an integer 0-8, `max_slots` an integer 1-8 (JSON integers, not booleans, strings or floats), and exact wire shapes: `origin_id` 64 hex, `sig` 128 hex, `poll_url` matching `[a-z0-9.:\[\]-]+`, `timestamp` matching `YYYY-MM-DDTHH:MM:SS.ffffff+00:00`, `nodes` a list of unique `node_id`s, each 64 hex, each with a known `state`, an integer `misses` 0-255, `requested` either absent or a boolean, a known `key`, and `access` either absent or known; `poll_key`, when present, 64 hex. Reject anything else (this keeps `|` and `,` out of the fields, so the message parses one way only).
-2. Rebuild the message per §4.1 from the received fields.
+2. Refuse a message that also carries `readings` or `poll_key_sig`: decide the message type once and use that answer for verification, replay tracking and display. Rebuild the message per §4.1 from the received fields.
 3. Verify `sig` with the Ed25519 public key `bytes.fromhex(origin_id)`. Reject on failure.
 4. MUST reject claims whose `timestamp` is older than a freshness window (default 3600 s; claims refresh every 1800 s) or more than 300 s in the future. The reference verifier applies this by default.
 5. If the receiver serves a specific analyzer, MUST compare `poll_url` to its own host (lowercase) before acting.

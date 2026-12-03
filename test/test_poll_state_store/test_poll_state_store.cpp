@@ -427,6 +427,38 @@ TEST(PollStateStore, RoomForListCountsOnlyUnverifiedStopsOffTheList) {
   EXPECT_TRUE(poll::storedRoomForList(st, poll::kStoredTargets, listed, poll::kMaxTargets));
 }
 
+TEST(PollStateStore, DeviceKeyRoundTripsAndRejectsDamage) {
+  uint8_t pub[32], prv[64], buf[poll::kDeviceKeyRecordSize + 4];
+  memset(pub, 0x5A, sizeof(pub));
+  for (int i = 0; i < 64; i++) prv[i] = (uint8_t)i;
+  ASSERT_EQ(poll::kDeviceKeyRecordSize, poll::encodeDeviceKey(pub, prv, 1764340000, buf, sizeof(buf)));
+  EXPECT_EQ(0u, poll::encodeDeviceKey(pub, prv, 1, buf, poll::kDeviceKeyRecordSize - 1));
+  uint8_t p2[32], k2[64];
+  uint32_t at = 0;
+  EXPECT_EQ(poll::STATE_OK, poll::decodeDeviceKey(buf, poll::kDeviceKeyRecordSize, p2, k2, &at));
+  EXPECT_EQ(0, memcmp(pub, p2, 32));
+  EXPECT_EQ(0, memcmp(prv, k2, 64));
+  EXPECT_EQ(1764340000u, at);
+  EXPECT_EQ(poll::STATE_EMPTY, poll::decodeDeviceKey(buf, 0, p2, k2, &at));
+  EXPECT_EQ(poll::STATE_CORRUPT, poll::decodeDeviceKey(buf, poll::kDeviceKeyRecordSize - 1, p2, k2, &at));
+  for (size_t i = 8; i < poll::kDeviceKeyRecordSize; i += 13) {
+    buf[i] ^= 0x01;
+    EXPECT_EQ(poll::STATE_CORRUPT, poll::decodeDeviceKey(buf, poll::kDeviceKeyRecordSize, p2, k2, &at)) << i;
+    buf[i] ^= 0x01;
+  }
+  // A damaged record leaves no key behind.
+  buf[50] ^= 0x80;
+  poll::decodeDeviceKey(buf, poll::kDeviceKeyRecordSize, p2, k2, &at);
+  for (int i = 0; i < 64; i++) EXPECT_EQ(0, k2[i]);
+  buf[50] ^= 0x80;
+  // A newer layout is reported as such, whatever its length.
+  poll::statePut16(buf + 4, poll::kDeviceKeyVersion + 1);
+  EXPECT_EQ(poll::STATE_NEWER, poll::decodeDeviceKey(buf, poll::kDeviceKeyRecordSize + 4, p2, k2, &at));
+  // The state record's magic is not a device key.
+  poll::statePut32(buf, poll::kStateMagic);
+  EXPECT_EQ(poll::STATE_CORRUPT, poll::decodeDeviceKey(buf, poll::kDeviceKeyRecordSize, p2, k2, &at));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

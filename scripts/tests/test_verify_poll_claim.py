@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from verify_poll_claim import (ReplayGuard, claim_message, load_message, reading_message, signed_format,  # noqa: E402
-                               verify_claim, verify_message, verify_pollkey, verify_reading)
+from verify_poll_claim import (ReplayGuard, claim_message, load_message, message_kind, reading_message,  # noqa: E402
+                               signed_format, verify_claim, verify_message, verify_pollkey, verify_reading)
 
 # v1-format vectors from poll builds before 2026-12-03: buildClaimSigMessage/buildClaimJson signed with lib/ed25519.
 LEGACY_CLAIM = json.loads(r"""{"v": 2, "origin": "Bench", "origin_id": "755C4CB9256CA7CDC4ACFDC6CFEEDA849017E5B9F9514E99191BD67E0B0D4276", "timestamp": "2025-11-28T14:26:40.000000+00:00", "plugin": "meshcore.observer_fw/test", "policy_version": "p1", "community": true, "accepts_requests": true, "request_slots": 3, "max_slots": 6, "poll_url": "live.meshcore.ca", "nodes": [{"node_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "reply_hops": 0, "via": null, "key": "own", "snr": null, "state": "ok", "misses": 0, "last_attempt": null, "last_ok": null}, {"node_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a", "reply_hops": 0, "via": null, "key": "password", "snr": null, "requested": true, "state": "login_failed", "misses": 3, "last_attempt": null, "last_ok": null}, {"node_id": "abababababababababababababababababababababababababababababababab", "reply_hops": 0, "via": null, "key": "shared", "snr": null, "state": "admin_stop", "misses": 12, "last_attempt": null, "last_ok": null}], "sig": "a120b6accce2ca3cfd0f24af0acbecb8aa7ffdd47e5cc0abf326fedae30d9971bb08eb9e741dc3331faeb9dc0f6603536511334e2aa06cfcb5dfe37a89710809"}""")
@@ -372,16 +372,61 @@ class VerifyV2AndLegacyTest(unittest.TestCase):
         c = copy.deepcopy(FIRMWARE_POLLKEY)
         c["timestamp"] = "2025-11-28T14:26:41.000000+00:00"
         self.assertEqual("poll_key_sig does not match", verify_pollkey(c, now=NOW))
-        for field in ("sig", "poll_key_sig", "poll_key", "origin_id"):
+        for field in ("sig", "poll_key", "origin_id"):
             c = copy.deepcopy(FIRMWARE_POLLKEY)
             del c[field]
             self.assertEqual(f"missing {field}", verify_pollkey(c, now=NOW))
+        c = copy.deepcopy(FIRMWARE_POLLKEY)
+        del c["poll_key_sig"]
+        self.assertEqual("not a binding", verify_pollkey(c, now=NOW))
 
     def test_replay_guard_keeps_bindings_apart(self):
         guard = ReplayGuard()
         self.assertIsNone(guard.check(FIRMWARE_POLLKEY))
         self.assertIsNone(guard.check(FIRMWARE_CLAIM))   # same origin and timestamp, other kind
         self.assertIn("not newer", guard.check(copy.deepcopy(FIRMWARE_POLLKEY)))
+
+
+class VerifyReviewRegressionsTest(unittest.TestCase):
+    def test_mixed_envelopes_are_refused_everywhere(self):
+        mixed = copy.deepcopy(FIRMWARE_TELEMETRY)
+        mixed.update(poll_key=POLL_KEY, poll_key_sig=FIRMWARE_POLLKEY["poll_key_sig"])
+        self.assertIsNone(message_kind(mixed))
+        self.assertIn("mixes", verify_message(mixed, now=NOW))
+        self.assertEqual("not a reading", verify_reading(mixed, now=NOW))
+        self.assertEqual("not a binding", verify_pollkey(mixed, now=NOW))
+        self.assertIn("mixes", ReplayGuard().check(mixed))
+        self.assertIsNone(signed_format(mixed))
+        claimish = copy.deepcopy(FIRMWARE_CLAIM)
+        claimish["readings"] = FIRMWARE_TELEMETRY["readings"]
+        self.assertIn("mixes", verify_message(claimish, now=NOW))
+        self.assertEqual("not a claim", verify_claim(claimish, now=NOW))
+        binding = copy.deepcopy(FIRMWARE_POLLKEY)
+        binding["nodes"] = []
+        self.assertIn("mixes", verify_message(binding, now=NOW))
+        self.assertEqual(["binding", "reading", "claim"],
+                         [message_kind(m) for m in (FIRMWARE_POLLKEY, FIRMWARE_TELEMETRY, FIRMWARE_CLAIM)])
+
+    def test_non_string_access_or_key_is_refused_not_raised(self):
+        for field in ("access", "key"):
+            for bad in ([], {}, ["guest"], 1, None):
+                c = copy.deepcopy(FIRMWARE_TELEMETRY)
+                c["readings"][0][field] = bad
+                self.assertEqual("access or key is unknown", verify_reading(c, now=NOW), (field, bad))
+                self.assertIn("access or key", verify_message(json.dumps(c), now=NOW))
+        for field in ("access", "key"):
+            c = copy.deepcopy(FIRMWARE_CLAIM)
+            c["nodes"][0][field] = []
+            self.assertTrue(verify_claim(c, now=NOW).startswith("a node"), field)
+
+    def test_v1_claims_leave_key_unsigned_and_say_so(self):
+        c = copy.deepcopy(LEGACY_CLAIM)
+        c["nodes"][0]["key"] = "password"   # a relay can change it: v1 never signed it
+        self.assertIsNone(verify_claim(c, now=NOW))
+        self.assertEqual(1, signed_format(c))
+        c = copy.deepcopy(FIRMWARE_CLAIM)
+        c["nodes"][0]["key"] = "password"
+        self.assertEqual("signature does not match", verify_claim(c, now=NOW))
 
 
 if __name__ == "__main__":

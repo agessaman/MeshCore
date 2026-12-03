@@ -553,6 +553,8 @@ public:
     return bridge && bridge->requestPublishPollReading(json, len, slot, kind, automatic, host, generation);
   }
   uint8_t pollTakeReadingResult() override { return bridge ? bridge->takePollReadingResult() : (uint8_t)poll::CLAIM_NONE; }
+  void pollCancelReading() override { if (bridge) bridge->cancelPollReading(); }
+  uint32_t pollSlotSession(uint8_t slot) override { return bridge ? bridge->pollSlotSession(slot) : 0; }
   uint8_t pollSlotForHosts(const char hosts[][poll::kPolicyHostLen], uint8_t count, char* matched_host,
                            uint32_t* matched_gen) override {
     return bridge ? bridge->findPollSlotForHosts(hosts, count, matched_host, matched_gen) : 0;

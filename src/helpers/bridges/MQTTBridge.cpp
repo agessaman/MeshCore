@@ -919,6 +919,7 @@ MQTTBridge::MQTTBridge(NodePrefs *prefs, MQTTPrefs *obs, mesh::PacketManager *mg
     box->host[0] = '\0';
     box->generation = 0;
     box->state.store(poll::CLAIM_NONE, std::memory_order_relaxed);
+    box->cancelled.store(false, std::memory_order_relaxed);
   }
   memset(_poll_slot_broker, 0, sizeof(_poll_slot_broker));
   _poll_slot_seq.store(0, std::memory_order_relaxed);
@@ -5142,6 +5143,7 @@ bool MQTTBridge::queuePollPublish(PollPublishBox& box, const char* json, size_t 
     strncpy(box.host, host, sizeof(box.host) - 1);
     box.host[sizeof(box.host) - 1] = '\0';
   }
+  box.cancelled.store(false, std::memory_order_relaxed);
   box.state.store(poll::CLAIM_PENDING, std::memory_order_release);
   _poll_used.store(true, std::memory_order_release);
   return true;
@@ -5184,6 +5186,14 @@ MQTTBridge::PollSendResult MQTTBridge::sendPollPublish(PollPublishBox& box) {
   }
   // The observer/polling-key binding is retained so an analyzer that subscribes later still finds it.
   const bool retained = box.type == MSG_POLLKEY;
+  if (retained) {
+    // A custom template without {type} would leave the binding as the retained message of the status topic.
+    char status[128];
+    if (buildTopicForSlot(i, MSG_STATUS, status, sizeof(status)) && strcmp(status, topic) == 0) {
+      return PollSendResult::SharedTopic;
+    }
+  }
+  if (box.cancelled.load(std::memory_order_acquire)) return PollSendResult::Cancelled;
   if (!publishToSlot(i, topic, box.buf, box.len, retained, 1)) return PollSendResult::Failed;
   return PollSendResult::Published;
 }
@@ -5235,6 +5245,17 @@ uint8_t MQTTBridge::takePollReadingResult() {
   return takePollPublishResult(_poll_reading);
 }
 
+void MQTTBridge::cancelPollReading() {
+  if (_poll_reading.state.load(std::memory_order_acquire) == poll::CLAIM_PENDING) {
+    _poll_reading.cancelled.store(true, std::memory_order_release);
+  }
+}
+
+uint32_t MQTTBridge::pollSlotSession(uint8_t slot) const {
+  if (slot < 1 || slot > RUNTIME_MQTT_SLOTS) return 0;
+  return __atomic_load_n(&_slots[slot - 1].connect_count, __ATOMIC_ACQUIRE);
+}
+
 void MQTTBridge::servicePollReading() {
   if (_poll_reading.state.load(std::memory_order_acquire) != poll::CLAIM_PENDING) return;
   const PollSendResult r = sendPollPublish(_poll_reading);
@@ -5242,10 +5263,15 @@ void MQTTBridge::servicePollReading() {
     POLL_BRIDGE_LOG("reading queued on MQTT%d (%u bytes)", _poll_reading.slot, (unsigned)_poll_reading.len);
   } else if (r == PollSendResult::WrongHost) {
     POLL_BRIDGE_LOG("reading refused: MQTT%d broker changed", _poll_reading.slot);
+  } else if (r == PollSendResult::Cancelled) {
+    POLL_BRIDGE_LOG("reading dropped before sending on MQTT%d", _poll_reading.slot);
+  } else if (r == PollSendResult::SharedTopic) {
+    POLL_BRIDGE_LOG("polling key not retained: MQTT%d topic has no {type}", _poll_reading.slot);
   } else {
     POLL_BRIDGE_LOG("reading not published on MQTT%d", _poll_reading.slot);
   }
-  const uint8_t state = r == PollSendResult::Published ? (uint8_t)poll::CLAIM_PUBLISHED
+  // Nothing can retain the binding on a shared topic, so it counts as done rather than failing forever.
+  const uint8_t state = r == PollSendResult::Published || r == PollSendResult::SharedTopic ? (uint8_t)poll::CLAIM_PUBLISHED
                         : r == PollSendResult::WrongHost ? (uint8_t)poll::CLAIM_WRONG_HOST
                                                          : (uint8_t)poll::CLAIM_FAILED;
   _poll_reading.state.store(state, std::memory_order_release);
