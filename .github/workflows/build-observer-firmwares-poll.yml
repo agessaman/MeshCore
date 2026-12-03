@@ -48,7 +48,7 @@ concurrency:
 
 env:
   # Keep equal to the beta workflow's FIRMWARE_VERSION (this branch tracks dev).
-  FIRMWARE_VERSION: v1.18.0
+  FIRMWARE_VERSION: v1.19.0
 
   # Own tag: pruning keeps KEEP_BUILDS hashes per tag, so a shared tag would
   # delete another channel's assets.
