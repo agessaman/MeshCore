@@ -59,6 +59,18 @@ static inline const char* passwordText(uint8_t pw) { return pw == PW_HELLO ? "he
 // Operator override per target.
 enum PasswordMode : uint8_t { PWMODE_AUTO = 0, PWMODE_BLANK = 1, PWMODE_HELLO = 2 };
 
+// The role a target's login answer granted the polling key; unknown until a login is answered.
+enum Access : uint8_t { ACCESS_UNKNOWN = 0, ACCESS_GUEST, ACCESS_READ_ONLY, ACCESS_READ_WRITE };
+
+static inline const char* accessName(uint8_t a) {
+  switch (a) {
+    case ACCESS_GUEST: return "guest";
+    case ACCESS_READ_ONLY: return "read_only";
+    case ACCESS_READ_WRITE: return "read_write";
+    default: return "";
+  }
+}
+
 // What a target last accepted.
 enum LearnedPassword : uint8_t { LEARNED_NONE = 0, LEARNED_BLANK = 1, LEARNED_HELLO = 2 };
 

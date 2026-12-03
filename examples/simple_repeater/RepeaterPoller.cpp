@@ -408,6 +408,7 @@ void RepeaterPoller::forgetKeyState() {
     t.key_login_fails = 0;
     t.flood_replies = 0;
     meta_[i].secret_ok = false;
+    forgetAccess(i);
   }
   for (uint8_t k = 0; k < poll::kStoredTargets; k++) stored_[k].learned_pw = poll::LEARNED_NONE;
 }
@@ -590,6 +591,7 @@ void RepeaterPoller::takeRequests(const poll::ControlResult& res, uint32_t now) 
       if (effect.abort_run && run_idx_ == i && run_kind_ == RUN_EXCHANGE)
         abortRun("requested envelope changed");
       if (effect.reset_login_fails) states_[i].key_login_fails = 0;
+      forgetAccess((uint8_t)i);
     }
   }
   const poll::RequestOffer offer = {true, local_count_, requests_store_->local, res.requested_count, res.requested, limit_};
@@ -757,6 +759,7 @@ void RepeaterPoller::readSettings() {
     if (custom != meta_[idx].custom || (custom && strcmp(s.pw[p], meta_[idx].custom_pw) != 0)) {
       // A new password gets a fresh count of unanswered logins.
       states_[idx].key_login_fails = 0;
+      forgetAccess((uint8_t)idx);
       wipe(meta_[idx].custom_pw, sizeof(meta_[idx].custom_pw));
       if (custom) memcpy(meta_[idx].custom_pw, s.pw[p], sizeof(meta_[idx].custom_pw));
       meta_[idx].custom = custom;
@@ -1233,8 +1236,13 @@ void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
                  (unsigned long)r.tag);
         break;
       }
-      if (cls == poll::REPLY_LOGIN_ADMIN) meta_[idx].admin_answer_print = print;
-      else meta_[idx].guest_answer_print = print;
+      if (cls == poll::REPLY_LOGIN_ADMIN) {
+        meta_[idx].admin_answer_print = print;
+      } else {
+        meta_[idx].guest_answer_print = print;
+        meta_[idx].access = poll::loginAnswerAccess(r);
+        meta_[idx].access_key = passwordFor(idx) ? poll::CLAIM_KEY_PASSWORD : poll::CLAIM_KEY_OWN;
+      }
       POLL_LOG("rx login %s tag=%lu %s snr=%.2f", cls == poll::REPLY_LOGIN_ADMIN ? "admin" : "guest",
                (unsigned long)r.tag, flooded ? "flooded" : "direct", snr);
       if (cls == poll::REPLY_LOGIN_ADMIN && run_kind_ == RUN_EXCHANGE) {
@@ -2081,6 +2089,7 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
             }
           }
           c.misses = t.no_reply_count;
+          c.access = meta_[i].access;
           c.last_attempt = t.last_attempt;
           c.last_ok = t.last_success;
         }
@@ -2174,6 +2183,7 @@ poll::ClaimOptions RepeaterPoller::claimOptions() const {
   o.max_slots = limit_;
   o.poll_interval_min = interval_min_;
   o.poll_url = claim_url_;
+  o.poll_key = key_in_use_ == poll::KEY_OWN ? poll_id_.pub_key : nullptr;
   return o;
 }
 
@@ -2199,6 +2209,11 @@ void RepeaterPoller::fillReading(const mesh::Packet* pkt, const poll::Reply& r, 
   memset(&g, 0, sizeof(g));
   memcpy(g.node, meta_[run_idx_].pub, poll::kPubKeySize);
   g.requested = meta_[run_idx_].requested;
+  // Readings only go out in local and JSON modes, which poll under the own key; never name a shared one.
+  g.has_poll_key = key_in_use_ == poll::KEY_OWN;
+  if (g.has_poll_key) memcpy(g.poll_key, poll_id_.pub_key, poll::kPubKeySize);
+  g.access = meta_[run_idx_].access;
+  g.login_key = meta_[run_idx_].access_key;
   g.sampled_at = host_->pollNow();
   g.has_snr = true;
   g.snr_x4 = poll::clampSnrX4((int32_t)lroundf(pkt->getSNR() * 4.0f));
@@ -2249,6 +2264,8 @@ void RepeaterPoller::takeReading() {
     r = poll::CLAIM_FAILED;
   }
   reading_pending_ = false;
+  const bool was_pollkey = pollkey_pending_;
+  pollkey_pending_ = false;
   if (poll::publishAttemptFailed(r)) {
     reading_retry_ = true;
     reading_retry_ms_ = millis();
@@ -2257,11 +2274,18 @@ void RepeaterPoller::takeReading() {
       updateClaimSlot();
       POLL_LOG("reading not published: MQTT%u broker changed", (unsigned)was);
     } else {
-      POLL_LOG("reading to slot %u failed; kept, retry in %lus", (unsigned)claim_slot_, (unsigned long)(poll::kReadingRetryMs / 1000));
+      POLL_LOG("%s to slot %u failed; kept, retry in %lus", was_pollkey ? "polling key" : "reading",
+               (unsigned)claim_slot_, (unsigned long)(poll::kReadingRetryMs / 1000));
     }
     return;
   }
   reading_retry_ = false;
+  if (was_pollkey) {
+    pollkey_slot_ = claim_slot_;
+    memcpy(pollkey_pub_, poll_id_.pub_key, sizeof(pollkey_pub_));
+    POLL_LOG("polling key published to slot %u (retained)", (unsigned)claim_slot_);
+    return;
+  }
   // Only the entry that went out leaves; a newer one for the same node, or a dropped one, is left alone.
   for (uint8_t i = 0; readings_ && i < readings_->hold.count; i++) {
     const poll::Reading& e = readings_->hold.entries[i];
@@ -2280,6 +2304,14 @@ void RepeaterPoller::maybePublishReading(uint32_t now) {
   if (reading_retry_ && !poll::readingRetryDue(reading_retry_ms_, millis())) return;
   const poll::Reading* g = poll::readingHoldPeek(readings_->hold);
   if (!g) return;
+  // The binding goes out ahead of the first reading on a slot, so an analyzer can resolve the reading's poll_key.
+  if (pollKeyDue()) {
+    if (!publishPollKey(now)) {
+      reading_retry_ = true;
+      reading_retry_ms_ = millis();
+    }
+    return;
+  }
   char tag[poll::kPluginTagMax];
   uint8_t self_pub[poll::kPubKeySize];
   snprintf(tag, sizeof(tag), "meshcore.observer_fw/%s", host_->pollFirmwareVersion());
@@ -2396,6 +2428,54 @@ __attribute__((noinline)) bool RepeaterPoller::buildRegistration(poll::ControlRe
                                                            poll_id_.pub_key, keys, PRV_KEY_SIZE, now, sig);
   wipe(keys, sizeof(keys));
   return req.reg_body_len != 0;
+}
+
+void RepeaterPoller::forgetAccess(uint8_t idx) {
+  if (idx >= kSlots) return;
+  meta_[idx].access = poll::ACCESS_UNKNOWN;
+  meta_[idx].access_key = 0;
+}
+
+// Once per boot and slot, and again when the own key changes.
+bool RepeaterPoller::pollKeyDue() const {
+  if (!has_id_ || key_in_use_ != poll::KEY_OWN || claim_slot_ == 0) return false;
+  return pollkey_slot_ != claim_slot_ || memcmp(pollkey_pub_, poll_id_.pub_key, sizeof(pollkey_pub_)) != 0;
+}
+
+// Both keys sign the binding; built in the JSON buffer, which the payload then overwrites.
+__attribute__((noinline)) bool RepeaterPoller::publishPollKey(uint32_t now) {
+  char host[poll::kPolicyHostLen];
+  uint32_t gen = 0;
+  if (!claimBroker(host, &gen)) return true;   // no broker to match yet: nothing failed, try on the next pass
+  uint8_t self_pub[poll::kPubKeySize];
+  host_->pollNodePub(self_pub);
+  uint8_t node_sig[poll::kReadingSigSize];
+  uint8_t key_sig[poll::kReadingSigSize];
+  static_assert(poll::kPollKeyMessageMax <= kJsonBufSize && poll::kPollKeyJsonMax <= kJsonBufSize,
+                "the JSON buffer holds the polling-key binding");
+  const size_t mlen = poll::buildPollKeyMessage(json_, poll::kPollKeyMessageMax, self_pub, poll_id_.pub_key, now);
+  if (mlen == 0) return false;
+  host_->pollSignWithNodeKey(node_sig, (const uint8_t*)json_, mlen);
+  poll_id_.sign(key_sig, (const uint8_t*)json_, (int)mlen);
+  mesh::Identity node(self_pub);
+  if (!node.verify(node_sig, (const uint8_t*)json_, (int)mlen) || !poll_id_.verify(key_sig, (const uint8_t*)json_, (int)mlen)) {
+    POLL_LOG("polling key binding failed its own check; retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
+    return false;
+  }
+  char tag[poll::kPluginTagMax];
+  snprintf(tag, sizeof(tag), "meshcore.observer_fw/%s", host_->pollFirmwareVersion());
+  const size_t len = poll::buildPollKeyJson(json_, poll::kPollKeyJsonMax, host_->pollNodeName(), self_pub, now, tag,
+                                            poll_id_.pub_key, node_sig, key_sig);
+  if (len == 0) return false;
+  if (!host_->pollRequestReading(json_, len, claim_slot_, MQTT_POLL_READING_POLLKEY, slot_setting_ == 0, host, gen)) {
+    POLL_LOG("polling key not handed to the bridge (stopped or busy); retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
+    return false;
+  }
+  pollkey_pending_ = true;
+  reading_pending_ = true;
+  reading_filed_ms_ = millis();
+  POLL_LOG("polling key filed: %u bytes", (unsigned)len);
+  return true;
 }
 
 // Signs the reading's fields with the node key; the message is built in the JSON buffer, which the

@@ -22,7 +22,7 @@ static const uint8_t kReadingV2 = 2;
 
 static const uint8_t kReadingLppMax = 160;
 static const uint8_t kReadingHashSize = 8;
-static const uint16_t kReadingJsonMax = 1680;  // worst case 1674: v2 status, widest stats and snr, rssi, requested, sig, escaped origin
+static const uint16_t kReadingJsonMax = 1800;  // worst case 1792: v2 status, widest stats and snr, rssi, poll_key, access, requested, sig, escaped origin
 static const size_t kReadingSigSize = 64;
 static const uint8_t kReadingHoldMax = kMaxTargets;
 
@@ -58,6 +58,10 @@ struct Reading {
   uint8_t  lpp[kReadingLppMax];
   uint8_t  lpp_len;
   bool     requested;          // the target came from an analyzer request, not the operator
+  bool     has_poll_key;
+  uint8_t  poll_key[kPubKeySize];   // public half of the key that polled
+  uint8_t  access;             // Access the last answered login granted; ACCESS_UNKNOWN leaves access and key out
+  uint8_t  login_key;          // CLAIM_KEY_OWN or CLAIM_KEY_PASSWORD: what that login presented
 };
 
 // v1 carries a status reply or a telemetry reply with a voltage. v2 carries any
@@ -299,7 +303,19 @@ static inline size_t buildReadingJson(char* out, size_t cap, uint8_t format, con
     detail::hex(o, r.hash, kReadingHashSize, true);
     o.ch('"');
   }
-  if (r.requested) o.lit(",\"requested\":true");
+  if (r.has_poll_key) {
+    o.lit(",\"poll_key\":\"");
+    detail::hex(o, r.poll_key, kPubKeySize, false);
+    o.ch('"');
+  }
+  if (r.access != ACCESS_UNKNOWN) {
+    o.lit(",\"access\":\"");
+    o.lit(accessName(r.access));
+    o.lit("\",\"key\":\"");
+    o.lit(claimKeyName(r.login_key));
+    o.ch('"');
+  }
+  o.lit(r.requested ? ",\"requested\":true" : ",\"requested\":false");
   o.lit("}]");
   if (sig) {
     o.lit(",\"sig\":\"");
@@ -347,9 +363,10 @@ static inline void readingSigStats(detail::Out& o, const Reading& r) {
 }
 
 // The bytes a reading's "sig" covers, rebuilt by a verifier from the published fields:
-// corescope-reading/v1|<v>|<origin_id lower>|<timestamp>|<node_id>|<method>|<sampled_at>|<battery_mv>|
-//   <temperature tenths>|<snr tenths>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp>|<stats>|<requested>
-// Each part is "" when the JSON leaves the field out; requested is "1" when true. Integers only, so a re-encoder cannot change them.
+// corescope-reading/v2|<v>|<origin_id lower>|<timestamp>|<node_id>|<method>|<sampled_at>|<battery_mv>|
+//   <temperature tenths>|<snr tenths>|<rssi>|<reply_hops>|<tag>|<packet_hash lower>|<lpp>|<stats>|<requested>|
+//   <poll_key lower>|<access>|<key>
+// Each part is "" when the JSON leaves the field out; requested is "1" or "0". Integers only, so a re-encoder cannot change them.
 static const size_t kReadingSigMessageMax = 1280;
 
 static inline size_t buildReadingSigMessage(char* out, size_t cap, uint8_t format,
@@ -359,7 +376,7 @@ static inline size_t buildReadingSigMessage(char* out, size_t cap, uint8_t forma
   const bool v2 = format == kReadingV2;
   if (format != kReadingV1 && !v2) return 0;
   detail::Out o(out, cap);
-  o.lit("corescope-reading/v1|");
+  o.lit("corescope-reading/v2|");
   detail::writeUint(o, v2 ? 2u : 1u);
   o.ch('|');
   detail::hex(o, origin_pub, kPubKeySize, false);
@@ -391,7 +408,59 @@ static inline size_t buildReadingSigMessage(char* out, size_t cap, uint8_t forma
   o.ch('|');
   if (r.method == REQ_STATUS) readingSigStats(o, r);
   o.ch('|');
-  if (r.requested) o.ch('1');
+  o.ch(r.requested ? '1' : '0');
+  o.ch('|');
+  if (r.has_poll_key) detail::hex(o, r.poll_key, kPubKeySize, false);
+  o.ch('|');
+  if (r.access != ACCESS_UNKNOWN) {
+    o.lit(accessName(r.access));
+    o.ch('|');
+    o.lit(claimKeyName(r.login_key));
+  } else {
+    o.ch('|');
+  }
+  return o.ok ? o.len : 0;
+}
+
+// The retained binding between an observer and its polling key, on .../pollkey. Both keys sign
+//   corescope-poll-key/v1|<origin_id lower>|<poll_key lower>|<timestamp>
+// "sig" by the node key (origin_id), "poll_key_sig" by the polling key, so neither side can name the other alone.
+static const size_t kPollKeyMessageMax = 22 + 64 + 1 + 64 + 1 + 32 + 1;
+static const size_t kPollKeyJsonMax = 1184;  // worst case 1178: a 31-byte origin and a 79-byte plugin tag, all \u-escaped
+
+static inline size_t buildPollKeyMessage(char* out, size_t cap, const uint8_t origin_pub[kPubKeySize],
+                                         const uint8_t poll_pub[kPubKeySize], uint32_t now) {
+  if (!out || cap == 0 || !origin_pub || !poll_pub) return 0;
+  detail::Out o(out, cap);
+  o.lit("corescope-poll-key/v1|");
+  detail::hex(o, origin_pub, kPubKeySize, false);
+  o.ch('|');
+  detail::hex(o, poll_pub, kPubKeySize, false);
+  o.ch('|');
+  detail::jsonTimestamp(o, now);
+  return o.ok ? o.len : 0;
+}
+
+static inline size_t buildPollKeyJson(char* out, size_t cap, const char* origin, const uint8_t origin_pub[kPubKeySize],
+                                      uint32_t now, const char* plugin_tag, const uint8_t poll_pub[kPubKeySize],
+                                      const uint8_t node_sig[kReadingSigSize], const uint8_t key_sig[kReadingSigSize]) {
+  if (!out || cap == 0 || !origin_pub || !poll_pub || !node_sig || !key_sig) return 0;
+  detail::Out o(out, cap);
+  o.lit("{\"v\":1,\"origin\":");
+  detail::jsonString(o, origin);
+  o.lit(",\"origin_id\":\"");
+  detail::hex(o, origin_pub, kPubKeySize, true);
+  o.lit("\",\"timestamp\":\"");
+  detail::jsonTimestamp(o, now);
+  o.lit("\",\"plugin\":");
+  detail::jsonString(o, plugin_tag);
+  o.lit(",\"poll_key\":\"");
+  detail::hex(o, poll_pub, kPubKeySize, false);
+  o.lit("\",\"poll_key_sig\":\"");
+  detail::hex(o, key_sig, kReadingSigSize, false);
+  o.lit("\",\"sig\":\"");
+  detail::hex(o, node_sig, kReadingSigSize, false);
+  o.lit("\"}");
   return o.ok ? o.len : 0;
 }
 

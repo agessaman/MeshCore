@@ -12,7 +12,7 @@ namespace poll {
 
 static const uint8_t  kControlUrlMax = 96;     // the size of the poll.url setting
 static const uint16_t kRegBodyMax = 560;       // registration JSON with a 64-byte private key
-static const uint16_t kClaimJsonMax = 3328;    // worst case 3318 bytes, rounded up to a multiple of 64
+static const uint16_t kClaimJsonMax = 3648;    // worst case 3590 bytes, rounded up to a multiple of 64
 
 // Buffer for "meshcore.observer_fw/<FIRMWARE_VERSION>", sized for channel-tagged versions.
 static const uint8_t  kPluginTagMax = 80;

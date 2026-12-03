@@ -20,10 +20,11 @@ std::string span(const char* broker) {
 
 }  // namespace
 
-TEST(MQTTPollRouting, ReadingKindsMapToBatteryAndTelemetryTopics) {
+TEST(MQTTPollRouting, ReadingKindsMapToBatteryTelemetryAndPollkeyTopics) {
   EXPECT_EQ(MQTT_PUBLICATION_BATTERY, mqttPollReadingPublication(MQTT_POLL_READING_BATTERY));
   EXPECT_EQ(MQTT_PUBLICATION_TELEMETRY, mqttPollReadingPublication(MQTT_POLL_READING_TELEMETRY));
-  EXPECT_EQ(-1, mqttPollReadingPublication(2));
+  EXPECT_EQ(MQTT_PUBLICATION_POLLKEY, mqttPollReadingPublication(MQTT_POLL_READING_POLLKEY));
+  EXPECT_EQ(-1, mqttPollReadingPublication(3));
   EXPECT_EQ(-1, mqttPollReadingPublication(0xFF));
   EXPECT_EQ(0, MQTT_POLL_READING_BATTERY);
   EXPECT_EQ(1, MQTT_POLL_READING_TELEMETRY);
