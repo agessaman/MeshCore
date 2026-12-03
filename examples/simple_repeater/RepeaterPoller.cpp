@@ -171,7 +171,7 @@ RepeaterPoller::RepeaterPoller()
     : host_(NULL), fs_(NULL), has_id_(false), store_state_(poll::STATE_EMPTY), recovered_from_(0), seq_(0),
       key_created_at_(0), tag_hw_(0), tag_hw_saved_(0), count_(0), local_count_(0), requests_(false), url_https_(false),
       requests_store_(NULL), control_scratch_(NULL), enabled_(false), consent_(false),
-      interval_min_(60), status_hours_(6), limit_(poll::kMaxTargets), run_kind_(RUN_NONE), run_idx_(-1), run_scheduled_(false),
+      interval_min_(60), status_hours_(6), limit_(poll::kMaxTargets), gps_(false), run_kind_(RUN_NONE), run_idx_(-1), run_scheduled_(false),
       run_quick_(false), run_learned_before_(0), poll_tag_count_(0), inflight_(NULL), inflight_ms_(0),
       inflight_act_(0), inflight_pw_(0), inflight_tag_(0), timer_on_(false), timer_at_(0),
       listening_(false), listen_act_(0), listen_pw_(0), listen_tag_(0), event_count_(0), rd_voltage_(false), rd_mv_(0),
@@ -682,6 +682,8 @@ void RepeaterPoller::readSettings() {
   interval_min_ = s.interval_min ? s.interval_min : 60;
   status_hours_ = s.status_hours;
   limit_ = (s.limit && s.limit <= poll::kMaxTargets) ? s.limit : poll::kMaxTargets;
+  if (gps_ && !s.gps) dropReadings("poll.gps off");   // held readings may carry a position
+  gps_ = s.gps;
   local_count_ = s.count;
   readControlSettings(s);
   // Any change to what authorized key exchange voids a control request already filed or running.
@@ -2221,8 +2223,13 @@ void RepeaterPoller::fillReading(const mesh::Packet* pkt, const poll::Reply& r, 
     g.other_records = tl->other_records;
     const uint8_t n = tl->lpp_len < poll::kReadingLppMax ? tl->lpp_len : poll::kReadingLppMax;
     const uint8_t take = n <= r.len ? n : (uint8_t)r.len;
-    memcpy(g.lpp, r.data, take);
-    g.lpp_len = take;
+    if (gps_) {
+      memcpy(g.lpp, r.data, take);
+      g.lpp_len = take;
+    } else {
+      g.lpp_len = poll::copyLppWithoutGps(r.data, tl->lpp_len <= r.len ? tl->lpp_len : r.len, g.lpp,
+                                          poll::kReadingLppMax);
+    }
   }
   rd_full_ = true;
 }

@@ -284,7 +284,7 @@ One reading per message, compact JSON separators. The `v:2` envelope on `…/tel
 |---|---|---|
 | Published for | Status replies, and telemetry replies with a voltage | Any decodable data reply |
 | `battery_mv` | Always (0 if none) | Only if the reply had a voltage |
-| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160) |
+| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk |
 | `stats` | Status replies | Status replies |
 | `reply_hops` | Hops the reply traveled. This firmware polls direct neighbors and always writes 0. Optional in the standard: a poller that cannot see the hop count (a companion-based client, whose firmware strips the RF header) leaves it out, and a receiver MUST read its absence as unknown, not 0 | same |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |

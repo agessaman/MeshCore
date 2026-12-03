@@ -45,6 +45,7 @@ struct PollSettings {
   bool     community;                                   // share polling with other observers
   bool     requests;
   uint8_t  limit;                                       // poll.limit, 1..kMaxTargets
+  bool     gps;                                         // poll.gps: keep GPS records in readings
 };
 
 // Mesh services; node-key operations are limited to registration and password envelopes.
@@ -226,6 +227,7 @@ private:
   uint16_t interval_min_;
   uint8_t  status_hours_;
   uint8_t  limit_;
+  bool     gps_;
 
   // Run
   uint8_t  run_kind_;

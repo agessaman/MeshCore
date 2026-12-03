@@ -129,6 +129,7 @@ static inline void applyMQTTDefaults(MQTTPrefs* prefs) {
   prefs->poll_community = MQTT_POLL_COMMUNITY_DEFAULT;
   prefs->poll_requests = MQTT_POLL_REQUESTS_DEFAULT;
   prefs->poll_limit = MQTT_POLL_LIMIT_DEFAULT;
+  prefs->poll_gps = MQTT_POLL_GPS_DEFAULT;
 }
 
 #endif // WITH_MQTT_BRIDGE

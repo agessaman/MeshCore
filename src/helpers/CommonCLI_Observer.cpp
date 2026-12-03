@@ -300,7 +300,8 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, CommonCLICallbacks* cb,
                     pollToken(config, "poll.url") || pollToken(config, "poll.slot") ||
                     pollToken(config, "poll.interval") || pollToken(config, "poll.status") ||
                     pollToken(config, "poll.community") || pollToken(config, "poll.consent") ||
-                    pollToken(config, "poll.requests") || pollToken(config, "poll.limit");
+                    pollToken(config, "poll.requests") || pollToken(config, "poll.limit") ||
+                    pollToken(config, "poll.gps");
   if (!mine) return PollSetResult::NotMine;
   if (!cb->supportsRepeaterPoll()) {
     strcpy(reply, "Error: not supported on this build");
@@ -437,6 +438,18 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, CommonCLICallbacks* cb,
     strcpy(reply, "OK");
     return PollSetResult::Changed;
   }
+  if (pollToken(config, "poll.gps")) {
+    char word[8];
+    bool extra = false;
+    if (!pollCopyWord(pollValue(config, "poll.gps"), word, sizeof(word), &extra) || extra ||
+        (strcmp(word, "on") != 0 && strcmp(word, "off") != 0)) {
+      strcpy(reply, "Error: use on or off");
+      return PollSetResult::Done;
+    }
+    prefs->poll_gps = word[1] == 'n' ? 1 : 0;
+    strcpy(reply, "OK");
+    return PollSetResult::Changed;
+  }
   if (pollToken(config, "poll.limit")) {
     char word[8];
     bool extra = false;
@@ -471,7 +484,7 @@ static bool applyPollGet(const MQTTPrefs* prefs, CommonCLICallbacks* cb,
                     strcmp(config, "poll.url") == 0 || strcmp(config, "poll.slot") == 0 ||
                     strcmp(config, "poll.interval") == 0 || strcmp(config, "poll.community") == 0 ||
                     strcmp(config, "poll.consent") == 0 || strcmp(config, "poll.requests") == 0 ||
-                    strcmp(config, "poll.limit") == 0;
+                    strcmp(config, "poll.limit") == 0 || strcmp(config, "poll.gps") == 0;
   if (!mine) return false;
   if (!cb->supportsRepeaterPoll()) {
     strcpy(reply, "Error: not supported on this build");
@@ -491,6 +504,8 @@ static bool applyPollGet(const MQTTPrefs* prefs, CommonCLICallbacks* cb,
     strcpy(reply, prefs->poll_requests ? "> on" : "> off");
   } else if (strcmp(config, "poll.limit") == 0) {
     sprintf(reply, "> %u", (unsigned)prefs->poll_limit);
+  } else if (strcmp(config, "poll.gps") == 0) {
+    strcpy(reply, prefs->poll_gps ? "> on" : "> off");
   } else {
     strcpy(reply, prefs->poll_consent ? "> yes" : "> no");
   }
