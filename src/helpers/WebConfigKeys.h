@@ -100,6 +100,7 @@ static inline bool wcIsSecretReadCommand(const char* cmd) {
   while (*key == ' ') key++;
   if (strcmp(key, "prv.key") == 0) return true;         // this node's identity
   if (strcmp(key, "guest.password") == 0) return true;
+  if (strcmp(key, "ro.password") == 0) return true;
   if (strcmp(key, "alert.psk") == 0) return true;
   if (strcmp(key, "bridge.secret") == 0) return true;
   return wcIsSecretKey(key);   // wifi.pwd, mqttN.password, mqttN.token
