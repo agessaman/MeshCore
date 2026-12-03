@@ -45,8 +45,8 @@ poll pw <key> hello              # or blank, or `set <password>`; default `auto`
 set poll on
 ```
 
-- `set poll on` with a blank `poll.url` needs `poll.slot`; it creates the polling key on the
-  spot. No consent is needed because the key never leaves the node.
+- `set poll on` with a blank `poll.url` needs `poll.slot`; it creates the device polling key
+  on the spot. No consent is needed because that key never leaves the node.
 - Readings are published on the slot's telemetry topic: `meshcore/<IATA>/<device>/telemetry`
   for the MeshCore topic layout, or your custom template with `{type}` = `telemetry`. MeshRank
   slots don't carry polling topics.
@@ -87,7 +87,7 @@ One reading per message, published as JSON:
   login used a password you or the analyzer set (`password`) or the key alone (`own`). Both are
   left out until a login is answered. An analyzer can use them to tell a repeater's owner which
   key to grant: `setperm <poll_key> 1`.
-- Before its first reading on a slot each boot, the node also publishes a retained message on
+- Before its first reading on each MQTT connection, the node also publishes a retained message on
   `…/pollkey` that both the node key and the polling key sign, so an analyzer can check the
   polling key really is yours.
 - `requested` is `true` for a target an analyzer asked you to poll (`poll.requests on`) and
@@ -101,7 +101,8 @@ One reading per message, published as JSON:
 | Data | Local | Beacon | CoreScope |
 |------|-------|--------|-----------|
 | Node's own private key | never | never | never |
-| Polling private key (a separate key made for polling only) | never | never | uploaded with `poll.consent yes`, signed by the node key |
+| Device polling key, private half (made for Local and Beacon) | never | never | not used |
+| Uploadable polling key, private half (made for CoreScope only) | not made | not made | uploaded with `poll.consent yes`, signed by the node key |
 | Node public key and name | your broker | analyzer | analyzer |
 | Target public keys, SNR, poll state (claims) | not sent | analyzer, on change and every 30 min | analyzer, same |
 | Decoded readings | your broker | analyzer's broker | not sent (CoreScope decodes the packet feed) |
@@ -109,10 +110,13 @@ One reading per message, published as JSON:
 
 Notes:
 
-- The polling key's private half is what decrypts a target's reply. In CoreScope mode it is
-  uploaded so CoreScope can read the replies the observer network overhears; anyone holding it
-  can read those replies, and could log in to targets as that guest. It never grants more than
-  guest access. `poll.consent no` stops further uploads.
+- The node keeps two polling keys. The **device key** polls in Local and Beacon modes and never
+  leaves the node; it is the one `get poll.key` shows and the one to give repeater owners. The
+  **uploadable key** exists only for CoreScope: its private half is uploaded so CoreScope can read
+  the replies the observer network overhears, and anyone holding it can read those replies and
+  log in to targets as that guest. Never grant it more than guest access. `poll.consent no` stops
+  further uploads. A node updated from an older poll build keeps its old key as the uploadable
+  one and makes a new device key, so a role granted to the old key does not carry over.
 - If CoreScope takes no per-observer keys (404 on registration), the node uses a shared key
   CoreScope hands out instead, and uploads nothing.
 - The encrypted replies themselves travel in the normal packet feed in every mode, like any
@@ -174,7 +178,7 @@ Notes:
 | `poll enable <key \| prefix>` | Clear an admin stop | |
 | `get poll` | Switch, mode (`local`, `encrypted`, `json`, `telemetry`, `unknown`), slot, requests, targets, key, gate, clock | |
 | `get poll.status [n]` | One line per target, or details of target n (battery, temperature, route, SNR, next poll) | |
-| `get poll.key` | Polling public key | |
+| `get poll.key` | Device polling public key (the one to give repeater owners); on a CoreScope-only node, the uploadable key, marked as such | |
 | `get poll.control` | Last analyzer session: registration, policy, owners, session result, claim | |
 
 `get mqtt.status` ends with `, poll: <ok>/<targets>` while polling is on.

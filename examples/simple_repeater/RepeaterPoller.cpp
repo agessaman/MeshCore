@@ -33,6 +33,8 @@ const char* const kStateFile = "/poll_state";
 const char* const kStateTmp = "/poll_state.tmp";
 const char* const kStateBak = "/poll_state.bak";
 const char* const kStateNames[3] = {kStateFile, kStateTmp, kStateBak};   // pickState's order
+const char* const kDevKeyFile = "/poll_dkey";
+const char* const kDevKeyTmp = "/poll_dkey.tmp";
 
 const uint32_t kTickMs = 5000;
 const uint32_t kTxStuckMs = 30000;          // a packet neither sent nor failed by then was shed
@@ -128,7 +130,7 @@ const char* modeName(uint8_t m) {
 }
 
 const char* keyName(uint8_t k) {
-  return k == poll::KEY_OWN ? "own" : k == poll::KEY_SHARED ? "shared" : "none";
+  return k == poll::KEY_OWN ? "own" : k == poll::KEY_SHARED ? "shared" : k == poll::KEY_DEVICE ? "device" : "none";
 }
 
 void fmtAge(char* out, size_t cap, uint32_t secs) {
@@ -206,6 +208,7 @@ void RepeaterPoller::begin(RepeaterPollHost* host, FILESYSTEM* fs) {
   host_ = host;
   fs_ = fs;
   loadState();
+  loadDeviceKey();
   readSettings();
   last_tick_ms_ = millis();
 }
@@ -370,19 +373,86 @@ void RepeaterPoller::flush() {
   if (tag_hw_ != tag_hw_saved_ || save_due_ || save_safety_) saveState("flush");
 }
 
-bool RepeaterPoller::ensureIdentity() {
-  if (has_id_) return true;
-  if (!host_ || store_state_ == poll::STATE_NEWER) return false;
-  const uint8_t node_hash = host_->pollNodeHash();
-  mesh::LocalIdentity id(host_->pollRng());
-  // Reserved hashes, and the node's own: a reply to the polling key must never look like one to the node.
+// Reserved hashes, and the node's own: a reply to a polling key must never look like one to the node.
+static bool makePollIdentity(RepeaterPollHost* host, mesh::LocalIdentity& out) {
+  const uint8_t node_hash = host->pollNodeHash();
+  mesh::LocalIdentity id(host->pollRng());
   for (uint8_t tries = 0; tries < 20; tries++) {
     const uint8_t h = id.pub_key[0];
     if (h != 0x00 && h != 0xFF && h != node_hash) break;
-    id = mesh::LocalIdentity(host_->pollRng());
+    id = mesh::LocalIdentity(host->pollRng());
   }
   const uint8_t h = id.pub_key[0];
   if (h == 0x00 || h == 0xFF || h == node_hash) return false;
+  out = id;
+  return true;
+}
+
+void RepeaterPoller::loadDeviceKey() {
+  has_dev_ = false;
+  dev_blocked_ = false;
+  if (!fs_ || !fs_->exists(kDevKeyFile)) return;
+  File f = fs_->open(kDevKeyFile, "r");
+  if (!f) return;
+  uint8_t buf[poll::kDeviceKeyRecordSize + 8];
+  const size_t n = f.read(buf, sizeof(buf));
+  f.close();
+  uint8_t keys[PRV_KEY_SIZE + PUB_KEY_SIZE];
+  uint32_t created = 0;
+  const uint8_t r = poll::decodeDeviceKey(buf, n, keys + PRV_KEY_SIZE, keys, &created);
+  wipe(buf, sizeof(buf));
+  if (r == poll::STATE_OK) {
+    dev_id_.readFrom(keys, sizeof(keys));
+    // A record whose halves do not match is no key at all.
+    uint8_t sig[SIGNATURE_SIZE];
+    static const uint8_t probe[] = {'p', 'o', 'l', 'l'};
+    dev_id_.sign(sig, probe, sizeof(probe));
+    has_dev_ = dev_id_.verify(sig, probe, sizeof(probe));
+  }
+  wipe(keys, sizeof(keys));
+  dev_blocked_ = r == poll::STATE_NEWER;
+  char pfx[9];
+  hex8(pfx, dev_id_.pub_key);
+  POLL_LOG("device key %s", has_dev_ ? pfx : dev_blocked_ ? "from newer firmware, not used" : "unreadable, a new one is made when needed");
+}
+
+// The device-only key is written once; a torn write leaves the temp file, and no key, behind.
+bool RepeaterPoller::ensureDeviceKey() {
+  if (has_dev_) return true;
+  if (!host_ || !fs_ || dev_blocked_) return false;
+  mesh::LocalIdentity id;
+  if (!makePollIdentity(host_, id)) return false;
+  uint8_t keys[PRV_KEY_SIZE + PUB_KEY_SIZE];
+  id.writeTo(keys, sizeof(keys));
+  uint8_t buf[poll::kDeviceKeyRecordSize];
+  const size_t len = poll::encodeDeviceKey(keys + PRV_KEY_SIZE, keys, host_->pollNow(), buf, sizeof(buf));
+  wipe(keys, sizeof(keys));
+  bool ok = false;
+  File f = fs_->open(kDevKeyTmp, "w", true);
+  if (f) {
+    ok = len != 0 && f.write(buf, len) == len;
+    f.close();
+  }
+  wipe(buf, sizeof(buf));
+  if (ok && fs_->exists(kDevKeyFile)) ok = fs_->remove(kDevKeyFile);
+  if (ok) ok = fs_->rename(kDevKeyTmp, kDevKeyFile);
+  if (!ok) {
+    POLL_LOG("device key not saved; not used");
+    return false;
+  }
+  dev_id_ = id;
+  has_dev_ = true;
+  char pfx[9];
+  hex8(pfx, dev_id_.pub_key);
+  POLL_LOG("device key created %s", pfx);
+  return true;
+}
+
+bool RepeaterPoller::ensureIdentity() {
+  if (has_id_) return true;
+  if (!host_ || store_state_ == poll::STATE_NEWER) return false;
+  mesh::LocalIdentity id;
+  if (!makePollIdentity(host_, id)) return false;
   poll_id_ = id;
   has_id_ = true;
   key_created_at_ = host_->pollNow();
@@ -684,7 +754,11 @@ void RepeaterPoller::readSettings() {
   interval_min_ = s.interval_min ? s.interval_min : 60;
   status_hours_ = s.status_hours;
   limit_ = (s.limit && s.limit <= poll::kMaxTargets) ? s.limit : poll::kMaxTargets;
-  if (gps_ && !s.gps) dropReadings("poll.gps off");   // held readings may carry a position
+  if (gps_ && !s.gps) {
+    // Held readings may carry a position, and so may one handed to the bridge but not yet sent.
+    dropReadings("poll.gps off");
+    if (reading_pending_ && !pollkey_pending_) host_->pollCancelReading();
+  }
   gps_ = s.gps;
   local_count_ = s.count;
   readControlSettings(s);
@@ -796,7 +870,7 @@ PollControl RepeaterPoller::controlFor(uint8_t idx) const {
   c.gate = gateAt(now);
   c.window_s = windowFor(idx, now);
   c.max_requests = policy_.max_requests;
-  c.own_key = key_in_use_ == poll::KEY_OWN;
+  c.own_key = ownKeyInUse();
   return c;
 }
 
@@ -880,9 +954,13 @@ void RepeaterPoller::loop() {
 
 void RepeaterPoller::tick() {
   readSettings();
-  if (enabled_ && poll::identityAllowed(consent_, mode_) && !has_id_ && (uint32_t)(millis() - id_retry_ms_) >= 60000UL) {
+  if (enabled_ && poll::uploadKeyAllowed(consent_, mode_) && !has_id_ && (uint32_t)(millis() - id_retry_ms_) >= 60000UL) {
     id_retry_ms_ = millis();
     ensureIdentity();
+  }
+  if (enabled_ && poll::deviceKeyAllowed(mode_) && !has_dev_ && (uint32_t)(millis() - dev_retry_ms_) >= 60000UL) {
+    dev_retry_ms_ = millis();
+    ensureDeviceKey();
   }
   // An admin stop must reach flash even while the drill runs.
   if (save_safety_ && (uint32_t)(millis() - save_retry_ms_) >= kSaveRetryMs) saveState("retry");
@@ -899,7 +977,7 @@ void RepeaterPoller::tick() {
     ahead_save_ms_ = millis();
     saveState("tag ahead of the clock");
   }
-  if (!enabled_ || !has_id_ || store_state_ == poll::STATE_NEWER) return;
+  if (!enabled_ || !anyKey() || store_state_ == poll::STATE_NEWER) return;
   const uint8_t hold = !clockOk() ? 1 : host_->pollDiscoveryBusy() ? 2 : 0;
   if (hold != hold_note_) {
     hold_note_ = hold;
@@ -1169,7 +1247,7 @@ void RepeaterPoller::onTxFail(const mesh::Packet* pkt) {
 }
 
 void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
-  if (run_kind_ == RUN_NONE || !has_id_ || !pkt) return;
+  if (run_kind_ == RUN_NONE || !anyKey() || !pkt) return;
   rx_rssi_ = rssi;
   const uint8_t idx = (uint8_t)run_idx_;
   const uint8_t type = pkt->getPayloadType();
@@ -1241,7 +1319,8 @@ void RepeaterPoller::onRx(const mesh::Packet* pkt, int16_t rssi) {
       } else {
         meta_[idx].guest_answer_print = print;
         meta_[idx].access = poll::loginAnswerAccess(r);
-        meta_[idx].access_key = passwordFor(idx) ? poll::CLAIM_KEY_PASSWORD : poll::CLAIM_KEY_OWN;
+        // What the answered login actually sent, not the password set now.
+        meta_[idx].access_key = listen_pw_ == poll::PW_CUSTOM ? poll::CLAIM_KEY_PASSWORD : poll::CLAIM_KEY_OWN;
       }
       POLL_LOG("rx login %s tag=%lu %s snr=%.2f", cls == poll::REPLY_LOGIN_ADMIN ? "admin" : "guest",
                (unsigned long)r.tag, flooded ? "flooded" : "direct", snr);
@@ -1459,14 +1538,16 @@ void RepeaterPoller::cmdGetPoll(char* reply) {
            poll::gateName(gate), clockOk() ? "ok" : "not synced");
 }
 
+// The device-only key is the one to hand to repeater owners; an uploadable key is named as such.
 void RepeaterPoller::cmdGetKey(char* reply) {
-  if (!has_id_) {
+  if (!anyKey()) {
     strcpy(reply, "Error: no polling key yet (set poll on)");
     return;
   }
   reply[0] = '>';
   reply[1] = ' ';
-  mesh::Utils::toHex(&reply[2], poll_id_.pub_key, PUB_KEY_SIZE);
+  mesh::Utils::toHex(&reply[2], has_dev_ ? dev_id_.pub_key : poll_id_.pub_key, PUB_KEY_SIZE);
+  if (!has_dev_) strcat(reply, " (uploadable: guest access only)");
 }
 
 void RepeaterPoller::cmdGetStatus(const char* arg, char* reply) {
@@ -1592,7 +1673,7 @@ bool RepeaterPoller::nowRefused(uint8_t idx, uint32_t now, char* reply, bool loc
   } else if (!enabled_) {
     // The key in use is only kept current while polling is on.
     strcpy(reply, "Error: polling is off (set poll on)");
-  } else if (!has_id_) {
+  } else if (!anyKey()) {
     strcpy(reply, "Error: no polling key yet (set poll on)");
   } else if (t.admin_seen) {
     strcpy(reply, "Error: admin stop; clear it with poll enable <key>");
@@ -1942,7 +2023,7 @@ void RepeaterPoller::serviceControl() {
   updateClaimSlot();   // the policy just taken may name other brokers
   if (!enabled_ || store_state_ == poll::STATE_NEWER || !clock) return;
   // With consent the key comes first, as before; without it the mode is learned first.
-  if (!has_id_ && consent_) return;
+  if (!has_id_ && poll::uploadKeyAllowed(consent_, mode_)) return;
   if (started_at_ == 0) started_at_ = now;
 
   // Owners that stopped answering are forgotten: this observer then polls every target itself.
@@ -1975,10 +2056,11 @@ void RepeaterPoller::serviceControl() {
 
 void RepeaterPoller::updateKey(uint32_t now) {
   const bool shared = poll::sharedKeyUsable(has_shared_, shared_at_, shared_renew_failed_, now);
-  const uint8_t want = poll::chooseKeyForMode(mode_, has_id_, consent_, reg_, shared, now);
+  const uint8_t want = poll::chooseKeyForMode(mode_, has_dev_, consent_, reg_, shared, now);
   if (want == key_in_use_ || busy()) return;   // a run keeps the key it started with
   char pfx[9] = "-";
   if (want == poll::KEY_OWN) hex8(pfx, poll_id_.pub_key);
+  else if (want == poll::KEY_DEVICE) hex8(pfx, dev_id_.pub_key);
   else if (want == poll::KEY_SHARED) hex8(pfx, shared_id_.pub_key);
   POLL_LOG("polling key %s %s (was %s)", keyName(want), pfx, keyName(key_in_use_));
   key_in_use_ = want;
@@ -1993,7 +2075,8 @@ void RepeaterPoller::bindKey() {
   const uint8_t* pub = pollKey().pub_key;
   static const uint8_t kUnbound[sizeof(acl_pub_)] = {0};
   if (memcmp(acl_pub_, kUnbound, sizeof(acl_pub_)) == 0) {
-    if (key_in_use_ == poll::KEY_OWN) {
+    // Learned passwords in flash belong to the observer's own key of the current mode.
+    if (ownKeyInUse()) {
       memcpy(acl_pub_, pub, sizeof(acl_pub_));
       return;
     }
@@ -2073,7 +2156,7 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
         memcpy(c.node, meta_[i].pub, poll::kPubKeySize);
         c.reply_hops = 0;
         c.requested = meta_[i].requested;
-        c.personal_key = key_in_use_ == poll::KEY_OWN;
+        c.personal_key = ownKeyInUse();
         c.has_snr = direct;
         c.snr_x4 = direct ? (opts.extended ? poll::clampSnrX4(snr) : snr) : 0;
         if (opts.extended) {
@@ -2183,7 +2266,8 @@ poll::ClaimOptions RepeaterPoller::claimOptions() const {
   o.max_slots = limit_;
   o.poll_interval_min = interval_min_;
   o.poll_url = claim_url_;
-  o.poll_key = key_in_use_ == poll::KEY_OWN ? poll_id_.pub_key : nullptr;
+  // Only the device-only key is named: an uploadable key's grants would go to whoever received it.
+  o.poll_key = key_in_use_ == poll::KEY_DEVICE ? dev_id_.pub_key : nullptr;
   return o;
 }
 
@@ -2210,8 +2294,8 @@ void RepeaterPoller::fillReading(const mesh::Packet* pkt, const poll::Reply& r, 
   memcpy(g.node, meta_[run_idx_].pub, poll::kPubKeySize);
   g.requested = meta_[run_idx_].requested;
   // Readings only go out in local and JSON modes, which poll under the own key; never name a shared one.
-  g.has_poll_key = key_in_use_ == poll::KEY_OWN;
-  if (g.has_poll_key) memcpy(g.poll_key, poll_id_.pub_key, poll::kPubKeySize);
+  g.has_poll_key = key_in_use_ == poll::KEY_DEVICE;
+  if (g.has_poll_key) memcpy(g.poll_key, dev_id_.pub_key, poll::kPubKeySize);
   g.access = meta_[run_idx_].access;
   g.login_key = meta_[run_idx_].access_key;
   g.sampled_at = host_->pollNow();
@@ -2281,9 +2365,10 @@ void RepeaterPoller::takeReading() {
   }
   reading_retry_ = false;
   if (was_pollkey) {
-    pollkey_slot_ = claim_slot_;
-    memcpy(pollkey_pub_, poll_id_.pub_key, sizeof(pollkey_pub_));
-    POLL_LOG("polling key published to slot %u (retained)", (unsigned)claim_slot_);
+    pollkey_slot_ = pollkey_try_slot_;
+    pollkey_session_ = pollkey_try_session_;
+    memcpy(pollkey_pub_, dev_id_.pub_key, sizeof(pollkey_pub_));
+    POLL_LOG("polling key published to slot %u (retained)", (unsigned)pollkey_slot_);
     return;
   }
   // Only the entry that went out leaves; a newer one for the same node, or a dropped one, is left alone.
@@ -2436,10 +2521,12 @@ void RepeaterPoller::forgetAccess(uint8_t idx) {
   meta_[idx].access_key = 0;
 }
 
-// Once per boot and slot, and again when the own key changes.
+// On every MQTT session of the slot (a binding left in a dropped client's outbox may never have
+// arrived), and again when the slot or the device key changes.
 bool RepeaterPoller::pollKeyDue() const {
-  if (!has_id_ || key_in_use_ != poll::KEY_OWN || claim_slot_ == 0) return false;
-  return pollkey_slot_ != claim_slot_ || memcmp(pollkey_pub_, poll_id_.pub_key, sizeof(pollkey_pub_)) != 0;
+  if (!has_dev_ || key_in_use_ != poll::KEY_DEVICE || claim_slot_ == 0) return false;
+  return pollkey_slot_ != claim_slot_ || pollkey_session_ != host_->pollSlotSession(claim_slot_) ||
+         memcmp(pollkey_pub_, dev_id_.pub_key, sizeof(pollkey_pub_)) != 0;
 }
 
 // Both keys sign the binding; built in the JSON buffer, which the payload then overwrites.
@@ -2447,31 +2534,35 @@ __attribute__((noinline)) bool RepeaterPoller::publishPollKey(uint32_t now) {
   char host[poll::kPolicyHostLen];
   uint32_t gen = 0;
   if (!claimBroker(host, &gen)) return true;   // no broker to match yet: nothing failed, try on the next pass
+  const uint8_t slot = claim_slot_;
+  const uint32_t session = host_->pollSlotSession(slot);
   uint8_t self_pub[poll::kPubKeySize];
   host_->pollNodePub(self_pub);
   uint8_t node_sig[poll::kReadingSigSize];
   uint8_t key_sig[poll::kReadingSigSize];
   static_assert(poll::kPollKeyMessageMax <= kJsonBufSize && poll::kPollKeyJsonMax <= kJsonBufSize,
                 "the JSON buffer holds the polling-key binding");
-  const size_t mlen = poll::buildPollKeyMessage(json_, poll::kPollKeyMessageMax, self_pub, poll_id_.pub_key, now);
+  const size_t mlen = poll::buildPollKeyMessage(json_, poll::kPollKeyMessageMax, self_pub, dev_id_.pub_key, now);
   if (mlen == 0) return false;
   host_->pollSignWithNodeKey(node_sig, (const uint8_t*)json_, mlen);
-  poll_id_.sign(key_sig, (const uint8_t*)json_, (int)mlen);
+  dev_id_.sign(key_sig, (const uint8_t*)json_, (int)mlen);
   mesh::Identity node(self_pub);
-  if (!node.verify(node_sig, (const uint8_t*)json_, (int)mlen) || !poll_id_.verify(key_sig, (const uint8_t*)json_, (int)mlen)) {
+  if (!node.verify(node_sig, (const uint8_t*)json_, (int)mlen) || !dev_id_.verify(key_sig, (const uint8_t*)json_, (int)mlen)) {
     POLL_LOG("polling key binding failed its own check; retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
     return false;
   }
   char tag[poll::kPluginTagMax];
   snprintf(tag, sizeof(tag), "meshcore.observer_fw/%s", host_->pollFirmwareVersion());
   const size_t len = poll::buildPollKeyJson(json_, poll::kPollKeyJsonMax, host_->pollNodeName(), self_pub, now, tag,
-                                            poll_id_.pub_key, node_sig, key_sig);
+                                            dev_id_.pub_key, node_sig, key_sig);
   if (len == 0) return false;
   if (!host_->pollRequestReading(json_, len, claim_slot_, MQTT_POLL_READING_POLLKEY, slot_setting_ == 0, host, gen)) {
     POLL_LOG("polling key not handed to the bridge (stopped or busy); retry in %lus", (unsigned long)(poll::kReadingRetryMs / 1000));
     return false;
   }
   pollkey_pending_ = true;
+  pollkey_try_slot_ = slot;
+  pollkey_try_session_ = session;
   reading_pending_ = true;
   reading_filed_ms_ = millis();
   POLL_LOG("polling key filed: %u bytes", (unsigned)len);

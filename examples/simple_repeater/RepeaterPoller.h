@@ -99,6 +99,10 @@ public:
   virtual bool pollRequestReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
                                   bool automatic, const char* host, uint32_t generation) = 0;
   virtual uint8_t pollTakeReadingResult() = 0;
+  // Drops the reading handed over unless it already went to the MQTT client.
+  virtual void pollCancelReading() = 0;
+  // Changes whenever the slot's MQTT client opens a new session.
+  virtual uint32_t pollSlotSession(uint8_t slot) = 0;
   // 1-based slot whose broker matches, or 0. Optional outs receive that host and generation.
   virtual uint8_t pollSlotForHosts(const char hosts[][poll::kPolicyHostLen], uint8_t count,
                                    char* matched_host, uint32_t* matched_gen) = 0;
@@ -141,6 +145,10 @@ public:
 
   // Creates the polling identity if there is none; false if it cannot.
   bool ensureIdentity();
+  void loadDeviceKey();
+  bool ensureDeviceKey();
+  bool anyKey() const { return has_id_ || has_dev_; }
+  bool ownKeyInUse() const { return key_in_use_ == poll::KEY_OWN || key_in_use_ == poll::KEY_DEVICE; }
 
   // Saves a tag high-water mark that has not reached flash yet.
   void flush();
@@ -195,8 +203,12 @@ private:
   FILESYSTEM* fs_;
 
   // Identity and flash record
-  mesh::LocalIdentity poll_id_;
+  mesh::LocalIdentity poll_id_;   // uploadable key (encrypted mode); the one in the state record
   bool     has_id_;
+  mesh::LocalIdentity dev_id_;    // device-only key (JSON and local modes); never uploaded
+  bool     has_dev_ = false;
+  bool     dev_blocked_ = false;  // its file is from a newer firmware: neither use nor overwrite it
+  uint32_t dev_retry_ms_ = 0UL - 60000UL;
   uint8_t  store_state_;   // poll::StateLoad of the last load
   uint8_t  recovered_from_;   // state file holding the newest record when it is not the main one
   uint32_t seq_;
@@ -284,7 +296,10 @@ private:
   uint32_t reading_sampled_;
   bool     pollkey_pending_ = false;   // the publication in flight is the retained polling-key binding
   uint8_t  pollkey_slot_ = 0;          // slot the binding went to this boot, 0 = none yet
+  uint32_t pollkey_session_ = 0;       // that slot's MQTT session when it was filed
   uint8_t  pollkey_pub_[8] = {};       // prefix of the key it named
+  uint8_t  pollkey_try_slot_ = 0;      // destination of the binding in flight
+  uint32_t pollkey_try_session_ = 0;
 
   // Schedule
   uint32_t last_tick_ms_;
@@ -413,7 +428,9 @@ private:
   } auth_;
   uint8_t  key_note_;
 
-  const mesh::LocalIdentity& pollKey() const { return key_in_use_ == poll::KEY_SHARED ? shared_id_ : poll_id_; }
+  const mesh::LocalIdentity& pollKey() const {
+    return key_in_use_ == poll::KEY_SHARED ? shared_id_ : key_in_use_ == poll::KEY_DEVICE ? dev_id_ : poll_id_;
+  }
   void initControl();
   void resetCorescope();
   uint32_t startupHoldS() const;

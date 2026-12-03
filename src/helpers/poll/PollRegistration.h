@@ -92,7 +92,9 @@ static inline void registrationResult(RegistrationState& s, int http_status, boo
   }
 }
 
-enum KeyChoice : uint8_t { KEY_NONE = 0, KEY_OWN, KEY_SHARED };
+// KEY_OWN is the uploadable key (encrypted mode, registered with CoreScope); KEY_DEVICE is the
+// device-only key of the JSON and local modes, whose private half never leaves the node.
+enum KeyChoice : uint8_t { KEY_NONE = 0, KEY_OWN, KEY_SHARED, KEY_DEVICE };
 
 static_assert(KEY_NONE == 0, "claimMayList treats 0 as no polling key");
 
@@ -141,16 +143,17 @@ static inline bool registrationVoided(uint8_t from, uint8_t to) {
   return modeIsJson(from) && !modeIsJson(to);
 }
 
-// A JSON mode needs no consent for the polling key, which then never leaves the device.
-static inline bool identityAllowed(bool consent, uint8_t mode) { return consent || modeIsJson(mode); }
+// The uploadable key is made only with consent and outside a JSON mode; the device-only key only in one.
+static inline bool uploadKeyAllowed(bool consent, uint8_t mode) { return consent && !modeIsJson(mode); }
+static inline bool deviceKeyAllowed(uint8_t mode) { return modeIsJson(mode); }
 
-// In a JSON mode the own key is usable at once; before any policy answer no key is, and the
+// In a JSON mode the device-only key is usable at once; before any policy answer no key is, and the
 // encrypted path without consent uses none.
-static inline uint8_t chooseKeyForMode(uint8_t mode, bool has_own, bool consent,
+static inline uint8_t chooseKeyForMode(uint8_t mode, bool has_device, bool consent,
                                        const RegistrationState& s, bool have_shared_key,
                                        uint32_t now) {
   if (mode == MODE_UNKNOWN) return KEY_NONE;
-  if (modeIsJson(mode)) return has_own ? KEY_OWN : KEY_NONE;
+  if (modeIsJson(mode)) return has_device ? KEY_DEVICE : KEY_NONE;
   if (!consent) return KEY_NONE;
   return chooseKey(s, have_shared_key, now);
 }

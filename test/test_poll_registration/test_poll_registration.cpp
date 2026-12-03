@@ -280,14 +280,20 @@ TEST(PollRegistration, KeysAreExchangedOnlyOnTheEncryptedPath) {
 TEST(PollRegistration, OwnKeyInJsonModeNeedsNoRegistrationOrConsent) {
   using namespace poll;
   const RegistrationState none{false, false, 0, 0, 0};
-  EXPECT_EQ(KEY_OWN, chooseKeyForMode(MODE_JSON, true, true, none, false, kTs));
-  EXPECT_EQ(KEY_OWN, chooseKeyForMode(MODE_TELEMETRY, true, true, none, true, kTs));
+  EXPECT_EQ(KEY_DEVICE, chooseKeyForMode(MODE_JSON, true, true, none, false, kTs));
+  EXPECT_EQ(KEY_DEVICE, chooseKeyForMode(MODE_TELEMETRY, true, true, none, true, kTs));
   EXPECT_EQ(KEY_NONE, chooseKeyForMode(MODE_JSON, false, true, none, true, kTs));
-  EXPECT_TRUE(identityAllowed(false, MODE_JSON));
-  EXPECT_TRUE(identityAllowed(false, MODE_TELEMETRY));
-  EXPECT_FALSE(identityAllowed(false, MODE_UNKNOWN));
-  EXPECT_FALSE(identityAllowed(false, MODE_ENCRYPTED));
-  EXPECT_TRUE(identityAllowed(true, MODE_UNKNOWN));
+  EXPECT_TRUE(deviceKeyAllowed(MODE_JSON));
+  EXPECT_TRUE(deviceKeyAllowed(MODE_TELEMETRY));
+  EXPECT_FALSE(deviceKeyAllowed(MODE_UNKNOWN));
+  EXPECT_FALSE(deviceKeyAllowed(MODE_ENCRYPTED));
+  EXPECT_FALSE(uploadKeyAllowed(false, MODE_UNKNOWN));
+  EXPECT_FALSE(uploadKeyAllowed(false, MODE_ENCRYPTED));
+  EXPECT_TRUE(uploadKeyAllowed(true, MODE_UNKNOWN));
+  EXPECT_TRUE(uploadKeyAllowed(true, MODE_ENCRYPTED));
+  // The uploadable key is never made in a JSON mode, consent or not.
+  EXPECT_FALSE(uploadKeyAllowed(true, MODE_JSON));
+  EXPECT_FALSE(uploadKeyAllowed(true, MODE_TELEMETRY));
 }
 
 TEST(PollRegistration, NoKeyBeforeTheModeIsKnown) {
@@ -301,7 +307,7 @@ TEST(PollRegistration, NoKeyBeforeTheModeIsKnown) {
   EXPECT_EQ(KEY_NONE, chooseKeyForMode(MODE_ENCRYPTED, true, true, none, false, kTs));
   // Without consent the encrypted path polls under no key; a JSON mode does not need it.
   EXPECT_EQ(KEY_NONE, chooseKeyForMode(MODE_ENCRYPTED, true, false, ok, true, kTs));
-  EXPECT_EQ(KEY_OWN, chooseKeyForMode(MODE_JSON, true, false, none, false, kTs));
+  EXPECT_EQ(KEY_DEVICE, chooseKeyForMode(MODE_JSON, true, false, none, false, kTs));
 }
 
 TEST(PollRegistration, LeavingJsonModeVoidsTheRegistration) {
@@ -322,8 +328,8 @@ TEST(PollRegistration, LocalModeNeedsPollingOnABlankUrlAndASlot) {
   EXPECT_FALSE(localModeActive(true, false, 0));
   // Local mode runs as telemetry: the own key is usable without consent or registration.
   RegistrationState none{false, false, 0, 0, 0};
-  EXPECT_TRUE(identityAllowed(false, MODE_TELEMETRY));
-  EXPECT_EQ(chooseKeyForMode(MODE_TELEMETRY, true, false, none, false, 0), KEY_OWN);
+  EXPECT_TRUE(deviceKeyAllowed(MODE_TELEMETRY));
+  EXPECT_EQ(chooseKeyForMode(MODE_TELEMETRY, true, false, none, false, 0), KEY_DEVICE);
   EXPECT_FALSE(registrationWanted(true, true, MODE_TELEMETRY));
 }
 

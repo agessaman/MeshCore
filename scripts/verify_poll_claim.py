@@ -152,11 +152,28 @@ def check_fields(claim):
     return None
 
 
+def message_kind(msg):
+    """'binding', 'reading' or 'claim'; None for a message that carries the marks of more than one.
+
+    Verification, replay tracking and display must all use this one answer, so a signed reading
+    with unsigned binding fields bolted on can never be taken for a verified binding.
+    """
+    if not isinstance(msg, dict):
+        return None
+    marks = [k for k in ("poll_key_sig", "readings", "nodes") if k in msg]
+    if len(marks) > 1:
+        return None
+    return {"poll_key_sig": "binding", "readings": "reading"}.get(marks[0] if marks else None, "claim")
+
+
 def verify_claim(claim, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
     """Return None when the claim verifies, else the reason it does not.
 
-    max_age=None turns the freshness check off (for tests and archives only).
+    max_age=None turns the freshness check off (for tests and archives only). A claim that matched
+    the v1 format (signed_format(claim) == 1) leaves nodes[].key unsigned: treat it as unknown.
     """
+    if message_kind(claim) != "claim":
+        return "not a claim"
     reason = check_fields(claim)
     if reason:
         return reason
@@ -169,9 +186,10 @@ def verify_claim(claim, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKE
 def signed_format(msg):
     """After a message verified: 2 or 1, the signature format it matched (None for a binding or a failure)."""
     try:
-        if "poll_key_sig" in msg:
+        kind = message_kind(msg)
+        if kind != "reading" and kind != "claim":
             return None
-        if "readings" in msg:
+        if kind == "reading":
             return _check_versions(msg, reading_message, reading_has_v2_fields(msg), msg["readings"][0]["sampled_at"],
                                    None, None, None, "reading")[1]
         return _check_versions(msg, claim_message, claim_has_v2_fields(msg), msg["timestamp"], None, None, None,
@@ -322,7 +340,8 @@ def check_reading_fields(msg):
         return "poll_key is not 64 hex digits"
     if ("access" in r) != ("key" in r):
         return "access and key must appear together"
-    if "access" in r and (r["access"] not in ACCESS or r["key"] not in READING_KEYS):
+    if "access" in r and (not isinstance(r["access"], str) or not isinstance(r["key"], str)
+                          or r["access"] not in ACCESS or r["key"] not in READING_KEYS):
         return "access or key is unknown"
     if "stats" in r:
         stats = r["stats"]
@@ -362,6 +381,8 @@ def verify_reading(msg, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
     """
     if not isinstance(msg, dict):
         return "message is not a JSON object"
+    if message_kind(msg) != "reading":
+        return "not a reading"
     reason = check_reading_fields(msg)
     if reason:
         return reason
@@ -381,6 +402,8 @@ def verify_pollkey(msg, now=None, max_skew=MAX_SKEW_S):
     """
     if not isinstance(msg, dict):
         return "message is not a JSON object"
+    if message_kind(msg) != "binding":
+        return "not a binding"
     if msg.get("v") != 1 or type(msg.get("v")) is not int:
         return "v is not 1"
     for field in ("origin_id", "timestamp", "poll_key", "sig", "poll_key_sig"):
@@ -406,7 +429,7 @@ def verify_pollkey(msg, now=None, max_skew=MAX_SKEW_S):
 
 
 def verify_message(msg, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKEW_S):
-    """A reading if it carries "readings", else a claim.
+    """A binding, a reading or a claim, as message_kind decides; a message mixing them is refused.
 
     Pass the wire text (str or bytes) so it is parsed strictly; a dict from json.loads has already
     lost duplicate keys, which another parser may read differently.
@@ -415,11 +438,14 @@ def verify_message(msg, host=None, max_age=MAX_AGE_S, now=None, max_skew=MAX_SKE
         msg = _parsed(msg)
     except (ValueError, RecursionError) as e:
         return f"unusable input: {e}"
-    if isinstance(msg, dict) and "readings" in msg:
+    kind = message_kind(msg)
+    if kind == "reading":
         return verify_reading(msg, max_age, now, max_skew)
-    if isinstance(msg, dict) and "poll_key_sig" in msg:
+    if kind == "binding":
         return verify_pollkey(msg, now, max_skew)
-    return verify_claim(msg, host, max_age, now, max_skew)
+    if kind == "claim":
+        return verify_claim(msg, host, max_age, now, max_skew)
+    return "message is not a JSON object" if not isinstance(msg, dict) else "message mixes binding, reading and claim fields"
 
 
 class ReplayGuard:
@@ -435,10 +461,13 @@ class ReplayGuard:
         polling-key bindings per node by timestamp.
         """
         origin = msg["origin_id"].lower()
-        if "poll_key_sig" in msg:
+        kind = message_kind(msg)
+        if kind is None:
+            return "message mixes binding, reading and claim fields"
+        if kind == "binding":
             key = ("pollkey", origin)
             ts = msg["timestamp"]
-        elif "readings" in msg:
+        elif kind == "reading":
             r = msg["readings"][0]
             key = (origin, r["node_id"].lower())
             ts = r["sampled_at"]
@@ -476,12 +505,14 @@ def main():
         print(f"INVALID: {reason}")
         return 1
     fmt = signed_format(claim)
-    legacy = " (v1 signature format)" if fmt == 1 else ""
-    if "poll_key_sig" in claim:
+    kind = message_kind(claim)
+    if kind == "binding":
         print(f"valid: {claim['origin_id'].lower()} polls with key {claim['poll_key'].lower()}")
-    elif "readings" in claim:
+    elif kind == "reading":
+        legacy = " (v1 signature format: provenance unknown)" if fmt == 1 else ""
         print(f"valid: reading of {claim['readings'][0]['node_id'].lower()} from {claim['origin_id'].lower()}{legacy}")
     else:
+        legacy = " (v1 signature format: node key kinds are unsigned)" if fmt == 1 else ""
         print(f"valid: {claim['origin_id'].lower()} polls for {claim['poll_url']}{legacy}")
     return 0
 

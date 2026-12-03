@@ -66,10 +66,13 @@ Local mode is the core of the standard. The JSON and encrypted modes are the coo
 | Key | What | Leaves the node? |
 |---|---|---|
 | **Node key** | The repeater's own Ed25519 identity. Public half = `origin_id`. Signs registrations, claims (JSON mode) and MQTT JWTs. Opens password envelopes (§7.3). | Never |
-| **Own polling key** | A separate Ed25519 identity created on the node for polling only. Logs in to targets as a guest. | Encrypted mode with `poll.consent yes`: private half uploaded to the analyzer (§4.4). Otherwise never. |
+| **Device polling key** | A separate Ed25519 identity created on the node for the JSON and local modes. Logs in to targets as a guest, or with whatever role a target's owner grants it. Named in readings, extended claims and the binding (§6.3, §6.4). Kept in its own file (`/poll_dkey`). | Never |
+| **Uploadable polling key** | A second Ed25519 identity, made only with `poll.consent yes` outside a JSON mode, for the encrypted mode. Logs in as a guest. Never named in a reading, claim or binding. Kept in the poll state record. | Encrypted mode with `poll.consent yes`: private half uploaded to the analyzer (§4.4). Otherwise never. |
 | **Shared key** | One keypair the analyzer hands to every observer (§4.5). Encrypted mode with `poll.consent yes` only, while no registration accepted in the last 24 h exists (unsupported, failed, expired, or not yet registered). | Fetched, never uploaded |
 
-Key in use: JSON and local modes always use the own key. Encrypted mode needs `poll.consent yes` for any key: then the own key while a registration accepted in the last 24 h exists, else the shared key, else none (no polling). Without consent, encrypted mode polls nothing. Leaving a JSON mode clears the registration; a cached shared key can cover the gap until the own key is registered again.
+Key in use: JSON and local modes always use the device key. Encrypted mode needs `poll.consent yes` for any key: then the uploadable key while a registration accepted in the last 24 h exists, else the shared key, else none (no polling).
+
+The two own keys are never the same key, so a role an owner grants the advertised device key cannot reach whoever received an uploaded key. Nodes from before the split keep their existing key as the uploadable one (it may have been uploaded) and make a fresh device key; firmware from before the split ignores the device key's file and goes on using the old key. Without consent, encrypted mode polls nothing. Leaving a JSON mode clears the registration; a cached shared key can cover the gap until the own key is registered again.
 
 ---
 
@@ -285,16 +288,16 @@ One reading per message, compact JSON separators. The `v:2` envelope on `…/tel
 |---|---|---|
 | Published for | Status replies, and telemetry replies with a voltage | Any decodable data reply |
 | `battery_mv` | Always (0 if none) | Only if the reply had a voltage |
-| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk |
+| `lpp` | – | Telemetry replies (raw LPP bytes, ≤ 160). With `poll.gps off` (the default) GPS records (type 136) are removed before signing, and the bytes end at the first record the node cannot walk. Turning `poll.gps` off drops held readings and a reading handed to the bridge but not yet given to the MQTT client |
 | `stats` | Status replies | Status replies |
 | `reply_hops` | Hops the reply traveled. This firmware polls direct neighbors and always writes 0. Optional in the standard: a poller that cannot see the hop count (a companion-based client, whose firmware strips the RF header) leaves it out, and a receiver MUST read its absence as unknown, not 0 | same |
 | `snr` | SNR of the received reply packet, clamped ±30 dB, one decimal (Python rounding, ties to even) | same |
 | `rssi` | RSSI of the received reply packet, integer dBm, read when the radio hands over the packet (the same value the packet feed carries) | same |
 | `temperature_c` | Channel-1 MCU temperature if present | same |
 | `tag`, `packet_hash` | The request tag; first 8 bytes of SHA-256(payload type ‖ payload) of the reply packet (MeshCore's packet hash), to cross-check against the packet feed | same |
-| `poll_key` | Public half of the polling key that polled the target (always the own key; a reading never names a shared key). An owner can grant it a role with `setperm <poll_key> 1`. The retained binding (§6.4) proves the observer holds it | same |
+| `poll_key` | Public half of the device polling key that polled the target (§2; never an uploadable or shared key). An owner can grant it a role with `setperm <poll_key> 1`. The retained binding (§6.4) proves the observer holds it | same |
 | `access` | Role the target's last answered login granted the polling key this boot: `guest`, `read_only` or `read_write` (byte 3 of the login answer). Left out until a login is answered, so after a reboot it can be missing until the next login (at most 24 h). Repeaters before v1.9.0 always report `guest` | same |
-| `key` | With `access`: what that login presented. `password` when the operator or the analyzer set a password for the target (read-only access then most likely comes from the target's `ro.password`), `own` when the polling key logged in with a blank or `hello` password (read-only access then comes from a `setperm` grant) | same |
+| `key` | With `access`: what that login presented (recorded when the login was sent, so a password changed while it was on air does not relabel it). `password` when the operator or the analyzer set a password for the target (read-only access then most likely comes from the target's `ro.password`), `own` when the polling key logged in with a blank or `hello` password (read-only access then comes from a `setperm` grant) | same |
 | `requested` | `true` when the target came from an analyzer request (§7), `false` when the observer's operator chose it. Always present; last field of the reading | same |
 
 `stats` carries the status fields present in the reply: `uptime_secs`, `noise_floor`, `last_rssi`, `last_snr`, `tx_queue`, `packets_recv`, `packets_sent`, `recv_flood`, `recv_direct`, `sent_flood`, `sent_direct`, `tx_air_secs`, `rx_air_secs`, `flood_dups`, `direct_dups`, `recv_errors`, `err_events`.
@@ -324,7 +327,7 @@ What the signature proves: that the observer holding `origin_id`'s key published
 `timestamp` is when the message was built; `sampled_at` is when the reply arrived. Unpublished readings are held (newest per target, at most 8) and retried every 60 s while the slot is down or its broker changed. Held readings are dropped when their target is removed, when `poll.url` or the mode changes, or when polling is turned off. A poll on air when `poll.url` changes, polling is turned off, or the mode becomes unknown is abandoned (an admin-removal drill still finishes), and a reply to a poll started under other settings or another mode is never published. Each request tag is accepted once.
 
 ### 6.4 Polling-key binding — core
-Before its first reading on a slot each boot, and again when the own polling key changes, the node publishes a **retained** message on `…/pollkey`:
+Before its first reading on each MQTT session of a slot (so after every reconnect: a binding left in a dropped client's outbox may never have arrived), and again when the slot or the device key changes, the node publishes a **retained** message on `…/pollkey`:
 
 ```json
 {"v":1,"origin":"<node name>","origin_id":"<NODE PUBKEY HEX UPPER>","timestamp":"<ISO>",
@@ -338,7 +341,7 @@ Both keys sign the same message, `sig` with the node key and `poll_key_sig` with
 corescope-poll-key/v1|<origin_id lower>|<poll_key lower>|<timestamp>
 ```
 
-A reading's signed `poll_key` only shows which key the observer *says* it polls with; the binding's `poll_key_sig` shows the observer holds that key, so an observer cannot pass off another's key as its own. A receiver MUST verify both signatures and SHOULD keep the newest binding per `origin_id`. Because it is retained, a binding may be old; only one dated more than 300 s in the future is refused. Only the own key is ever bound; a node polling with a shared key publishes none. A failed publish is retried after 60 s, ahead of the held readings. The binding is not withdrawn when polling stops.
+A reading's signed `poll_key` only shows which key the observer *says* it polls with; the binding's `poll_key_sig` shows the observer holds that key, so an observer cannot pass off another's key as its own. A receiver MUST verify both signatures and SHOULD keep the newest binding per `origin_id`. Because it is retained, a binding may be old; only one dated more than 300 s in the future is refused. Only the device key is ever bound; a node in encrypted mode publishes none. A failed publish is retried after 60 s, ahead of the held readings. A slot whose custom topic template has no `{type}` would put the binding on its status topic, so there it is not published at all. The binding is not withdrawn when polling stops.
 
 ### 6.5 Packet feed (extension: encrypted mode)
 The target's encrypted reply is handed to the bridge like any received packet, so it travels in the node's normal packet uploads when those are enabled for the slot (subject to the node's RX/packet-upload settings and filters). In encrypted mode this is the only way the reading reaches the analyzer.

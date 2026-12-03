@@ -262,4 +262,47 @@ static inline int pickState(const uint8_t* results, const uint32_t* seqs, uint8_
   return best;
 }
 
+// The device-only polling key lives in its own file, so firmware that predates it keeps reading the
+// state record unchanged (its key is the uploadable one). Layout: magic u32, version u16, reserved u16,
+// pub, prv, created_at u32, crc32 u32 over all preceding bytes.
+static const uint32_t kDeviceKeyMagic = 0x4b445052UL;   // "RPDK"
+static const uint16_t kDeviceKeyVersion = 1;
+static const size_t   kDeviceKeyRecordSize = 8 + kPubKeySize + kPrvKeySize + 4 + 4;
+
+static inline size_t encodeDeviceKey(const uint8_t* pub, const uint8_t* prv, uint32_t created_at,
+                                     uint8_t* out, size_t cap) {
+  if (!out || !pub || !prv || cap < kDeviceKeyRecordSize) return 0;
+  uint8_t* p = out;
+  statePut32(p, kDeviceKeyMagic);
+  statePut16(p + 4, kDeviceKeyVersion);
+  statePut16(p + 6, 0);
+  p += 8;
+  memcpy(p, pub, kPubKeySize);
+  p += kPubKeySize;
+  memcpy(p, prv, kPrvKeySize);
+  p += kPrvKeySize;
+  statePut32(p, created_at);
+  p += 4;
+  statePut32(p, stateCrc32(out, (size_t)(p - out)));
+  return kDeviceKeyRecordSize;
+}
+
+// Leaves pub/prv zeroed unless STATE_OK.
+static inline uint8_t decodeDeviceKey(const uint8_t* in, size_t len, uint8_t* pub, uint8_t* prv,
+                                      uint32_t* created_at) {
+  memset(pub, 0, kPubKeySize);
+  memset(prv, 0, kPrvKeySize);
+  if (created_at) *created_at = 0;
+  if (!in || len == 0) return STATE_EMPTY;
+  if (len < 8 || stateGet32(in) != kDeviceKeyMagic) return STATE_CORRUPT;
+  if (stateGet16(in + 4) > kDeviceKeyVersion) return STATE_NEWER;
+  if (len != kDeviceKeyRecordSize) return STATE_CORRUPT;
+  if (stateCrc32(in, kDeviceKeyRecordSize - 4) != stateGet32(in + kDeviceKeyRecordSize - 4)) return STATE_CORRUPT;
+  const uint8_t* p = in + 8;
+  memcpy(pub, p, kPubKeySize);
+  memcpy(prv, p + kPubKeySize, kPrvKeySize);
+  if (created_at) *created_at = stateGet32(p + kPubKeySize + kPrvKeySize);
+  return STATE_OK;
+}
+
 }  // namespace poll

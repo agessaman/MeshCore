@@ -496,6 +496,7 @@ private:
     char host[kMQTTPollHostSize]; // broker that automatic selection matched
     uint32_t generation;          // snapshot generation that match was read from
     std::atomic<uint8_t> state;   // poll::ClaimPublish
+    std::atomic<bool> cancelled;  // set by the mesh loop: drop it if not yet handed to the client
   };
   PollPublishBox _poll_claim;
   PollPublishBox _poll_reading;   // separate box so a claim and a reading never wait on each other
@@ -518,7 +519,7 @@ private:
   void servicePollControl();
   void servicePollClaim();
   void servicePollReading();
-  enum class PollSendResult : uint8_t { Failed, Published, WrongHost };
+  enum class PollSendResult : uint8_t { Failed, Published, WrongHost, Cancelled, SharedTopic };
   bool queuePollPublish(PollPublishBox& box, const char* json, size_t len, size_t cap,
                         uint8_t slot, uint8_t type, bool automatic, const char* host,
                         uint32_t generation);
@@ -890,6 +891,10 @@ public:
   bool requestPublishPollReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
                                  bool automatic, const char* host, uint32_t generation);
   uint8_t takePollReadingResult(); // poll::ClaimPublish; a final answer is returned once
+  // Drops the queued reading unless the MQTT task already handed it to the client.
+  void cancelPollReading();
+  // Sessions the slot's client has opened since boot (1-based slot; 0 when out of range).
+  uint32_t pollSlotSession(uint8_t slot) const;
   // 1-based slot whose broker matches, or 0. Optional outs receive that host and generation.
   uint8_t findPollSlotForHosts(const char hosts[][64], uint8_t count, char* matched_host,
                                uint32_t* matched_gen);
