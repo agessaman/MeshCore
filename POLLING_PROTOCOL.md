@@ -52,7 +52,7 @@ Local mode is the core of the standard. The JSON and encrypted modes are the coo
 | Who decides timing | The observer, within the core limits (§3.6) | The analyzer can only slow it further (policy windows, request cap, pause, block) |
 | Observer → analyzer | Signed `v:2` readings on `…/telemetry` and the retained polling-key binding on `…/pollkey` (§6.1, §6.3, §6.4) | Also claims on `…/polling` (§6.2); the encrypted mode's packet feed (§6.5) |
 | Analyzer → observer | Nothing | HTTP owners, policy, key registration, shared key (§4) |
-| Polling key | Never leaves the observer | Uploaded in encrypted mode with `poll.consent yes` (§4.4) |
+| Polling key | The device key, which never leaves the observer (§2) | A separate uploadable key, uploaded in encrypted mode with `poll.consent yes` (§4.4) |
 | Sections | §2, §3, §6.1, §6.3, §6.4, §8, §9 | §4, §5, §6.2, §6.5, §7 |
 
 - A conforming **poller** implements the core: target selection and limits (§3), and signed `v:2` readings (§6.3). It MAY implement the extension, which only an observer's operator turns on (by setting `poll.url`).
@@ -70,13 +70,13 @@ Local mode is the core of the standard. The JSON and encrypted modes are the coo
 | **Uploadable polling key** | A second Ed25519 identity, made only with `poll.consent yes` outside a JSON mode, for the encrypted mode. Logs in as a guest. Never named in a reading, claim or binding. Kept in the poll state record. | Encrypted mode with `poll.consent yes`: private half uploaded to the analyzer (§4.4). Otherwise never. |
 | **Shared key** | One keypair the analyzer hands to every observer (§4.5). Encrypted mode with `poll.consent yes` only, while no registration accepted in the last 24 h exists (unsupported, failed, expired, or not yet registered). | Fetched, never uploaded |
 
-Key in use: JSON and local modes always use the device key. Encrypted mode needs `poll.consent yes` for any key: then the uploadable key while a registration accepted in the last 24 h exists, else the shared key, else none (no polling).
+Key in use: JSON and local modes always use the device key. Encrypted mode needs `poll.consent yes` for any key: then the uploadable key while a registration accepted in the last 24 h exists, else the shared key, else none (no polling). Without consent, encrypted mode polls nothing. Leaving a JSON mode clears the registration; a cached shared key can cover the gap until the uploadable key is registered again.
 
 The two own keys are never the same key, so a role an owner grants the advertised device key cannot reach whoever received an uploaded key. Both are made from the ESP32 hardware RNG. The uploadable key is only ever made after the device key's file exists.
 
 Upgrade: a key in the poll state record with no device-key file predates the split. It may hold roles granted by owners and may have been uploaded, so it is retired: removed from the record with the learned passwords, and used for nothing. Fresh device and uploadable keys are made as needed; a role granted to the old key does not carry over, and owners who granted one should revoke it (`setperm <old key> 0`). Downgrade: firmware from before the split ignores the device-key file and uses whatever uploadable key the record holds, for every mode; it never names a key in a reading, but `get poll.key` there shows it, so do not grant it a role.
 
-Learned passwords (blank or `hello`) in the record are the device key's only; ones learned under the uploadable or a shared key stay in RAM. Without consent, encrypted mode polls nothing. Leaving a JSON mode clears the registration; a cached shared key can cover the gap until the own key is registered again.
+Learned passwords (blank or `hello`) in the record are the device key's only; ones learned under the uploadable or a shared key stay in RAM.
 
 ---
 
@@ -112,7 +112,7 @@ Listen windows: 10 s for a login; `max(10 s, the radio's response estimate)` for
 3. No login answer → no request.
 
 ### 3.4 Passwords
-- Default (`poll pw <key> auto`): blank, then `hello`. A learned `hello` (or a learned blank under the own key) is tried alone. After 2 consecutive polls whose logins went out unanswered, and with nothing learned or forced, one password per poll, alternating by UTC day.
+- Default (`poll pw <key> auto`): blank, then `hello`. A learned `hello` (or a learned blank under the device or uploadable key) is tried alone. After 2 consecutive polls whose logins went out unanswered, and with nothing learned or forced, one password per poll, alternating by UTC day.
 - Operator password (`poll pw <key> set <pw>`, 1–15 characters, ASCII `0x21`–`0x7e`): the only password tried for that target. Discarded on an admin answer.
 - Requested target (§7.3): the password from its envelope, 1–15 bytes.
 
@@ -169,7 +169,7 @@ Everything in §4 is part of the coordination extension. A node in local mode ma
 | 1 | `GET {base}/api/guest-polling/owners?observer=<hex lower>&plugin_version=0.11.1&client=meshcore.observer_fw&client_version=<firmware>` | `poll.community on` |
 | 2 | `GET {base}/api/guest-polling/policy?plugin_version=0.11.1&observer=<hex lower>&client=meshcore.observer_fw&client_version=<firmware>` | Unless the owners reply carried a `policy` object |
 | 3 | `POST {base}/api/guest-keys` | Encrypted mode, `poll.consent yes`, registration due |
-| 4 | `GET {base}/api/shared-guest/key` | Encrypted mode, own key not usable and no shared key under 24 h old; or the registration answered 404 |
+| 4 | `GET {base}/api/shared-guest/key` | Encrypted mode, uploadable key not usable and no shared key under 24 h old; or the registration answered 404 |
 
 `client_version` is the firmware release, sanitized and at most 23 bytes; omitted if empty. The policy GET is skipped only when the owners reply had a valid `nodes` object **and** a `policy` object. Calls 3 and 4 are planned before the session starts and made only if the mode (this session's policy answer, else the mode already known) is encrypted, so a switch from JSON to encrypted triggers them in the next session. A first registration that fails other than by 404 defers the shared-key fetch to a later session.
 
@@ -215,12 +215,12 @@ Only a 200 replaces the policy in use. A 404 keeps whatever policy, gate and rea
 `POST /api/guest-keys`, body:
 
 ```json
-{"observer_id":"<node pubkey hex lower>","public_key":"<polling pubkey hex>",
- "private_key":"<polling private key hex, 64-byte expanded>","timestamp":<unix>,
+{"observer_id":"<node pubkey hex lower>","public_key":"<uploadable polling pubkey hex>",
+ "private_key":"<uploadable polling private key hex, 64-byte expanded>","timestamp":<unix>,
  "signature":"<Ed25519 by the node key>"}
 ```
 
-Signed message: `corescope-guest-key/v1|<observer_id lower>|<public_key lower>|<timestamp>`. The node verifies its own signature before sending and refuses to upload a key equal to the node key.
+Signed message: `corescope-guest-key/v1|<observer_id lower>|<public_key lower>|<timestamp>`. The node verifies its own signature before sending and refuses to upload a key equal to the node key. Only the uploadable key is ever registered; the device key never is (§2).
 
 Reply: HTTP 200 with literal `"ok": true` = accepted (the key is usable for 24 h from then). Re-registered every 6 h after the last attempt while an acceptance or an "unsupported" (404) is on record; after a 404 the shared key is fetched in the same session. With neither on record, a failure is retried after 5 min. All attempts also wait for the 600 s session cadence.
 
@@ -273,7 +273,7 @@ Sent every 30 min and on a change, but never sooner than 60 s after the previous
  "nodes": [{"node_id": "<hex lower>", "reply_hops": 0, "via": null, "key": "shared", "snr": 6.5}]}
 ```
 
-**Extended claim (JSON modes)** adds envelope fields `accepts_requests`, `request_slots` (free seats), `max_slots` (`poll.limit`), `poll_interval` (minutes), `poll_url`, `poll_key` (the own polling public key, lowercase hex; left out when no own key is in use), and per node `key` (`own`/`password`), `requested` (when true), `access` (§6.3; left out while unknown), `state` (`pending`/`ok`/`no_reply`/`login_failed`/`admin_stop`/`not_direct`), `misses`, `last_attempt`, `last_ok`; and ends with `sig` whenever `poll_url` is present. If the claim cannot be signed it is not sent (retried after 60 s). Field rules, the signed message and verification are in [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md). A change to an urgent state (`login_failed`, `admin_stop`), a key kind, the requested flag, the opt-in, the limit, the interval or the host sends a claim at once.
+**Extended claim (JSON modes)** adds envelope fields `accepts_requests`, `request_slots` (free seats), `max_slots` (`poll.limit`), `poll_interval` (minutes), `poll_url`, `poll_key` (the device polling public key, lowercase hex; left out when the device key is not the key in use), and per node `key` (`own`/`password`), `requested` (when true), `access` (§6.3; left out while unknown), `state` (`pending`/`ok`/`no_reply`/`login_failed`/`admin_stop`/`not_direct`), `misses`, `last_attempt`, `last_ok`; and ends with `sig` whenever `poll_url` is present. If the claim cannot be signed it is not sent (retried after 60 s). Field rules, the signed message and verification are in [POLLING_CLAIMS_SPEC.md](POLLING_CLAIMS_SPEC.md). A change to an urgent state (`login_failed`, `admin_stop`), a key kind, the requested flag, the opt-in, the limit, the interval or the host sends a claim at once.
 
 ### 6.3 Readings (local and JSON modes) — core
 One reading per message, compact JSON separators. The `v:2` envelope on `…/telemetry` is the core format; `v:1` on `…/battery` is deprecated.
@@ -447,5 +447,6 @@ The firmware follows the plugin's guest-key path unless listed here. "Plugin" re
 | Retained polling-key binding signed by both keys | §6.4 |
 | Claim `poll_key` and per-node `access` | §6.2 |
 | Upload consent: the polling private key is registered only with `poll.consent yes`, and never in a JSON mode | §2, §4.4 |
+| Two polling keys: a device key that never leaves the node and is the only one named, and a separate uploadable key for encrypted mode | §2 |
 | No key exchange until a policy answer chooses encrypted mode | §4.2 |
 | Saved gate survives reboots and analyzer outages | §5.3 |
