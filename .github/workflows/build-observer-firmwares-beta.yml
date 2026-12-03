@@ -60,7 +60,7 @@ env:
   # OTA comparison treats a different base version as "always an update", so a
   # distinct base here would make every beta node think it is permanently behind.
   # Channels are separated by manifest URL, not by base version.
-  FIRMWARE_VERSION: v1.18.0
+  FIRMWARE_VERSION: v1.19.0
 
   # Beta-only rolling release. A separate tag is required, not cosmetic: the
   # publish step prunes all but the KEEP_BUILDS most recent build hashes within
