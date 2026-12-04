@@ -1,6 +1,6 @@
 # Observer ↔ Analyzer Binding Spec
 
-**Status:** Draft v0.1 (2026-11-28), for discussion between observer firmware and the analyzer platforms (CoreScope, Beacon/MeshMapper). Changes go through pull requests against this file.
+**Status:** Draft v0.1 (2026-11-28, L1 updated to `claim/v2` 2026-12-03), for discussion between observer firmware and the analyzer platforms (CoreScope, Beacon/MeshMapper). Changes go through pull requests against this file.
 **Scope:** how a polling observer says which analyzer it works for, how anyone can check that the claim came from that observer, and (proposed) how an analyzer can vouch for an observer.
 **Not in scope:** polling policy, readings format, owners/standby logic. Those are in [POLLING_PROTOCOL.md](POLLING_PROTOCOL.md).
 
@@ -16,7 +16,7 @@ Keywords MUST, SHOULD and MAY are used as in RFC 2119.
 | **Node key** | The observer's MeshCore identity key. Never leaves the device. Signs: guest-key registrations, MQTT JWTs, and (from this spec) claims. |
 | **Analyzer** | The HTTP service at the observer's `poll.url` (CoreScope or a Beacon instance). Serves policy and owners, accepts guest-key registrations. |
 | **Analyzer host** | The lowercase `host[:port]` of an `http(s)://` `poll.url`: scheme, path, query and fragment removed. Example: `https://Live.MeshCore.ca/api` → `live.meshcore.ca`. A URL without an http(s) scheme or with an empty host has no analyzer host. |
-| **Claim** | A JSON message the observer publishes over MQTT (`.../polling` topic) listing the targets it polls. Sent on change and every 30 min. |
+| **Claim** | A JSON message the observer publishes over MQTT (`.../polling` topic) listing the targets it polls: a snapshot, never withdrawn when the observer changes analyzer or stops, so receivers rely on expiry (§4.3). Sent every 30 min and at once on the changes listed in POLLING_PROTOCOL.md §6.2 (not every signed field triggers one). |
 | **Relay** | Anyone who receives and republishes claims (e.g. a Beacon rebroadcaster). Relays MAY re-encode JSON. |
 
 ## 2. Trust levels
@@ -24,7 +24,7 @@ Keywords MUST, SHOULD and MAY are used as in RFC 2119.
 | Level | What a receiver knows | Mechanism | Status |
 |---|---|---|---|
 | L0 | Nothing beyond what the payload says | unsigned claim | v2 claims, today |
-| **L1** | The holder of `origin_id`'s key states: "at time T I poll targets N for analyzer host H" | node signature on the claim (§4) | **implemented** in firmware (`feat/repeater-poll`) |
+| **L1** | The holder of `origin_id`'s key states: "at time T I poll targets N for analyzer host H" | node signature on the claim (§4) | **implemented** in firmware (`observer-firmware-poll`) |
 | L2 | L1, **and** analyzer H accepted this observer until time E | analyzer-signed attestation carried in the claim (§6) | proposed |
 
 L1 proves the observer named the analyzer. It does **not** prove the analyzer agrees. A malicious observer can name any host. Receivers that need the analyzer's side MUST use L2, or (if the receiver *is* the analyzer) check its own registration records (§5.2).
@@ -40,7 +40,7 @@ Fields added by this spec, on top of the extended claim schema:
 | `poll_key` | string, 64 lowercase hex | The observer's device polling public key (POLLING_PROTOCOL.md §2). Left out when it is not the key in use (an uploadable or shared key is never named). The retained binding on `…/pollkey` (POLLING_PROTOCOL.md §6.4) proves the observer holds it. |
 | `nodes[].access` | string | `guest`, `read_only` or `read_write`: the role the target's last answered login granted the polling key. Left out while unknown. |
 
-Fields the signature depends on (already in the schema): `origin_id` (64 hex, firmware emits uppercase), `community` and `accepts_requests` (booleans), `request_slots` and `max_slots` (integers), `nodes[].state` (one of `pending`, `ok`, `no_reply`, `login_failed`, `admin_stop`, `not_direct`), `nodes[].misses` (integer), `nodes[].requested` (`true` or absent), `nodes[].key` (`own`, `password` or `shared`), `timestamp` (string, `YYYY-MM-DDTHH:MM:SS.000000+00:00`), `nodes[].node_id` (64 hex, lowercase).
+Fields the signature depends on (already in the schema): `origin_id` (64 hex, firmware emits uppercase), `community` and `accepts_requests` (booleans), `request_slots` and `max_slots` (integers), `nodes[].state` (one of `pending`, `ok`, `no_reply`, `login_failed`, `admin_stop`, `not_direct`), `nodes[].misses` (integer), `nodes[].requested` (`true` or absent), `nodes[].key` (`own`, `password` or `shared`: the password set up for the target now, not the one a past login used), `timestamp` (string, `YYYY-MM-DDTHH:MM:SS.000000+00:00`), `nodes[].node_id` (64 hex, lowercase).
 
 Firmware never sends `poll_url` without `sig`: if signing fails its own check, the claim is not sent and is retried after 60 s.
 
@@ -90,12 +90,12 @@ The message is built from field values, not from JSON bytes, so a relay that re-
 5. If the receiver serves a specific analyzer, MUST compare `poll_url` to its own host (lowercase) before acting.
 6. SHOULD keep the newest accepted `timestamp` per `origin_id` and ignore older or equal ones (replay of a stale but genuine claim). The reference verifier ships `ReplayGuard` for this.
 
-Reference implementation: [`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) (Python, `cryptography`), with firmware-signed test vectors (both formats) in [`scripts/tests/test_verify_poll_claim.py`](scripts/tests/test_verify_poll_claim.py).
+Reference implementation: [`scripts/verify_poll_claim.py`](scripts/verify_poll_claim.py) (Python, `cryptography`), with firmware-signed test vectors (both formats) in [`scripts/tests/test_verify_poll_claim.py`](scripts/tests/test_verify_poll_claim.py). Feed wire bytes to its `load_message` or `verify_message`: `verify_claim` takes an already-parsed object and cannot see duplicate keys. `v` must be the JSON integer `2` (`2.0` is refused).
 
 ### 4.4 Known limits of L1
 
 - Self-asserted: proves *who* sent it and *what host they named*, not that the analyzer accepted them.
-- Replay: a genuine claim can be replayed until the freshness window closes. It only repeats true information.
+- Replay: a genuine claim can be replayed until the freshness window closes. It only repeats what the observer asserted then, which may have been false or may since have gone stale.
 - Some envelope and per-target fields are unsigned (§4.1).
 - Observer clock: `timestamp` is the observer's clock (NTP-synced). A node with a wrong clock fails freshness checks.
 
@@ -105,7 +105,9 @@ Reference implementation: [`scripts/verify_poll_claim.py`](scripts/verify_poll_c
 Verify (§4.3). Treat `poll_url` as the observer's *assertion*. Good enough to route or filter claims ("only answer claims naming my host"); not proof of membership.
 
 ### 5.2 Receiver is the analyzer named in `poll_url`
-The analyzer already holds a node-signed registration (`POST /api/guest-keys`, message `corescope-guest-key/v1|<observer>|<poll_pub>|<ts>`) for each observer that registered with it. Accept a claim as one of "its" observers when:
+Applies only to analyzers that run the encrypted mode: observers register keys only there, and signed claims come only from the JSON modes, so a Beacon/JSON observer normally has a valid L1 claim and no registration. An old encrypted-mode registration says nothing about a later JSON-mode claim.
+
+Such an analyzer already holds a node-signed registration (`POST /api/guest-keys`, message `corescope-guest-key/v1|<observer>|<poll_pub>|<ts>`) for each observer that registered with it. Accept a claim as one of "its" observers when:
 1. the claim verifies (§4.3), **and**
 2. `poll_url` equals the analyzer's own host, **and**
 3. `origin_id` has a live registration in the analyzer's own store (registrations last 24 h, renewed every 6 h).
@@ -135,7 +137,7 @@ On a successful v2 registration the analyzer replies with:
 Token (proposal): compact, field-based, signed by an **analyzer key** (Ed25519):
 
 ```
-payload  = corescope-attest/v1|<analyzer host>|<observer lower>|<issued_at unix>|<expires_at unix>
+payload  = corescope-attest/v1|<kid>|<analyzer host>|<observer lower>|<poll_pub lower>|<issued_at unix>|<expires_at unix>
 token    = base64url(payload) + "." + hex(Ed25519(analyzer_key, payload))
 ```
 
@@ -143,9 +145,7 @@ token    = base64url(payload) + "." + hex(Ed25519(analyzer_key, payload))
 - The analyzer publishes its public key(s) at `GET https://<analyzer host>/.well-known/corescope-analyzer.json` (always `https://`, whatever port `poll_url` names; never fetched over plain HTTP):
   `{"host": "<analyzer host>", "keys": [{"kid": "...", "ed25519": "<hex>", "not_after": "..."}]}`.
   Multiple keys allow rotation.
-- The payload carries the key id and binds the token to the registration it answers:
-  `corescope-attest/v1|<kid>|<analyzer host>|<observer lower>|<poll_pub lower>|<issued_at>|<expires_at>`.
-  An analyzer can still attest any observer id it likes; the binding only stops a token from being moved between registrations.
+- The payload carries the key id (`kid`) and binds the token to the registration it answers (`poll_pub`). An analyzer can still attest any observer id it likes; the binding only stops a token from being moved between registrations.
 
 ### 6.3 Observer behavior
 - Store the latest token in RAM; replace on each renewal; drop it when `poll.url` changes.
@@ -156,7 +156,7 @@ token    = base64url(payload) + "." + hex(Ed25519(analyzer_key, payload))
 - The observer does not verify the token.
 
 ### 6.4 Receiver verification (L2)
-1. Verify L1 (§4.3, `claim/v3` message when `attestation` is present).
+1. Verify L1 (§4.3, `claim/v3` message when `attestation` is present). A receiver that only knows L1 (the current reference verifier) checks such a claim as `claim/v2` and ignores the field, so its verdict says nothing about the attestation: L2 trust needs every step below.
 2. Fetch and cache the analyzer key for `poll_url` from its well-known URL **over HTTPS**.
 3. Pick the key by `kid`; reject if that key's `not_after` has passed. Verify the token signature; check `host == poll_url`, `observer == origin_id`, `now < expires_at`.
 4. Pass ⇒ analyzer `poll_url` vouched for observer `origin_id` until `expires_at`, and this claim came from that observer.
@@ -183,7 +183,7 @@ token    = base64url(payload) + "." + hex(Ed25519(analyzer_key, payload))
 | Item | Firmware | Analyzer |
 |---|---|---|
 | `poll_url` in claims | done (`a9eca0509`) | — |
-| L1 `sig` | done (`1ce7002aa`), on the poll test channel; on-device check pending | verify per §4.3 / reference script |
+| L1 `sig` | done (`1ce7002aa`, `claim/v2` from `a1a433a60`), on the poll test channel; verified from a bench V4 against a local broker 2026-12-02 | verify per §4.3 / reference script |
 | §5.2 registration cross-check | n/a | to do |
 | Registration v2 | not started | not started |
 | Attestation | not started | not started |
