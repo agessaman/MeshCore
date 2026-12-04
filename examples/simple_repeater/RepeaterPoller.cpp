@@ -1511,7 +1511,7 @@ void RepeaterPoller::abortRun(const char* why) {
   // A packet already on the air finishes; its report is ignored once the run is gone.
   if (inflightIntact()) host_->pollCancelQueued(inflight_);
   POLL_LOG("aborted: %s", why);
-  if (run_idx_ >= 0 && meta_[run_idx_].requested && meta_[run_idx_].admin_held) {
+  if (run_idx_ >= 0 && meta_[run_idx_].admin_held) {   // an admin answer already heard stops any target
     states_[run_idx_].admin_seen = true;
     states_[run_idx_].admin_removed = false;
     states_[run_idx_].code = poll::CODE_ADMIN_STOP;
@@ -2091,6 +2091,8 @@ void RepeaterPoller::serviceControl() {
     for (uint8_t i = 0; i < kSlots; i++) any = any || owners_[i].present;
     if (any) {
       memset(owners_, 0, sizeof(owners_));
+      // Standby and freshness waits came from those owners; the cap is derived again from history.
+      for (uint8_t i = 0; i < kSlots; i++) states_[i].next_due_at = 0;
       POLL_LOG("CoreScope owners not answered for %lus: polling every target", (unsigned long)poll::kOwnersStaleS);
     }
   }
@@ -2245,7 +2247,9 @@ __attribute__((noinline)) void RepeaterPoller::maybeClaim(uint32_t now) {
   if (claim_.tried_at > now) claim_.tried_at = now > poll::kClaimRetrySec ? now - poll::kClaimRetrySec : 0;
   if (claim_.sent_at > now) claim_.sent_at = now > poll::kClaimEverySec ? now - poll::kClaimEverySec : 0;
   if (!poll::claimDue(claim_, sig, community_, may_list, now)) return;
-  if (may_list && n == 0 && !opts.accepts_requests) return;   // nothing to claim, nothing to take back
+  // Nothing to claim and nothing to take back, unless a community-on claim still needs its community:false.
+  const bool owe_community_off = !community_ && claim_.sent_once && claim_.last_community;
+  if (may_list && n == 0 && !opts.accepts_requests && !owe_community_off) return;
   // The 60 s floor on monotonic time too: a clock step or a URL reset cannot make claims faster.
   if (claim_tried_ && (uint32_t)(millis() - claim_tried_ms_) < poll::kClaimRetrySec * 1000UL) return;
   claim_tried_ = true;
@@ -2884,7 +2888,9 @@ void RepeaterPoller::applyControl(const poll::ControlResult& res, uint32_t now) 
       wipe(keys, sizeof(keys));
     }
   }
-  if ((want & poll::WANT_SHARED_KEY) && !shared_taken && !res.keys_skipped) sharedRenewalFailed(now);
+  // A fetch made because the registration answered 404 counts as a renewal too.
+  const bool shared_asked = (want & poll::WANT_SHARED_KEY) || res.shared_status != 0;
+  if (shared_asked && !shared_taken && !res.keys_skipped) sharedRenewalFailed(now);
 
   char o[8], p[8], r[8], k[8];
   fmtStatus(o, sizeof(o), want & poll::WANT_OWNERS, res.owners_status);

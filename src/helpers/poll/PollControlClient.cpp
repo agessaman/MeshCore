@@ -225,9 +225,11 @@ int16_t connectConn(Conn& k, uint32_t deadline, const ControlEnv& env) {
   return 0;
 }
 
+const int kWriteVoided = -3;   // the control epoch moved during a partial write
+
 int writeBytes(Conn& k, const char* data, size_t len, uint32_t deadline, const ControlEnv& env) {
   return writeHttpBytes(reinterpret_cast<const uint8_t*>(data), len,
-      [&]() { return ioReady(deadline, env); },
+      [&]() { return controlEpoch() != k.epoch ? kWriteVoided : ioReady(deadline, env); },
       [&](const uint8_t* p, size_t n) {
         return k.tls ? k.tls->writeSome(p, n) : pollControlSend(k.plain->fd(), p, n);
       },
@@ -476,7 +478,7 @@ Reply request(Conn& k, const char* method, const char* path, const char* body, s
     if (sent != 1) {
       k.close();
       if (sent == -1 && reused && attempt == 0) continue;   // the server dropped an idle connection
-      out.status = sent == -1 ? CTL_ERR_CONNECT : readFailure(sent);
+      out.status = sent == kWriteVoided ? CTL_ERR_VOIDED : sent == -1 ? CTL_ERR_CONNECT : readFailure(sent);
       break;
     }
     uint32_t reply_deadline = millis() + kControlResponseMs;
