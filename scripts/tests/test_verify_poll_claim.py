@@ -429,5 +429,17 @@ class VerifyReviewRegressionsTest(unittest.TestCase):
         self.assertEqual("signature does not match", verify_claim(c, now=NOW))
 
 
+    def test_claim_version_must_be_an_integer(self):
+        text = json.dumps(FIRMWARE_CLAIM).replace('"v": 2,', '"v": 2.0,', 1)
+        self.assertIn("v is not 2", verify_message(text, now=NOW))
+
+    def test_precision_is_judged_as_written(self):
+        text = json.dumps(FIRMWARE_TELEMETRY, separators=(",", ":"))
+        self.assertIsNone(verify_message(text, now=NOW))
+        finer = text.replace('"snr":9.2,', '"snr":9.200000000000000000001,', 1)
+        self.assertNotEqual(text, finer)
+        self.assertIsNotNone(verify_message(finer, now=NOW))
+
+
 if __name__ == "__main__":
     unittest.main()

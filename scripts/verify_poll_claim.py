@@ -105,7 +105,7 @@ def check_fields(claim):
     """Return None when every signed field has its exact wire shape, else the reason."""
     if not isinstance(claim, dict):
         return "claim is not a JSON object"
-    if claim.get("v") != 2:
+    if type(claim.get("v")) is not int or claim["v"] != 2:
         return "v is not 2"
     for field in ("origin_id", "poll_url", "timestamp", "sig"):
         if not isinstance(claim.get(field), str):
@@ -212,21 +212,22 @@ def _int(value):
 
 
 def _number(value):
-    return type(value) in (int, float)
+    return type(value) is int or isinstance(value, float)
 
 
 def _fixed(value, scale, limit):
     """True when value is finite, within +-limit, and written at exactly 1/scale precision.
 
     The signature covers value * scale as an integer, so anything finer would let a relay move the
-    displayed number inside one rounding step without breaking it. The check is exact: the float's
-    shortest decimal form times scale must be a whole number.
+    displayed number inside one rounding step without breaking it. The check is exact: the number as
+    written on the wire (load_message keeps it), else the float's shortest decimal form, times scale
+    must be a whole number.
     """
     if type(value) is int:
         return abs(value) <= limit
-    if type(value) is not float or not math.isfinite(value) or abs(value) > limit:
+    if not isinstance(value, float) or not math.isfinite(value) or abs(value) > limit:
         return False
-    scaled = Decimal(repr(value)) * scale
+    scaled = Decimal(getattr(value, "wire", None) or repr(value)) * scale
     return scaled == scaled.to_integral_value()
 
 
@@ -234,8 +235,17 @@ def _reject_constant(name):
     raise ValueError(f"non-finite number {name}")
 
 
+class _WireFloat(float):
+    """A JSON number that remembers how it was written, so precision is judged before rounding."""
+
+    def __new__(cls, text):
+        value = super().__new__(cls, text)
+        value.wire = text
+        return value
+
+
 def _finite_float(text):
-    value = float(text)
+    value = _WireFloat(text)
     if not math.isfinite(value):
         raise ValueError(f"number out of range {text}")
     return value

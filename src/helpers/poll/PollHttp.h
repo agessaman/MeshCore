@@ -39,7 +39,7 @@ static inline int readHttpLine(ReadByte read_byte, char* line, size_t cap, size_
 }
 
 // Nonblocking writes yield when full and recheck cancellation and budget each time.
-// Returns 1, 0 for timeout, -2 for cancellation, or -1 for transport failure.
+// Returns 1, 0 for timeout, -1 for transport failure, or any other value ready() refused with.
 template <typename Ready, typename WriteSome, typename Wait>
 static inline int writeHttpBytes(const uint8_t* data, size_t len, Ready ready,
                                  WriteSome write_some, Wait wait) {
