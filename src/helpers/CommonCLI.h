@@ -40,6 +40,7 @@ public:
   float rx_delay_base = 0;
   float tx_delay_factor = 0;
   char guest_password[16];
+  char ro_password[16];
   float direct_tx_delay_factor = 0;
   uint32_t guard = 0;
   uint8_t sf = 0;
@@ -66,6 +67,7 @@ public:
   uint32_t gps_interval = 0; // in seconds
   uint32_t gps_period = 0; // periodic acquisition interval in seconds
   int32_t gps_fence = -1;   // GPS_GUARD fence in metres, 0 = off, -1 = build default
+  int32_t gps_first_fix = -1; // first-fix timeout in seconds, 0 = no limit, -1 = build default
   uint8_t gps_guard = 1;    // GPS_GUARD on/off
   uint8_t advert_loc_policy = 0;
   uint32_t discovery_mod_timestamp = 0;
@@ -77,7 +79,7 @@ public:
   uint8_t path_hash_mode = 0;   // which path mode to use when sending
   uint8_t loop_detect = 0;
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
-  uint8_t ota_channel = 0;      // OTA release channel selector: 0=native, 1=stable, 2=dev
+  uint8_t ota_channel = 0;      // OTA release channel selector: 0=native, 1=stable, 2=dev, 3=poll
   uint8_t extra_sf[4];
 
   // NOTE: observer settings (MQTT/WiFi/timezone/SNMP/alert) are not in NodePrefs.
@@ -171,6 +173,7 @@ private:
       def("int", _parent->gps_interval);   // interval in seconds
       def("period", _parent->gps_period);  // periodic acquisition interval in seconds
       def("adv_loc", _parent->advert_loc_policy);
+      def("ffix", _parent->gps_first_fix);
 #ifdef GPS_GUARD
       def("fence", _parent->gps_fence);
       def("guard", _parent->gps_guard);
@@ -182,6 +185,12 @@ private:
     void setGpsEnabled(bool enabled) override { _parent->gps_enabled = enabled; markDirty(); }
     uint32_t getGpsPeriod() const override { return _parent->gps_period; }
     void setGpsPeriod(uint32_t seconds) override { _parent->gps_period = seconds; markDirty(); }
+    bool getFirstFixTimeout(uint32_t& seconds) const override {
+      if (_parent->gps_first_fix < 0) return false;
+      seconds = (uint32_t)_parent->gps_first_fix;
+      return true;
+    }
+    void setFirstFixTimeout(uint32_t seconds) override { _parent->gps_first_fix = (int32_t)seconds; markDirty(); }
     bool getGuardFence(uint32_t& metres) const override {
       if (_parent->gps_fence < 0) return false;
       metres = (uint32_t)_parent->gps_fence;
@@ -246,13 +255,14 @@ protected:
     def("name", node_name, sizeof(node_name));
     def("pass", password, sizeof(password));
     def("guest", guest_password, sizeof(guest_password));
+    def("ro_pass", ro_password, sizeof(ro_password));
     def("owner", owner_info, sizeof(owner_info));
     def("adv_int", advert_interval);
     def("f_adv_int", flood_advert_interval);
     def("lat", node_lat);
     def("lon", node_lon);
     def("disc_mod", discovery_mod_timestamp);  // gates 'since'-filtered DISCOVER replies
-    def("ota_ch", ota_channel);   // OTA release channel: 0=native, 1=stable, 2=dev
+    def("ota_ch", ota_channel);   // OTA release channel: 0=native, 1=stable, 2=dev, 3=poll
     def("radio", radio);
     def("bridge", bridge);
     def("gps", gps);
@@ -267,6 +277,7 @@ public:
     node_name[0] = 0;
     password[0] = 0;
     guest_password[0] = 0;
+    ro_password[0] = 0;
     bridge_secret[0] = 0;
     owner_info[0] = 0;
   }

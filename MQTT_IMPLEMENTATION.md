@@ -114,6 +114,8 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 | `comchan` | `wss://obs.comchan.net:443/` | JWT | |
 | `virginiamesh` | `wss://mqtt.virginiamesh.com:8883` | none | |
 | `meshcore-analyzer-eu` | `wss://mqtt.meshcore-analyzer.eu:443` | JWT | |
+| `nodakmesh` | `wss://mqtt.nodakmesh.org:443` | JWT | |
+| `westmichmesh` | `wss://mqtt.westmichmesh.org:443` | JWT | |
 | `custom` | your broker | user/pass, or JWT when `mqttN.audience` is set | see [Custom Brokers](#custom-brokers) |
 | `none` | slot disabled | | |
 
@@ -140,8 +142,10 @@ heap TLS uses. Classic ESP32 builds leave it off.
 
 The companion observer firmware is a companion radio and an MQTT observer in one image:
 the MeshCore app connects over WiFi (TCP port 5000) while heard packets go to the
-configured brokers. Builds: `heltec_v4_companion_observer_wifi`,
-`Heltec_v3_companion_observer_wifi` and `Xiao_S3_WIO_companion_observer_wifi`. Status messages carry `"role": "companion"`.
+configured brokers. Builds: `heltec_v4_companion_observer_mqtt`,
+`heltec_v4_expansionkit_companion_observer_mqtt`, `Heltec_v3_companion_observer_mqtt`,
+`Xiao_S3_WIO_companion_observer_mqtt` and `Waveshare_S3_LR1121_companion_observer_mqtt`.
+Status messages carry `"role": "companion"`.
 
 **Configuring.** Observer commands (`set mqtt1.preset ...`, `set wifi.ssid ...`,
 `set wifi.pwd ...`, `set mqtt.iata ...`, `get mqtt.status`, ...) work from the USB
@@ -171,15 +175,22 @@ Packet forwarding is one setting both firmwares share (`repeat.disable` in
 Settings are only rewritten when something is changed, so a round trip with no changes
 on the companion side keeps every repeater setting.
 
-**Not on the companion observer yet:** neighbors publication, SNMP, OTA updates, the
+**OTA updates.** `ota check`, `ota update` and `ota branch prod|beta` work as on the
+repeater observer and only ever install companion observer builds. The update stops
+MQTT, flashes and reboots, so the app connection drops for about 30 seconds. The
+selected channel is saved in `/prefs.json` under the same key the repeater uses, so it
+carries over when reflashing between the two. The poll channel is not offered.
+
+**Not on the companion observer yet:** neighbors publication, SNMP, the
 web configuration portal, fault alerts and MQTT self-heal (`mqtt.selfheal` is refused;
 a value saved by the repeater stays in `/mqtt.json`).
 
 **Heltec V3 (no PSRAM):** two active broker slots, like the repeater observer, with
 150 contacts and a 32-message offline queue so the contact table, WiFi and TLS fit in
 internal RAM (about 50 KB free with both slots up and the app connected). PSRAM boards
-(V4, Xiao S3 WIO) keep the normal companion limits (350 contacts) and five active
-slots, with the companion's contact table in PSRAM.
+(V4, Xiao S3 WIO, Waveshare S3 LR1121) keep the normal companion limits (350 contacts)
+and five active slots (repeaters on PSRAM boards allow six), with the companion's
+contact table in PSRAM.
 
 ## CLI Commands
 
@@ -368,10 +379,13 @@ Observer builds update themselves from the release manifest on observer.gessaman
 | `ota branch` | Show the selected channel, the channel this build came from, and the manifest URL |
 | `ota branch prod` | Follow production (alias `stable`) |
 | `ota branch beta` | Follow beta (alias `dev`) |
+| `ota branch poll` | Follow the repeater polling channel on supported boards |
 | `ota branch default` | Follow the channel this build came from |
 | `start ota` | Serve a manual upload page (ElegantOTA) on the node's IP, or a `MeshCore-OTA` hotspot when offline. Stops after 15 minutes idle |
 | `start ota ap` | Always use the `MeshCore-OTA` hotspot, e.g. on networks with client isolation |
 | `stop ota` | Stop the manual upload page |
+
+Older builds need a normal update on their current channel to pick up `ota branch poll`.
 
 `ota branch` only saves the choice. Run `ota update` afterward to switch:
 

@@ -18,7 +18,6 @@
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
 #include "helpers/MQTTConnectionPolicy.h"
-#include "helpers/ObserverBuildDefaults.h"
 #include <atomic>
 
 #ifdef WITH_SNMP
@@ -78,7 +77,7 @@ class MeshSNMPAgent;  // Forward declaration
  * uplink packet data to multiple MQTT brokers for monitoring and analysis.
  *
  * Features:
- * - Up to 6 configurable MQTT connection slots (5 active with PSRAM, 2 without)
+ * - Up to 6 configurable MQTT connection slots (all 6 active with PSRAM, 2 without)
  * - Built-in presets for LetsMesh Analyzer (US/EU), MeshMapper, MeshRank, Waev, CascadiaMesh
  * - Custom broker support with username/password auth
  * - JWT authentication with Ed25519 device signing

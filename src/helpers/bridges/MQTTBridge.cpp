@@ -525,10 +525,13 @@ bool MQTTBridge::getSlotCounts(int* connected, int* enabled) {
 int MQTTBridge::getMaxActiveSlots() {
   // Each WSS/TLS connection needs ~40KB for mbedTLS buffers. Without PSRAM even
   // 3 concurrent connections would exhaust internal heap, so cap at 2 (less on
-  // builds that spend internal RAM elsewhere); with PSRAM cap at 5 (6
-  // configurable but 5 active max).
+  // builds that spend internal RAM elsewhere); with PSRAM all 6 slots may be
+  // active (25 h soak on a Heltec V4: ~97 KB free).
+#ifndef MQTT_PSRAM_MAX_ACTIVE_SLOTS
+#define MQTT_PSRAM_MAX_ACTIVE_SLOTS 6
+#endif
 #if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
-  return psramFound() ? 5 : MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM;
+  return psramFound() ? MQTT_PSRAM_MAX_ACTIVE_SLOTS : MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM;
 #else
   return MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM;
 #endif
@@ -2551,7 +2554,7 @@ static constexpr unsigned long kNetworkTransitionDisconnectMs = 2000;
 // only when it returns from whatever transport call it is in, up to
 // network_timeout_ms for a TLS connect. During teardown that is contained by
 // the bridge's StopUnproven timeout; during a transition nothing contains it,
-// so paying it serially for up to five slots would freeze the sole MQTT worker
+// so paying it serially for up to six slots would freeze the sole MQTT worker
 // far past the bound this path advertises, and would block the bridge's own
 // stop handshake behind it. A routine Wi-Fi flap must not cost that.
 //
