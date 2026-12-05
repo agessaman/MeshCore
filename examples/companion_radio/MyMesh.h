@@ -90,7 +90,7 @@ struct AdvertPath {
 
 class MyMesh : public BaseChatMesh, public DataStoreHost, public NodeDiagHost
 #ifdef WITH_MQTT_BRIDGE
-  , public MQTTBridgeHost
+  , public CompanionObserverHost
 #endif
 {
 public:
@@ -130,6 +130,17 @@ public:
   }
   bool isObserverForwarding() const override { return isClientRepeatActive(); }
   const char* getObserverRole() const override { return "companion"; }
+
+  // CompanionObserverHost
+  void saveObserverNodePrefs() override { savePrefs(); }
+  void drainObserverOutbound(uint32_t timeout_ms) override {
+    unsigned long start = millis();
+    while (hasOutbound() || _mgr->getOutboundCount(millis()) > 0) {
+      if (millis() - start >= timeout_ms) break;
+      mesh::Mesh::loop();   // base dispatcher only: RX + queued TX
+      delay(1);
+    }
+  }
 #endif
 
 protected:

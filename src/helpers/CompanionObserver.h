@@ -13,9 +13,18 @@
 
 class MQTTBridge;
 
+// Companion services the observer needs beyond MQTTBridgeHost.
+class CompanionObserverHost : public MQTTBridgeHost {
+public:
+  virtual void saveObserverNodePrefs() = 0;                  // persists ota_channel ("ota_ch")
+  virtual void drainObserverOutbound(uint32_t timeout_ms) = 0;  // flush queued TX before an OTA
+};
+
 class CompanionObserver : public ObserverCallbacks {
 public:
-  CompanionObserver(mesh::MainBoard& board, MQTTBridgeHost& host,
+  // ota_channel lives in the companion's /prefs.json under the repeater's key, so
+  // `ota branch` survives reflashing between the two roles.
+  CompanionObserver(mesh::MainBoard& board, CompanionObserverHost& host, uint8_t* ota_channel,
                     const char* firmware_version, const char* build_date);
 
   // Load /mqtt.json. When it has no WiFi SSID, adopt the companion's own WiFi
@@ -44,7 +53,9 @@ public:
 
   // ObserverCallbacks
   const char* getObserverNodeName() override { return _host.getObserverNodeName(); }
-  void saveNodePrefs() override { }   // ota_channel is not persisted on companions
+  void saveNodePrefs() override { _host.saveObserverNodePrefs(); }
+  bool beginDeferredOtaUpdate() override;
+  bool isDeferredOtaUpdatePending() override { return _bridge_ctl.otaPending(_ota_update_at); }
   bool saveObserverPrefs() override;
   const char* getFirmwareVer() override { return _firmware_version; }
   void restartBridge() override;
@@ -61,14 +72,19 @@ public:
   const BridgeIntent* getNodePrefs() const { return &_bridge_intent; }
   MQTTPrefs* getObserverPrefs() { return _config.prefs(); }
   void rebootForSelfHeal() { }   // unreachable: self-heal is compiled out
-  bool isOtaInProgress() { return false; }
+  bool isOtaInProgress();
+  void drainOutbound(uint32_t timeout_ms) { _host.drainObserverOutbound(timeout_ms); }
+  bool flashFromManifest(char* reply);
+  void otaAlert(const char* msg) { (void)msg; }   // no mesh alert channel on companions
 
 private:
   mesh::MainBoard& _board;
-  MQTTBridgeHost& _host;
+  CompanionObserverHost& _host;
   const char* _firmware_version;
   const char* _build_date;
-  uint8_t _ota_channel = 0;
+  uint8_t* _ota_channel;
+  unsigned long _ota_update_at = 0;   // deferred `ota update` fire time (0 = none)
+  uint8_t _ota_update_channel = 0;    // channel `ota update` checked; `ota branch` cannot retarget it
   ObserverConfig _config;
   FILESYSTEM* _fs = nullptr;
   MQTTBridge* _bridge = nullptr;

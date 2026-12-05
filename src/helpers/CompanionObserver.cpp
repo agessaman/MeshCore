@@ -7,12 +7,13 @@
 #include "MQTTPrefsAtomicStore.h"
 #include "NetworkHostname.h"
 #include "NetworkLink.h"
+#include "OtaChannel.h"
 #include "TxtDataHelpers.h"
 
-CompanionObserver::CompanionObserver(mesh::MainBoard& board, MQTTBridgeHost& host,
+CompanionObserver::CompanionObserver(mesh::MainBoard& board, CompanionObserverHost& host, uint8_t* ota_channel,
                                      const char* firmware_version, const char* build_date)
     : _board(board), _host(host), _firmware_version(firmware_version), _build_date(build_date),
-      _config(&board, this, &_ota_channel) { }
+      _ota_channel(ota_channel), _config(&board, this, ota_channel) { }
 
 void CompanionObserver::loadPrefs(FILESYSTEM* fs, const char* import_ssid, const char* import_pwd) {
   _fs = fs;
@@ -81,6 +82,29 @@ void CompanionObserver::prepareBridgeStart(MQTTBridge* b, bool restart) {
 
 void CompanionObserver::loop() {
   _bridge_ctl.poll(*this, _bridge);
+#ifdef OTA_MANIFEST_BASE
+  if (_ota_update_at && (long)(millis() - _ota_update_at) >= 0) {   // deferred `ota update`
+    _ota_update_at = 0;
+    // Strict: a stopped bridge whose last stop timed out also blocks the flash.
+    _bridge_ctl.runOta(*this, _bridge, true);
+  }
+#endif
+}
+
+// Flash from loop() in ~2.5 s so the CLI reply reaches the app or remote admin first.
+bool CompanionObserver::beginDeferredOtaUpdate() {
+  _ota_update_at = millis() + 2500;
+  if (_ota_update_at == 0) _ota_update_at = 1;   // 0 means "none"
+  _ota_update_channel = *_ota_channel;
+  return true;
+}
+
+bool CompanionObserver::isOtaInProgress() {
+  return _ota_update_at != 0 || _board.isOTAUpdateInProgress();
+}
+
+bool CompanionObserver::flashFromManifest(char* reply) {
+  return _board.otaFromManifest(ota_resolve_base(_ota_update_channel), _firmware_version, false, reply);
 }
 
 void CompanionObserver::onPacketRx(mesh::Packet* pkt) {
@@ -111,10 +135,6 @@ bool CompanionObserver::handleCommand(uint32_t sender_timestamp, const char* com
   }
   if (memcmp(command, "set ", 4) == 0) return _config.handleSetCmd(sender_timestamp, &command[4], reply);
   if (memcmp(command, "get ", 4) == 0) return _config.handleGetCmd(sender_timestamp, &command[4], reply);
-  if (memcmp(command, "ota", 3) == 0 && (command[3] == 0 || command[3] == ' ')) {
-    strcpy(reply, "Err - OTA not supported on companion observer");
-    return true;
-  }
   char buf[161];
   StrHelper::strncpy(buf, command, sizeof(buf));
   return _config.handleCommand(sender_timestamp, buf, reply);

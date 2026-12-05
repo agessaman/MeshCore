@@ -907,7 +907,7 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
     : BaseChatMesh(radio, *new ArduinoMillis(), rng, rtc, *new StaticPoolPacketManager(16), tables),
       _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _listener(NULL), _iter(0)
 #ifdef WITH_MQTT_BRIDGE
-      , _observer(board, *this, FIRMWARE_VERSION, FIRMWARE_BUILD_DATE)
+      , _observer(board, *this, &_prefs.ota_channel, FIRMWARE_VERSION, FIRMWARE_BUILD_DATE)
 #endif
 {
   _iter_started = false;

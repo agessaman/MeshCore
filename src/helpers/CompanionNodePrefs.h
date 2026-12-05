@@ -54,6 +54,9 @@ public:
   char default_scope_name[31];
   uint8_t default_scope_key[16];
   float tz_offset = 0;
+#ifdef WITH_MQTT_BRIDGE
+  uint8_t ota_channel = 0;   // observer OTA release channel: 0=native, 1=stable, 2=dev, 3=poll
+#endif
   float adc_multiplier = 0;   // battery ADC multiplier, 0 = board default
 #ifdef ENABLE_WIFI_INTERFACE
   #ifndef WIFI_SSID
@@ -287,6 +290,9 @@ protected:
     //def("f_adv_int", flood_advert_interval);
     def("lat", node_lat);
     def("lon", node_lon);
+#ifdef WITH_MQTT_BRIDGE
+    def("ota_ch", ota_channel);   // same key as the repeater observer
+#endif
     def("radio", radio);
     def("gps", gps);
     def("repeat", repeat);
