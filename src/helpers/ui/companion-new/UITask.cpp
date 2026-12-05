@@ -417,6 +417,9 @@ public:
           display.setTextSize(1);
           display.drawTextCentered(display.width() / 2, 32, tmp);
         #endif
+#ifdef WITH_MQTT_BRIDGE
+        int up = 0, configured = 0;
+#endif
         if (_task->hasConnection()) {
           display.setColor(UIColor::warning_txt);
           display.setTextSize(1);
@@ -424,6 +427,12 @@ public:
             display.drawTextCentered(display.width() / 2, 110, "< Connected >");
           else
             display.drawTextCentered(display.width() / 2, 43, "< Connected >");
+#ifdef WITH_MQTT_BRIDGE
+        } else if (!_node_prefs->ui_show_clock && _task->getUplinkStatus(up, configured)) {  // MQTT observer uplink
+          display.setTextSize(1);
+          snprintf(tmp, sizeof(tmp), "MQTT %d/%d up", up, configured);
+          display.drawTextCentered(display.width() / 2, 43, tmp);
+#endif
         } else if (_task->getBLEPin() != 0) { // BT pin
           display.setColor(UIColor::warning_txt);
           sprintf(tmp, "Pin:%lu", (unsigned long)_task->getBLEPin());

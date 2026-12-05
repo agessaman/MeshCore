@@ -121,6 +121,20 @@ public:
   BaseChatMesh* getMesh() const { return the_mesh; }
   uint32_t getBLEPin() const  { return _ble_pin; }
 
+#ifdef WITH_MQTT_BRIDGE
+  // MQTT observer uplink counts for the home screen, supplied by the firmware
+  typedef void (*UplinkStatusFn)(int& connected, int& configured);
+  void setUplinkStatus(UplinkStatusFn fn) { _uplink_status = fn; }
+  bool getUplinkStatus(int& connected, int& configured) const {
+    if (_uplink_status == NULL) return false;
+    _uplink_status(connected, configured);
+    return configured > 0;
+  }
+private:
+  UplinkStatusFn _uplink_status = NULL;
+public:
+#endif
+
   bool isBuzzerQuiet() { 
 #ifdef PIN_BUZZER
     return buzzer.isQuiet();
