@@ -69,7 +69,7 @@ class NetworkLink {
   virtual void lockSwitching() {}
   virtual void unlockSwitching() {}
 
-  virtual void noteResolveFailure() {}
+  virtual void noteResolveFailure(bool corroborates) { (void)corroborates; }
   virtual void noteNetworkProof() {}
 #ifdef TEST_LINK_STALL
   virtual bool testLinkStall() { return false; }

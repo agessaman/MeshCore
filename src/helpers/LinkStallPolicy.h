@@ -20,16 +20,20 @@ struct State {
   uint32_t recoveries = 0;
   uint8_t failures = 0;
   uint8_t backoff_step = 0;
+  bool corroborated = false;  // an NTP lookup failed too, not only a broker hostname
 };
 
-static inline void noteFailure(State& state, uint32_t now) {
+// Broker lookups alone never corroborate: a mistyped hostname fails on a healthy network.
+static inline void noteFailure(State& state, uint32_t now, bool corroborates = true) {
   if (state.failures == 0) state.first_failure_ms = now;
   if (state.failures < UINT8_MAX) ++state.failures;
+  if (corroborates) state.corroborated = true;
 }
 
 static inline void noteLinkUp(State& state) {
   state.failures = 0;
   state.first_failure_ms = 0;
+  state.corroborated = false;
 }
 
 static inline void noteProof(State& state) {
@@ -44,7 +48,8 @@ static inline uint32_t recoveryBackoffMs(const State& state) {
 
 static inline bool recoveryDue(const State& state, uint32_t now,
                                bool link_connected, bool switching_locked) {
-  return link_connected && !switching_locked && state.failures >= kMinFailures &&
+  return link_connected && !switching_locked && state.corroborated &&
+         state.failures >= kMinFailures &&
          (uint32_t)(now - state.first_failure_ms) >= kStallWindowMs &&
          (state.recoveries == 0 ||
           (uint32_t)(now - state.last_recovery_ms) >= recoveryBackoffMs(state));
