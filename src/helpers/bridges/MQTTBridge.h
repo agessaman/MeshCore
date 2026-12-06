@@ -18,6 +18,7 @@
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
 #include "helpers/MQTTConnectionPolicy.h"
+#include "helpers/NtpDiagPolicy.h"
 #include <atomic>
 
 #ifdef WITH_SNMP
@@ -280,6 +281,7 @@ private:
   WiFiUDP _ntp_udp;
   unsigned long _last_ntp_sync;
   bool _ntp_synced;
+  bool _ntp_validated_once;
   bool _ntp_sync_pending;  // Flag to trigger NTP sync from loop() instead of event handler
   bool _slots_setup_done;  // Deferred: slots set up after NTP sync
   int _max_active_slots;   // Runtime limit: 5 with PSRAM, 2 without
@@ -329,15 +331,7 @@ private:
   std::atomic<uint32_t> _ntp_diag_seq{0};           // odd while the snapshot is being written
   std::atomic<uint32_t> _ntp_diag_started_ms{0};    // when the running probe began
   std::atomic<uint32_t> _ntp_diag_completed_ms{0};  // when the snapshot was published
-  struct NtpDiagResult {
-    char     server[64];
-    bool     ok;
-    uint32_t epoch;  // server-reported UTC epoch when ok
-    // Why a probe failed, as a static literal ("DNS failed", "unsolicited
-    // reply", ...). Previously every failure looked alike, and a name that never
-    // resolved could be credited with another server's reply.
-    const char* why;
-  };
+  using NtpDiagResult = NtpDiagPolicy::NtpDiagResult;
   NtpDiagResult _ntp_diag_results[kMaxNtpServers];
   int _ntp_diag_count;
 #ifdef ESP_PLATFORM
@@ -898,7 +892,8 @@ public:
    *  mistyped hostname fails fast instead of blocking through the whole fallback list.
    *  Performs blocking NTP I/O and must only be called from the MQTT task (Core 0).
    *  Other tasks (e.g. the CLI on Core 1) must use requestForcedNtpSync() instead. */
-  bool syncTimeWithNTP(bool force = false, bool primary_only = false, int attempts_per_server = 2);
+  bool syncTimeWithNTP(bool force = false, bool primary_only = false,
+                       int attempts_per_server = 2, bool allow_step_back = false);
   /** Request a forced NTP sync from another task (e.g. CLI on Core 1). Marshals the
    *  work onto the MQTT task so all NTP I/O stays on Core 0, then blocks up to
    *  timeout_ms for the result. Returns true if the sync succeeded, false on failure,
