@@ -1939,12 +1939,9 @@ bool MQTTBridge::ensureSlotClient(int index) {
     noteSlotTaskStack(index);
 #ifdef ESP_PLATFORM
     if (error.error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+      // Connect failures are not proof: a cached or literal address times out on a dead link too.
       if (error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsCannotResolveHostname) {
-        _network->noteResolveFailure();
-      } else if (error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsFailedConnectToHost ||
-                 error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsConnectionTimeout) {
-        // These TCP errors are reported after address resolution.
-        _network->noteNetworkProof();
+        _network->noteResolveFailure(false);
       }
     }
 #endif
@@ -3902,6 +3899,8 @@ void MQTTBridge::checkConfigurationMismatch() {
 bool MQTTBridge::handleNetworkConnection(unsigned long now) {
   const NetworkMedium previous_medium = _network->medium();
   _network->updateWifiCredentials(_obs->wifi_ssid, _obs->wifi_password);
+  // A live broker session proves the path works; esp-mqtt drops it within a keepalive if it does not.
+  if (_cached_has_connected_slots) _network->noteNetworkProof();
   const NetworkTransition transition =
       _network->maintain((uint32_t)now, _obs->wifi_power_save);
   const NetworkMedium selected_medium = _network->medium();
@@ -5088,11 +5087,10 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
   // epoch, answered by the pool address left over from boot. Resolution goes
   // through the link so it follows whichever esp_netif is selected.
   if (!_network->resolveHost(server, expected_ip)) {
-    _network->noteResolveFailure();
+    _network->noteResolveFailure(true);
     if (why) *why = kNtpDnsFailedReason;
     return false;
   }
-  _network->noteNetworkProof();
   have_expected_ip = true;
   #endif
 

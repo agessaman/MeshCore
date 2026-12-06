@@ -342,9 +342,9 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     if (_stall_switch_locks > 0) --_stall_switch_locks;
   }
 
-  void noteResolveFailure() override {
+  void noteResolveFailure(bool corroborates) override {
     portENTER_CRITICAL(&_stall_mux);
-    if (_stall_has_ip) LinkStallPolicy::noteFailure(_stall, millis());
+    if (_stall_has_ip) LinkStallPolicy::noteFailure(_stall, millis(), corroborates);
     portEXIT_CRITICAL(&_stall_mux);
   }
 

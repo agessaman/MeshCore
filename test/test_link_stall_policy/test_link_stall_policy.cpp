@@ -117,6 +117,28 @@ TEST(LinkStallPolicy, FailureWindowSurvivesMillisWraparound) {
 
 }  // namespace
 
+TEST(LinkStallPolicy, BrokerLookupFailuresAloneNeverRecover) {
+  State state;
+  for (uint32_t i = 0; i < 20; ++i) noteFailure(state, i * kMinute, false);
+  EXPECT_FALSE(recoveryDue(state, 60 * kMinute, true, false));
+}
+
+TEST(LinkStallPolicy, OneNtpLookupFailureCorroboratesBrokerFailures) {
+  State state;
+  noteFailure(state, 0, false);
+  noteFailure(state, kMinute, false);
+  noteFailure(state, 2 * kMinute, true);
+  EXPECT_TRUE(recoveryDue(state, kWindow, true, false));
+}
+
+TEST(LinkStallPolicy, LinkUpClearsCorroboration) {
+  State state;
+  recordFailures(state, 0);
+  noteLinkUp(state);
+  for (uint32_t i = 0; i < 3; ++i) noteFailure(state, kMinute + i, false);
+  EXPECT_FALSE(recoveryDue(state, 30 * kMinute, true, false));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
