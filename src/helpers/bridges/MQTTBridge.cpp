@@ -2,6 +2,7 @@
 #include "MQTTErrorLabels.h"
 #include "../WifiPowerSavePolicy.h"
 #include "../MQTTConnectionPolicy.h"
+#include "../NtpSyncPolicy.h"
 #include "../NtpValidation.h"
 #include "../MQTTMessageBuilder.h"
 #include "../ObserverSelfHealRtc.h"
@@ -795,7 +796,8 @@ MQTTBridge::MQTTBridge(NodePrefs *prefs, MQTTPrefs *obs, mesh::PacketManager *mg
       _network(&activeNetworkLink()),
       _queue_count(0),
       _last_status_publish(0), _last_status_retry(0), _status_interval(300000),
-      _last_ntp_sync(0), _ntp_synced(false), _ntp_sync_pending(false), _slots_setup_done(false), _max_active_slots(RUNTIME_MQTT_SLOTS),
+      _last_ntp_sync(0), _ntp_synced(false), _ntp_validated_once(false),
+      _ntp_sync_pending(false), _slots_setup_done(false), _max_active_slots(RUNTIME_MQTT_SLOTS),
       _ntp_force_requested(false), _ntp_force_done(false), _ntp_force_result(false),
       _ntp_diag_count(0),
       // Default to UTC; setRules() will be called from syncTimeWithNTP when a
@@ -1682,7 +1684,8 @@ void MQTTBridge::mqttTaskLoop() {
     if (_ntp_force_requested) {
       _ntp_force_requested = false;
       // primary_only: validate just the server that was set, so a typo fails fast.
-      bool ok = syncTimeWithNTP(true, /*primary_only=*/true);
+      bool ok = syncTimeWithNTP(/*force=*/true, /*primary_only=*/true,
+                                /*attempts_per_server=*/2, /*allow_step_back=*/true);
       _ntp_force_result = ok;
       _ntp_force_done = true;  // set last so the waiter sees a consistent result
     }
@@ -5794,7 +5797,8 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
   return accepted;
 }
 
-bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per_server) {
+bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per_server,
+                                 bool allow_step_back) {
   if (!_network->isConnected()) {
     MQTT_DEBUG_PRINTLN("Cannot sync time - %s not connected", _network->mediumName());
     return false;
@@ -5824,32 +5828,25 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     fillNtpServerList(_obs, servers, server_count);
   }
 
-  bool ntp_ok = false;
-  unsigned long epochTime = 0;
   const uint32_t kMinValidEpoch = kNtpMinValidEpoch;
-  const char* ntp_server_used = nullptr;
-
-  const int kMaxNtpRetriesPerServer = attempts_per_server > 0 ? attempts_per_server : 1;
-  for (int s = 0; s < server_count && !ntp_ok; s++) {
-    const char* server = servers[s];
-
-    for (int attempt = 1; attempt <= kMaxNtpRetriesPerServer && !ntp_ok; attempt++) {
-      if (attempt > 1) {
-        MQTT_DEBUG_PRINTLN("NTP retry %d/%d on %s...", attempt, kMaxNtpRetriesPerServer, server);
-        delay(1000);
-      }
-      uint32_t probed_epoch = 0;
-      const char* why = nullptr;
-      if (probeNtpServer(server, kMinValidEpoch, &probed_epoch, &why)) {
-        epochTime = probed_epoch;
-        ntp_ok = true;
-        ntp_server_used = server;
-      } else {
+  const auto walk = NtpSyncPolicy::walkServers(
+      servers, server_count, attempts_per_server,
+      [this](const char* server, uint32_t* epoch) {
+        const char* why = nullptr;
+        if (probeNtpServer(server, kNtpMinValidEpoch, epoch, &why)) {
+          return NtpSyncPolicy::ProbeOutcome::Accepted;
+        }
         MQTT_DEBUG_PRINTLN("NTP: %s rejected (%s)", server, why ? why : "no reply");
-        if (why == kNtpDnsFailedReason) break;   // no send happened; try the next server
-      }
-    }
-  }
+        return why == kNtpDnsFailedReason ? NtpSyncPolicy::ProbeOutcome::DnsFailed
+                                         : NtpSyncPolicy::ProbeOutcome::Rejected;
+      },
+      [](const char* server, int attempt, int max_attempts) {
+        MQTT_DEBUG_PRINTLN("NTP retry %d/%d on %s...", attempt, max_attempts, server);
+        delay(1000);
+      });
+  bool ntp_ok = walk.ok;
+  unsigned long epochTime = walk.epoch;
+  const char* ntp_server_used = walk.ok ? servers[walk.server_index] : nullptr;
 
   // There is deliberately no SNTP fallback here any more.
   //
@@ -5896,6 +5893,18 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
   }
 
   if (ntp_ok) {
+    if (ntp_server_used != nullptr) {
+      const uint32_t current = _rtc ? _rtc->getCurrentTime() : (uint32_t)time(nullptr);
+      const auto step = NtpSyncPolicy::decideStep(
+          current, (uint32_t)epochTime, allow_step_back || !_ntp_validated_once);
+      if (step.clamped) {
+        MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
+            (unsigned long)current, epochTime, (unsigned long)step.applied);
+      }
+      epochTime = step.applied;
+      _ntp_validated_once = true;
+    }
+
     // Take ownership of the system clock here, before anything reads it. configTime()
     // only restarts SNTP and returns, and _rtc reaches settimeofday() on exactly one
     // path: AutoDiscoverRTCClock writes a detected DS3231/RV3028/PCF8563/RX8130CE chip

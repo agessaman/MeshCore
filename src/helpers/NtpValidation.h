@@ -109,7 +109,7 @@ static inline Result validate(const uint8_t* data, size_t len, bool source_match
       readU32(data + 28) != nonce.fraction) { r.reject = kOriginMismatch; return r; }
 
   const uint32_t transmit_seconds = readU32(data + 40);
-  if (transmit_seconds == 0) { r.reject = kZeroTransmit; return r; }
+  if (transmit_seconds == 0 && readU32(data + 44) == 0) { r.reject = kZeroTransmit; return r; }
 
   const uint32_t epoch = unixFromNtpSeconds(transmit_seconds);
   if (epoch < min_epoch) { r.reject = kEpochTooEarly; return r; }

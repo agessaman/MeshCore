@@ -133,8 +133,21 @@ TEST(NtpValidation, MissingTransmitTimestampIsRejected) {
   uint8_t pkt[48];
   makeReply(pkt);
   writeU32(pkt + 40, 0);
+  writeU32(pkt + 44, 0);
 
   EXPECT_EQ(kZeroTransmit, check(pkt, sizeof(pkt)).reject);
+}
+
+TEST(NtpValidation, NonzeroFractionAtEraRolloverIsAccepted) {
+  uint8_t pkt[48];
+  makeReply(pkt);
+  writeU32(pkt + 40, 0);
+  writeU32(pkt + 44, 1);
+
+  Result r = check(pkt, sizeof(pkt));
+
+  EXPECT_EQ(kAccepted, r.reject);
+  EXPECT_EQ(2085978496UL, r.epoch);
 }
 
 // The bridge's floor is the only defence against a stale or rolled-back clock,
