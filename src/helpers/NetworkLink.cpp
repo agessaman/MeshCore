@@ -2,6 +2,7 @@
 
 #if defined(ESP_PLATFORM)
 
+#include "LinkStallPolicy.h"
 #include "MQTTConnectionPolicy.h"
 #include "WifiPowerSavePolicy.h"
 #include "WifiTxPowerPolicy.h"
@@ -237,6 +238,42 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   std::mutex _tx_power_mutex;
   uint8_t _tx_power_stored = WifiTxPowerPolicy::kBoardDefault;
 
+  mutable portMUX_TYPE _stall_mux = portMUX_INITIALIZER_UNLOCKED;
+  LinkStallPolicy::State _stall;
+  bool _stall_has_ip = false;
+  bool _stall_reconnect_pending = false;
+  std::mutex _stall_switch_mutex;
+  uint8_t _stall_switch_locks = 0;
+
+  void setStallLinkState(bool has_ip) {
+    portENTER_CRITICAL(&_stall_mux);
+    if (has_ip != _stall_has_ip) LinkStallPolicy::noteLinkUp(_stall);
+    _stall_has_ip = has_ip;
+    portEXIT_CRITICAL(&_stall_mux);
+  }
+
+  bool startStallRecovery(uint32_t now_ms) {
+    std::lock_guard<std::mutex> lock(_stall_switch_mutex);
+    const bool connected = isConnected();
+    portENTER_CRITICAL(&_stall_mux);
+    const uint32_t now = millis();
+    const bool due = LinkStallPolicy::recoveryDue(
+        _stall, now, connected && _stall_has_ip, _stall_switch_locks != 0);
+    const auto previous = _stall;
+    if (due) LinkStallPolicy::noteRecovery(_stall, now);
+    const uint32_t backoff = LinkStallPolicy::recoveryBackoffMs(_stall);
+    portEXIT_CRITICAL(&_stall_mux);
+
+    if (!due) return false;
+    _stall_reconnect_pending = WiFi.disconnect();
+    _last_reconnect_attempt = now_ms;
+    NETWORK_DEBUG_PRINTLN("WiFi stall recovery: failures=%u window=%lus next=%lus",
+                          (unsigned)previous.failures,
+                          (unsigned long)((uint32_t)(now - previous.first_failure_ms) / 1000),
+                          (unsigned long)(backoff / 1000));
+    return _stall_reconnect_pending;
+  }
+
 #ifdef MQTT_WIFI_TX_POWER
   static constexpr int32_t kBuildTxPowerQdbm = (int32_t)MQTT_WIFI_TX_POWER;
 #else
@@ -294,6 +331,41 @@ class WiFiNetworkLink final : public NetworkLinkBase {
  public:
   const char* mediumName() const override { return "wifi"; }
   NetworkMedium medium() const override { return NetworkMedium::WiFi; }
+
+  void lockSwitching() override {
+    std::lock_guard<std::mutex> lock(_stall_switch_mutex);
+    if (_stall_switch_locks < UINT8_MAX) ++_stall_switch_locks;
+  }
+
+  void unlockSwitching() override {
+    std::lock_guard<std::mutex> lock(_stall_switch_mutex);
+    if (_stall_switch_locks > 0) --_stall_switch_locks;
+  }
+
+  void noteResolveFailure() override {
+    portENTER_CRITICAL(&_stall_mux);
+    if (_stall_has_ip) LinkStallPolicy::noteFailure(_stall, millis());
+    portEXIT_CRITICAL(&_stall_mux);
+  }
+
+  void noteNetworkProof() override {
+    portENTER_CRITICAL(&_stall_mux);
+    if (_stall_has_ip) LinkStallPolicy::noteProof(_stall);
+    portEXIT_CRITICAL(&_stall_mux);
+  }
+
+#ifdef TEST_LINK_STALL
+  bool testLinkStall() override {
+    if (!isConnected()) return false;
+    return esp_netif_tcpip_exec([](void*) -> esp_err_t {
+      ip_addr_t blackhole;
+      IP_ADDR4(&blackhole, 192, 0, 2, 1);
+      dns_setserver(0, &blackhole);
+      for (int i = 1; i < DNS_MAX_SERVERS; ++i) dns_setserver(i, IP_ADDR_ANY);
+      return ESP_OK;
+    }, nullptr) == ESP_OK;
+  }
+#endif
 
   int8_t setWifiTxPower(uint8_t stored) override {
     std::lock_guard<std::mutex> lock(_tx_power_mutex);
@@ -359,9 +431,11 @@ class WiFiNetworkLink final : public NetworkLinkBase {
           // sampling misses a quick auto-reconnect, and association may
           // reset the cap. GOT_IP repeats it in case CONNECTED raced it.
           case ARDUINO_EVENT_WIFI_STA_CONNECTED:
+            setStallLinkState(false);
             applyTxPower();
             break;
           case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+            setStallLinkState(true);
             applyTxPower();
             NETWORK_DEBUG_PRINTLN("WiFi connected: %s (AP %s, ch %d, %d dBm)",
                 IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str(),
@@ -371,7 +445,11 @@ class WiFiNetworkLink final : public NetworkLinkBase {
             _prompt_reconnect_pending.store(false, std::memory_order_relaxed);
             _prompt_reconnect_used.store(false, std::memory_order_relaxed);
             break;
+          case ARDUINO_EVENT_WIFI_STA_LOST_IP:
+            setStallLinkState(false);
+            break;
           case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+            setStallLinkState(false);
             noteDisconnected(millis(), info.wifi_sta_disconnected.reason);
             NETWORK_DEBUG_PRINTLN("WiFi disconnected: reason %d",
                                   info.wifi_sta_disconnected.reason);
@@ -392,6 +470,7 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     if (!isConnected()) {
       WiFi.begin(_ssid, _password);
     } else {
+      setStallLinkState(true);
       noteConnected(millis());
     }
     return true;
@@ -429,9 +508,29 @@ class WiFiNetworkLink final : public NetworkLinkBase {
       }
     }
 
+    if (_stall_reconnect_pending && connected &&
+        (uint32_t)(now_ms - _last_reconnect_attempt) >=
+            MQTTConnectionPolicy::kWifiPromptReconnectDelayMs) {
+      _stall_reconnect_pending = false;
+    }
+    if (_stall_reconnect_pending) {
+      if (connected) return NetworkTransition::None;
+      // Let the bridge see the down edge before starting the new association.
+      if (!_last_connected) {
+        _stall_reconnect_pending = false;
+        _last_reconnect_attempt = now_ms;
+        if (_ssid[0] != '\0') WiFi.begin(_ssid, _password);
+        return NetworkTransition::None;
+      }
+    } else if (connected && _last_connected && _ssid[0] != '\0' &&
+               startStallRecovery(now_ms)) {
+      return NetworkTransition::None;
+    }
+
     // Report the up edge at once: a poll-delayed one lands mid slot startup and stalls the next slot.
     const bool up_edge = connected && !_last_connected;
-    if (!up_edge && (uint32_t)(now_ms - _last_status_check) <= 10000) {
+    if (!up_edge && !_stall_reconnect_pending &&
+        (uint32_t)(now_ms - _last_status_check) <= 10000) {
       if (connected && outage().down) noteConnected(now_ms);
       return NetworkTransition::None;
     }
@@ -477,11 +576,21 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     return WiFi.hostByName(hostname, address);
   }
   void formatDiagnostics(char* reply, size_t reply_size) const override {
+    portENTER_CRITICAL(&_stall_mux);
+    const uint32_t recoveries = _stall.recoveries;
+    const uint32_t last_recovery = _stall.last_recovery_ms;
+    portEXIT_CRITICAL(&_stall_mux);
+
+    char age[18] = {};
+    if (recoveries != 0) {
+      snprintf(age, sizeof(age), "/%lus ago",
+               (unsigned long)((uint32_t)(millis() - last_recovery) / 1000));
+    }
     snprintf(reply, reply_size,
              "> why:ethernet-not-enabled selected:wifi\n"
-             "wifi:state:%s ip:%s",
+             "wifi:state:%s ip:%s stall:%lu%s",
              statusName(),
-             localIP().toString().c_str());
+             localIP().toString().c_str(), (unsigned long)recoveries, age);
   }
   void formatDns(char* reply, size_t reply_size) const override {
     formatDnsFor(reply, reply_size, WiFi.gatewayIP());

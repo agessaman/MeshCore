@@ -1773,6 +1773,13 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
 
 bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
+#if defined(ESP_PLATFORM) && defined(TEST_LINK_STALL)
+  if (sender_timestamp == 0 && strcmp(command, "test link.stall") == 0) {
+    strcpy(reply, activeNetworkLink().testLinkStall()
+                    ? "OK - DNS set to 192.0.2.1" : "ERR: Wi-Fi DNS test unavailable");
+    return true;
+  }
+#endif
   if (memcmp(command, "clear crash", 11) == 0) {
     strcpy(reply, CrashReport::clear() ? "OK - crash dump cleared" : "ERR: crash dump erase failed");
     return true;
