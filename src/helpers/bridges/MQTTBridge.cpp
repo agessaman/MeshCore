@@ -5822,6 +5822,7 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     fillNtpServerList(_obs, servers, server_count);
   }
 
+  // No lwIP SNTP fallback: the prebuilt SDK has SNTP_CHECK_RESPONSE=0, so it skips source and origin checks.
   struct ClockPort {
     mesh::RTCClock* rtc;
 
@@ -5829,13 +5830,14 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     uint32_t rtcNow() const { return rtc->getCurrentTime(); }
     unsigned long systemNow() const { return (unsigned long)time(nullptr); }
 
+    // JWT iat reads libc, and an RTC chip build never writes libc, so set it here.
     void setSystem(unsigned long epoch) const {
       struct timeval accepted;
       accepted.tv_sec = (time_t)epoch;
       accepted.tv_usec = 0;
       settimeofday(&accepted, nullptr);
 
-      // Keep libc in UTC without starting SNTP.
+      // UTC without configTime(), which would start an unvalidated SNTP poller.
       setenv("TZ", "UTC0", 1);
       tzset();
     }
