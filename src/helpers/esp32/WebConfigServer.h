@@ -210,7 +210,9 @@ private:
   void createServer();
   void registerRoutes();
   typedef void (WebConfigServer::*RequestHandler)(AsyncWebServerRequest*);
-  static void dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler);
+  // locked=false only for handlers that touch no _mux-guarded state.
+  static void dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler,
+                              bool locked = true);
   void attachRoutes();
   void detachRoutes();
   uint32_t handlerRefCount() const;

@@ -80,11 +80,10 @@ class ObserverConfig {
   // a rollback. Latched for the boot: the artifact left behind also makes every
   // later transaction fail to begin, so the condition cannot clear itself.
   bool _observer_save_indeterminate = false;
-  // Size and FNV-1a of /mqtt.json as last committed or cleanly loaded this
-  // boot, so a save that would write identical bytes can be skipped.
+  // SHA-256 of /mqtt.json as last committed or cleanly loaded this boot, so a
+  // save that would write identical bytes can be skipped.
   bool _committed_valid = false;
-  size_t _committed_size = 0;
-  uint32_t _committed_crc = 0;
+  uint8_t _committed_digest[32] = {};
 
   bool persistObserverPrefs(char* reply);
 

@@ -10,6 +10,7 @@
 #include "MQTTPrefsCodec.h"
 #include "MQTTPrefsRecovery.h"
 #include "MQTTPrefsSerializer.h"
+#include <SHA256.h>
 #include <new>
 #endif
 
@@ -383,9 +384,6 @@ public:
     return true;
   }
 
-  // Size and FNV-1a of the image finish() verified on flash.
-  size_t bytesWritten() const { return _bytes_written; }
-  uint32_t imageCrc() const { return _expected_crc; }
 
   // Undo a commit that failed midway. Without this, a failed publish can leave
   // the old primary parked in .bak and the verified temp still holding the new
@@ -466,7 +464,7 @@ public:
   static const size_t kChunkSize = 1024;
 
   explicit MQTTPrefsStoreStream(MQTTPrefsJsonFileStore* store)
-      : _store(store), _buf(new (std::nothrow) uint8_t[kChunkSize]) {}
+      : _store(store), _buf(new (std::nothrow) uint8_t[kChunkSize]) { _sha.reset(); }
   ~MQTTPrefsStoreStream() { delete[] _buf; }
   MQTTPrefsStoreStream(const MQTTPrefsStoreStream&) = delete;
   MQTTPrefsStoreStream& operator=(const MQTTPrefsStoreStream&) = delete;
@@ -496,45 +494,48 @@ public:
   int read() override { return -1; }
   int peek() override { return -1; }
   bool ok() const { return _ok; }
+  // SHA-256 of every byte accepted so far; call after drain().
+  void digest(uint8_t out[32]) { _sha.finalize(out, 32); }
 
 private:
   size_t writeThrough(const uint8_t* buffer, size_t size) {
     const size_t written = _store->write(buffer, size);
+    _sha.update(buffer, written);
     if (written != size) _ok = false;
     return written;
   }
 
+  SHA256 _sha;
   MQTTPrefsJsonFileStore* _store;
   uint8_t* _buf;
   size_t _len = 0;
   bool _ok = true;
 };
 
-// Size and FNV-1a of a serialized image, computed without touching flash.
+// SHA-256 of a serialized image, computed without touching flash.
 class MQTTPrefsHashStream : public Stream {
 public:
+  MQTTPrefsHashStream() { _sha.reset(); }
   size_t write(uint8_t byte) override { return write(&byte, 1); }
   size_t write(const uint8_t* buffer, size_t size) override {
-    for (size_t i = 0; i < size; ++i) _crc = (_crc ^ buffer[i]) * MQTT_JSON_FNV1A_PRIME;
-    _size += size;
+    _sha.update(buffer, size);
     return size;
   }
   int available() override { return 0; }
   int read() override { return -1; }
   int peek() override { return -1; }
-  size_t size() const { return _size; }
-  uint32_t crc() const { return _crc; }
+  void digest(uint8_t out[32]) { _sha.finalize(out, 32); }
 
 private:
-  size_t _size = 0;
-  uint32_t _crc = MQTT_JSON_FNV1A_OFFSET_BASIS;
+  SHA256 _sha;
 };
 
-// Size and FNV-1a of a file on flash; false if it cannot be read completely.
-static bool mqttJsonFileFingerprint(FILESYSTEM* fs, const char* path, size_t* size, uint32_t* crc) {
+// SHA-256 of a file on flash; false if it cannot be read completely.
+static bool mqttJsonFileFingerprint(FILESYSTEM* fs, const char* path, uint8_t digest[32]) {
   File file = openMqttPrefsRead(fs, path);
   if (!file) return false;
-  uint32_t h = MQTT_JSON_FNV1A_OFFSET_BASIS;
+  SHA256 sha;
+  sha.reset();
   size_t total = 0;
   uint8_t buf[64];
   bool read_failed = false;
@@ -544,14 +545,13 @@ static bool mqttJsonFileFingerprint(FILESYSTEM* fs, const char* path, size_t* si
       read_failed = count < 0;
       break;
     }
-    for (int i = 0; i < count; ++i) h = (h ^ buf[i]) * MQTT_JSON_FNV1A_PRIME;
+    sha.update(buf, static_cast<size_t>(count));
     total += static_cast<size_t>(count);
   }
   const bool complete = !read_failed && total == file.size();
   file.close();
   if (!complete) return false;
-  *size = total;
-  *crc = h;
+  sha.finalize(digest, 32);
   return true;
 }
 
@@ -598,7 +598,7 @@ void ObserverConfig::loadMQTTPrefs(
     if (jsonPrefsLoaded(json_result)) {
       _legacy_tail.valid = false;
       if (json_result == JsonPrefsLoadResult::Loaded) {
-        _committed_valid = mqttJsonFileFingerprint(fs, "/mqtt.json", &_committed_size, &_committed_crc);
+        _committed_valid = mqttJsonFileFingerprint(fs, "/mqtt.json", _committed_digest);
       }
       if (json_result == JsonPrefsLoadResult::LoadedWithRepairs) {
         MESH_DEBUG_PRINTLN("MQTT: repaired out-of-range values in /mqtt.json");
@@ -846,11 +846,15 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
   // A setter that stores the value already on flash would rewrite an identical
   // file; on SPIFFS that costs seconds. Compare the serialized bytes with the
   // last image committed or loaded this boot, not the RAM before the command:
-  // some callers change these prefs in RAM without saving them.
+  // some callers change these prefs in RAM without saving them. The file must
+  // still be there: `rm` or a format can remove it behind our back.
   if (_committed_valid && !_observer_save_indeterminate) {
     MQTTPrefsHashStream hash;
-    if (serializer.saveSerial(hash) && hash.size() == _committed_size &&
-        hash.crc() == _committed_crc) {
+    uint8_t digest[32];
+    const bool serialized = serializer.saveSerial(hash);
+    hash.digest(digest);
+    if (serialized && memcmp(digest, _committed_digest, sizeof(digest)) == 0 &&
+        fs->exists("/mqtt.json")) {
       return true;
     }
   }
@@ -859,13 +863,16 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
 
   MQTTPrefsJsonFileStore store(fs);
   bool verify_oom = false;
+  uint8_t written_digest[32] = {};
   const MQTTPrefsAtomicStore::VerifiedImageResult result =
       MQTTPrefsAtomicStore::writeVerifiedImage(
           store,
           [&]() -> bool {
             MQTTPrefsStoreStream stream(&store);
             const bool serialized = serializer.saveSerial(stream);
-            return stream.drain() && serialized && stream.ok();
+            const bool drained = stream.drain();
+            stream.digest(written_digest);
+            return drained && serialized && stream.ok();
           },
           [&]() -> bool {
             MQTTPrefs* verify = new (std::nothrow) MQTTPrefs;
@@ -889,8 +896,8 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
 
   switch (result) {
     case MQTTPrefsAtomicStore::VerifiedImageResult::Committed:
-      _committed_size = store.bytesWritten();
-      _committed_crc = store.imageCrc();
+      // finish() verified the bytes on flash against what was written.
+      memcpy(_committed_digest, written_digest, sizeof(_committed_digest));
       _committed_valid = true;
       return true;
     case MQTTPrefsAtomicStore::VerifiedImageResult::BeginFailed:
