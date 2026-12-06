@@ -4,18 +4,29 @@
 
 namespace NtpSyncPolicy {
 
+// Routine backward steps up to this are drift and are applied in full.
 static const uint32_t kMaxRoutineStepBackSec = 5;
+// Above this a backward offset means a misset clock, and the full step is applied.
+static const uint32_t kMaxSlewStepBackSec = 60;
 
 struct StepDecision {
   uint32_t applied;
   bool clamped;
 };
 
+// The first validated reply since boot and a CLI-forced sync may step back in full.
+static inline bool allowFullStepBack(bool forced, bool validated_once) {
+  return forced || !validated_once;
+}
+
+// Backward offsets between the two limits move back kMaxRoutineStepBackSec per sync.
 static inline StepDecision decideStep(uint32_t current, uint32_t proposed,
                                       bool allow_full_step_back) {
-  if (!allow_full_step_back && current > proposed &&
-      current - proposed > kMaxRoutineStepBackSec) {
-    return {current - kMaxRoutineStepBackSec, true};
+  if (!allow_full_step_back && current > proposed) {
+    const uint32_t back = current - proposed;
+    if (back > kMaxRoutineStepBackSec && back <= kMaxSlewStepBackSec) {
+      return {current - kMaxRoutineStepBackSec, true};
+    }
   }
   return {proposed, false};
 }
