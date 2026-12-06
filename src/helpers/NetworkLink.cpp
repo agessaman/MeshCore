@@ -595,7 +595,7 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   void formatDns(char* reply, size_t reply_size) const override {
     formatDnsFor(reply, reply_size, WiFi.gatewayIP());
   }
-  IPAddress gatewayIP() const { return WiFi.gatewayIP(); }
+  IPAddress gatewayIP() const override { return WiFi.gatewayIP(); }
 };
 
 #if defined(NETWORK_PREFER_ETHERNET)
@@ -746,7 +746,7 @@ class EthernetNetworkLink final : public NetworkLinkBase {
   void formatDns(char* reply, size_t reply_size) const override {
     formatDnsFor(reply, reply_size, CH390.gatewayIP());
   }
-  IPAddress gatewayIP() const { return CH390.gatewayIP(); }
+  IPAddress gatewayIP() const override { return CH390.gatewayIP(); }
 
   EventState eventState() const {
     return static_cast<EventState>(
@@ -1164,6 +1164,10 @@ class AutomaticNetworkLink final : public NetworkLink {
     return selected == NetworkMedium::None ? IPAddress()
                                            : selectedInterface(selected).localIP();
   }
+  IPAddress gatewayIP() const override {
+    const NetworkMedium selected = _selected.load(std::memory_order_acquire);
+    return gatewayIP(selected);
+  }
   int rssi() const override {
     const NetworkMedium selected = _selected.load(std::memory_order_acquire);
     return selected == NetworkMedium::None ? INT_MIN
@@ -1219,6 +1223,10 @@ class AutomaticNetworkLink final : public NetworkLink {
              wifiConfigured() ? "yes" : "no", wifi_started ? "yes" : "no",
              (wifi_started && _wifi.isConnected()) ? "up" : "down");
   }
+  IPAddress gatewayIP(NetworkMedium selected) const {
+    return selected == NetworkMedium::None ? IPAddress()
+                                           : selectedInterface(selected).gatewayIP();
+  }
   void formatDns(char* reply, size_t reply_size) const override {
     const NetworkMedium selected = _selected.load(std::memory_order_acquire);
     char current[64];
@@ -1227,9 +1235,7 @@ class AutomaticNetworkLink final : public NetworkLink {
     formatCurrentDnsServers(current, sizeof(current));
     _ethernet.formatLeaseDns(eth_lease, sizeof(eth_lease));
     _wifi.formatLeaseDns(wifi_lease, sizeof(wifi_lease));
-    const IPAddress gateway = selected == NetworkMedium::Ethernet ? _ethernet.gatewayIP()
-                            : selected == NetworkMedium::WiFi     ? _wifi.gatewayIP()
-                                                                  : IPAddress();
+    const IPAddress gateway = gatewayIP(selected);
     snprintf(reply, reply_size,
              "> dns:%s selected:%s gw:%s\neth-lease:%s wifi-lease:%s",
              current, NetworkPolicy::mediumName(selected),

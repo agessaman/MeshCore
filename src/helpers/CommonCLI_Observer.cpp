@@ -23,6 +23,7 @@
 #include <climits>
 #include <new>
 #ifdef ESP_PLATFORM
+#include "LinkPing.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_wifi.h>
@@ -1607,6 +1608,10 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
     activeNetworkLink().formatDiagnostics(reply, 160);
   } else if (strcmp(config, "link.dns") == 0) {
     activeNetworkLink().formatDns(reply, 160);
+#ifdef ESP_PLATFORM
+  } else if (strcmp(config, "link.ping") == 0) {
+    LinkPing::formatStatus(reply, 160);
+#endif
   } else if (memcmp(config, "link.status", 11) == 0 ||
              memcmp(config, "wifi.status", 11) == 0) {
     NetworkLink& network = activeNetworkLink();
@@ -1773,6 +1778,12 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
 
 bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
+#ifdef ESP_PLATFORM
+  if (strncmp(command, "ping", 4) == 0 && (command[4] == '\0' || command[4] == ' ')) {
+    LinkPing::start(command + 4, reply, 160);
+    return true;
+  }
+#endif
 #if defined(ESP_PLATFORM) && defined(TEST_LINK_STALL)
   if (sender_timestamp == 0 && strcmp(command, "test link.stall") == 0) {
     strcpy(reply, activeNetworkLink().testLinkStall()
