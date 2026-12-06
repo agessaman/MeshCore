@@ -606,16 +606,32 @@ function shortVer(){
   return st.build?s+" ("+st.build+")":s;
 }
 
+// While a save holds the node's config lock it answers 503 with Retry-After
+// (no other 503 carries that header). The request never ran, so resend it,
+// POSTs included, without spending the caller's own retry budget.
+var API_BUSY_WAIT_MS=60000;
 function api(path,opts){
   opts=opts||{};
-  if(!opts.cache)opts.cache="no-store"; // iOS caches plain-HTTP API GETs across sessions
-  if(opts.timeout&&window.AbortController){
-    // The CNA sheet can leave a fetch hanging forever on a dead connection;
-    // abort so the caller's retry loop keeps moving.
-    var ctl=new AbortController();opts.signal=ctl.signal;
-    setTimeout(function(){ctl.abort()},opts.timeout);
+  var busyUntil=Date.now()+API_BUSY_WAIT_MS;
+  function attempt(){
+    var o={};for(var k in opts)o[k]=opts[k];
+    if(!o.cache)o.cache="no-store"; // iOS caches plain-HTTP API GETs across sessions
+    if(o.timeout&&window.AbortController){
+      // The CNA sheet can leave a fetch hanging forever on a dead connection;
+      // abort so the caller's retry loop keeps moving.
+      var ctl=new AbortController();o.signal=ctl.signal;
+      setTimeout(function(){ctl.abort()},o.timeout);
+    }
+    return fetch(path,o).then(function(r){
+      if(r.status===503&&r.headers.get("Retry-After")&&Date.now()<busyUntil){
+        return new Promise(function(res){setTimeout(res,1000)}).then(attempt);
+      }
+      return apiReply(r);
+    });
   }
-  return fetch(path,opts).then(function(r){
+  return attempt();
+}
+function apiReply(r){
     if(r.status===401){showLogin();throw new Error("auth")}
     // An error response need not carry JSON — a bare 404 from handleNotFound
     // has an empty body. Letting the parse failure escape would strip the HTTP
@@ -632,7 +648,6 @@ function api(path,opts){
       }
       return j;
     });
-  });
 }
 function post(path,body){return api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
 // Random per-save batch id so a lost/stale/concurrent result can't be mistaken

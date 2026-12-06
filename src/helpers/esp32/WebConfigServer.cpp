@@ -189,12 +189,18 @@ static bool fixedTimeEquals(const char* a, const char* b, size_t max_len) {
   return diff == 0;
 }
 
-// RAII lock; tolerates a null mutex (allocation failure) by not locking.
+// RAII lock on the recursive _mux; tolerates a null mutex (allocation failure)
+// by not locking. Nests inside the lock dispatchRequest() already holds.
 struct WCLock {
   SemaphoreHandle_t h;
-  explicit WCLock(SemaphoreHandle_t s) : h(s) { if (h) xSemaphoreTake(h, portMAX_DELAY); }
-  ~WCLock() { if (h) xSemaphoreGive(h); }
+  explicit WCLock(SemaphoreHandle_t s) : h(s) { if (h) xSemaphoreTakeRecursive(h, portMAX_DELAY); }
+  ~WCLock() { if (h) xSemaphoreGiveRecursive(h); }
 };
+
+// How long a request on async_tcp waits for _mux. The loop task holds it across
+// a whole config command, and a prefs save can take seconds; async_tcp is on the
+// task watchdog, so it answers "busy" instead of blocking past it.
+static const uint32_t kRequestLockWaitMs = 250;
 
 WebConfigServer* WebConfigServer::_active = NULL;
 AsyncWebServer* WebConfigServer::_host = NULL;
@@ -221,7 +227,7 @@ WebConfigServer::WebConfigServer(NodePrefs* prefs, MQTTPrefs* obs, Callbacks* ca
                                  const char* role, const char* board_name)
     : _prefs(prefs), _obs(obs), _cb(callbacks), _pub_key(pub_key),
       _fw_ver(fw_ver), _build_date(build_date), _role(role), _board_name(board_name) {
-  _mux = xSemaphoreCreateMutex();
+  _mux = xSemaphoreCreateRecursiveMutex();
 }
 
 WebConfigServer::~WebConfigServer() {
@@ -574,8 +580,6 @@ void WebConfigServer::drainBatch(uint32_t now) {
     return;  // let the WiFi task breathe between flash writes
   }
   if (_batch_next < _batch_count) {
-    BatchEntry& e = _batch[_batch_next++];
-    e.reply[0] = 0;
     uint32_t t0 = millis();
     // Hold _mux across the setter: it mutates the same _prefs/_obs strings that
     // handleConfigGet() serializes on the async_tcp task, so without the lock
@@ -584,6 +588,10 @@ void WebConfigServer::drainBatch(uint32_t now) {
     // WiFi regardless, so a concurrent GET waiting on it costs nothing extra.
     {
       WCLock lock(_mux);
+      // Claim the entry under the lock: result readers serve every entry below
+      // _batch_next, so the index must not advance before its reply is filled.
+      BatchEntry& e = _batch[_batch_next];
+      e.reply[0] = 0;
       // A CLI `reboot` is answered here rather than executed: Board::reboot()
       // does not return, so running it would take the node down before the
       // operator could read whether the preceding commands succeeded. The
@@ -618,6 +626,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
         _batch_all_ok = WebConfigBatch::nextAllOk(
             _batch_all_ok, WebConfigBatch::cliWriteSucceeded(e.reply));
       }
+      _batch_next++;
     }
     _batch_last_cmd = millis();
     // Config entries are named by their (non-secret) key. A CLI command is
@@ -629,7 +638,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
                     (unsigned long)(_batch_last_cmd - t0));
     } else {
       Serial.printf("WC: cmd %d/%d '%s' took %lums\n", (int)_batch_next, (int)_batch_count,
-                    e.key, (unsigned long)(_batch_last_cmd - t0));
+                    _batch[_batch_next - 1].key, (unsigned long)(_batch_last_cmd - t0));
     }
     if (!WebConfigBatch::drainFinished(_batch_next, _batch_count)) {
       return;  // more commands next tick
@@ -692,7 +701,8 @@ uint32_t WebConfigServer::handlerRefCount() const {
   return refs;
 }
 
-void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler) {
+void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler handler,
+                                      bool locked) {
   wcLogReq(req);
   WebConfigServer* target = NULL;
   portENTER_CRITICAL(&s_wc_route_mux);
@@ -707,7 +717,17 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
     return;
   }
 
-  (target->*handler)(req);
+  SemaphoreHandle_t mux = locked ? target->_mux : NULL;
+  if (mux && xSemaphoreTakeRecursive(mux, pdMS_TO_TICKS(kRequestLockWaitMs)) != pdTRUE) {
+    Serial.println("WC: busy (config command running) -> 503");
+    AsyncWebServerResponse* res =
+        req->beginResponse(503, "application/json", "{\"error\":\"busy\"}");
+    res->addHeader("Retry-After", "1");
+    req->send(res);
+  } else {
+    (target->*handler)(req);
+    if (mux) xSemaphoreGiveRecursive(mux);
+  }
 
   portENTER_CRITICAL(&s_wc_route_mux);
   if (target->_handler_refs > 0) target->_handler_refs--;
@@ -715,7 +735,9 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
 }
 
 void WebConfigServer::registerRoutes() {
-  _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleRoot); });
+  _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
+    // The page itself is static; serve it even while a save holds _mux.
+    dispatchRequest(r, &WebConfigServer::handleRoot, false); });
   _server->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatus); });
   _server->on("/api/presets", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handlePresets); });
   _server->on("/api/login", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleLogin); },
