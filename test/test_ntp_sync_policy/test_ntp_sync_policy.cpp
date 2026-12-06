@@ -20,7 +20,153 @@ void expectStep(uint32_t current, uint32_t proposed, bool allow_full_step_back,
   EXPECT_EQ(clamped, step.clamped);
 }
 
+constexpr const char* kFallbacks[] = {"pool.ntp.org", "time.google.com", "time.cloudflare.com"};
+constexpr size_t kFallbackCount = sizeof(kFallbacks) / sizeof(kFallbacks[0]);
+constexpr uint16_t kPort = 123;
+constexpr uint32_t kMinEpoch = 1767225600;
+constexpr uint32_t kMaxEpoch = 4102444800;
+constexpr uint32_t kEpoch = 1789000000;
+constexpr NtpValidation::Nonce kNonce{0xA1B2C3D4, 0x0F1E2D3C};
+
+void fillReply(uint8_t* packet) {
+  packet[0] = 0x24;
+  packet[1] = 2;
+  NtpValidation::writeU32(packet + 24, kNonce.seconds);
+  NtpValidation::writeU32(packet + 28, kNonce.fraction);
+  NtpValidation::writeU32(packet + 40, kEpoch + NtpValidation::kUnixEpochOffset);
+}
+
+void feed(ProbeSession& probe, const uint8_t* packet, int len,
+          bool have_expected_ip = true, bool ip_matches = true, uint16_t port = kPort) {
+  probe.feed(packet, len, have_expected_ip, ip_matches, port, kPort,
+             kNonce, kMinEpoch, kMaxEpoch);
+}
+
 }  // namespace
+
+TEST(NtpSyncPolicy, EmptyOrNullCustomServerUsesFallbacksInOrder) {
+  for (const char* custom : {static_cast<const char*>(nullptr), ""}) {
+    const char* servers[4] = {};
+    ASSERT_EQ(3, fillNtpServerList(custom, kFallbacks, kFallbackCount, servers, 4));
+    for (size_t i = 0; i < kFallbackCount; i++) {
+      EXPECT_STREQ(kFallbacks[i], servers[i]);
+    }
+    EXPECT_EQ(nullptr, servers[3]);
+  }
+}
+
+TEST(NtpSyncPolicy, CustomServerPrecedesAllFallbacks) {
+  const char* servers[4] = {};
+  ASSERT_EQ(4, fillNtpServerList("custom", kFallbacks, kFallbackCount, servers, 4));
+  EXPECT_STREQ("custom", servers[0]);
+  for (size_t i = 0; i < kFallbackCount; i++) {
+    EXPECT_STREQ(kFallbacks[i], servers[i + 1]);
+  }
+}
+
+TEST(NtpSyncPolicy, CustomServerMatchingAFallbackKeepsItsSpellingAndAppearsOnce) {
+  const char* servers[4] = {};
+  ASSERT_EQ(3, fillNtpServerList("TIME.GOOGLE.COM", kFallbacks, kFallbackCount, servers, 4));
+  EXPECT_STREQ("TIME.GOOGLE.COM", servers[0]);
+  EXPECT_STREQ(kFallbacks[0], servers[1]);
+  EXPECT_STREQ(kFallbacks[2], servers[2]);
+  EXPECT_EQ(nullptr, servers[3]);
+}
+
+TEST(NtpSyncPolicy, ServerListStopsAtCapacity) {
+  const char* servers[3] = {};
+  EXPECT_EQ(0, fillNtpServerList("custom", kFallbacks, kFallbackCount, servers, 0));
+  EXPECT_EQ(nullptr, servers[0]);
+  ASSERT_EQ(2, fillNtpServerList("custom", kFallbacks, kFallbackCount, servers, 2));
+  EXPECT_STREQ("custom", servers[0]);
+  EXPECT_STREQ(kFallbacks[0], servers[1]);
+  EXPECT_EQ(nullptr, servers[2]);
+}
+
+TEST(NtpSyncPolicy, EffectivePrimaryPrefersNonemptyCustomServer) {
+  EXPECT_STREQ("custom", effectiveNtpPrimary("custom", kFallbacks[0]));
+  EXPECT_STREQ(kFallbacks[0], effectiveNtpPrimary("", kFallbacks[0]));
+  EXPECT_STREQ(kFallbacks[0], effectiveNtpPrimary(nullptr, kFallbacks[0]));
+}
+
+TEST(NtpSyncPolicy, WrongPortIsRejectedWithOrWithoutExpectedIp) {
+  uint8_t packet[NtpValidation::kPacketSize] = {};
+  fillReply(packet);
+  for (bool have_expected_ip : {true, false}) {
+    ProbeSession probe;
+    feed(probe, packet, sizeof(packet), have_expected_ip, true, kPort + 1);
+    EXPECT_FALSE(probe.result().accepted);
+    EXPECT_STREQ("wrong source", probe.result().why);
+  }
+}
+
+TEST(NtpSyncPolicy, IpMismatchIsRejectedOnlyWhenExpectedIpIsKnown) {
+  uint8_t packet[NtpValidation::kPacketSize] = {};
+  fillReply(packet);
+  ProbeSession known_ip;
+  feed(known_ip, packet, sizeof(packet), true, false);
+  EXPECT_FALSE(known_ip.result().accepted);
+  EXPECT_STREQ("wrong source", known_ip.result().why);
+
+  ProbeSession unknown_ip;
+  feed(unknown_ip, packet, sizeof(packet), false, false);
+  EXPECT_TRUE(unknown_ip.result().accepted);
+  EXPECT_EQ(kEpoch, unknown_ip.result().epoch);
+}
+
+TEST(NtpSyncPolicy, NonpositiveReadLengthsAreTreatedAsEmpty) {
+  uint8_t packet[NtpValidation::kPacketSize] = {};
+  fillReply(packet);
+  ProbeSession probe;
+  for (int len : {-1, 0}) {
+    feed(probe, packet, len);
+    EXPECT_FALSE(probe.result().accepted);
+    EXPECT_STREQ("short packet", probe.result().why);
+  }
+}
+
+TEST(NtpSyncPolicy, GoodReplySucceedsAfterJunkAndWrongOrigin) {
+  const uint8_t junk[] = {0};
+  uint8_t packet[NtpValidation::kPacketSize] = {};
+  fillReply(packet);
+  NtpValidation::writeU32(packet + 28, kNonce.fraction ^ 1u);
+
+  ProbeSession probe;
+  feed(probe, junk, sizeof(junk));
+  ASSERT_FALSE(probe.result().accepted);
+  EXPECT_STREQ("short packet", probe.result().why);
+  feed(probe, packet, sizeof(packet));
+  ASSERT_FALSE(probe.result().accepted);
+  EXPECT_STREQ("unsolicited reply", probe.result().why);
+
+  fillReply(packet);
+  feed(probe, packet, sizeof(packet));
+  EXPECT_TRUE(probe.result().accepted);
+  EXPECT_EQ(kEpoch, probe.result().epoch);
+  EXPECT_STREQ("ok", probe.result().why);
+}
+
+TEST(NtpSyncPolicy, TimeoutReportsTheLastRejection) {
+  const uint8_t junk[] = {0};
+  uint8_t packet[NtpValidation::kPacketSize] = {};
+  fillReply(packet);
+
+  ProbeSession probe;
+  feed(probe, junk, sizeof(junk));
+  ASSERT_FALSE(probe.result().accepted);
+  EXPECT_STREQ("short packet", probe.result().why);
+  feed(probe, packet, sizeof(packet), true, false);
+  EXPECT_FALSE(probe.result().accepted);
+  EXPECT_EQ(0u, probe.result().epoch);
+  EXPECT_STREQ("wrong source", probe.result().why);
+}
+
+TEST(NtpSyncPolicy, TimeoutWithoutPacketsReportsNoReply) {
+  const ProbeSession probe;
+  EXPECT_FALSE(probe.result().accepted);
+  EXPECT_EQ(0u, probe.result().epoch);
+  EXPECT_STREQ("no reply", probe.result().why);
+}
 
 TEST(NtpSyncPolicy, ForwardAndUnchangedEpochsAreApplied) {
   expectStep(5000, 8000, false, 8000, false);
