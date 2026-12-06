@@ -189,12 +189,18 @@ static bool fixedTimeEquals(const char* a, const char* b, size_t max_len) {
   return diff == 0;
 }
 
-// RAII lock; tolerates a null mutex (allocation failure) by not locking.
+// RAII lock on the recursive _mux; tolerates a null mutex (allocation failure)
+// by not locking. Nests inside the lock dispatchRequest() already holds.
 struct WCLock {
   SemaphoreHandle_t h;
-  explicit WCLock(SemaphoreHandle_t s) : h(s) { if (h) xSemaphoreTake(h, portMAX_DELAY); }
-  ~WCLock() { if (h) xSemaphoreGive(h); }
+  explicit WCLock(SemaphoreHandle_t s) : h(s) { if (h) xSemaphoreTakeRecursive(h, portMAX_DELAY); }
+  ~WCLock() { if (h) xSemaphoreGiveRecursive(h); }
 };
+
+// How long a request on async_tcp waits for _mux. The loop task holds it across
+// a whole config command, and a prefs save can take seconds; async_tcp is on the
+// task watchdog, so it answers "busy" instead of blocking past it.
+static const uint32_t kRequestLockWaitMs = 250;
 
 WebConfigServer* WebConfigServer::_active = NULL;
 AsyncWebServer* WebConfigServer::_host = NULL;
@@ -221,7 +227,7 @@ WebConfigServer::WebConfigServer(NodePrefs* prefs, MQTTPrefs* obs, Callbacks* ca
                                  const char* role, const char* board_name)
     : _prefs(prefs), _obs(obs), _cb(callbacks), _pub_key(pub_key),
       _fw_ver(fw_ver), _build_date(build_date), _role(role), _board_name(board_name) {
-  _mux = xSemaphoreCreateMutex();
+  _mux = xSemaphoreCreateRecursiveMutex();
 }
 
 WebConfigServer::~WebConfigServer() {
@@ -707,7 +713,17 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
     return;
   }
 
-  (target->*handler)(req);
+  SemaphoreHandle_t mux = target->_mux;
+  if (mux && xSemaphoreTakeRecursive(mux, pdMS_TO_TICKS(kRequestLockWaitMs)) != pdTRUE) {
+    Serial.println("WC: busy (config command running) -> 503");
+    AsyncWebServerResponse* res =
+        req->beginResponse(503, "application/json", "{\"error\":\"busy\"}");
+    res->addHeader("Retry-After", "1");
+    req->send(res);
+  } else {
+    (target->*handler)(req);
+    if (mux) xSemaphoreGiveRecursive(mux);
+  }
 
   portENTER_CRITICAL(&s_wc_route_mux);
   if (target->_handler_refs > 0) target->_handler_refs--;
