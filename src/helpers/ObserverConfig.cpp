@@ -363,17 +363,29 @@ public:
     // recoverable backup first, then publish temp into the now-empty primary.
     // A power cut at either boundary is resolved by boot recovery; a failure
     // that returns here is undone by rollbackFailedCommit().
+    //
+    // Each name lookup that misses scans the whole SPIFFS lookup table (~0.3 s
+    // on a 16 MB board), so probe only where the answer is not already known.
+#if !defined(ESP32)
+    // LittleFS rename() replaces an existing destination; refuse to clobber a
+    // backup that appeared since begin(). SPIFFS rename() refuses it itself.
     if (_fs->exists("/mqtt.json.bak")) return false;
-    if (_fs->exists("/mqtt.json")) {
-      if (!_fs->rename("/mqtt.json", "/mqtt.json.bak")) return false;
+#endif
+    if (_fs->rename("/mqtt.json", "/mqtt.json.bak")) {
       _owns_backup = true;
+    } else if (_fs->exists("/mqtt.json")) {
+      return false;  // a primary exists but could not be moved aside
     }
     if (!_fs->rename("/mqtt.json.tmp", "/mqtt.json")) return false;
     // Cleanup failure is non-fatal: the new primary is published and recovery
     // will remove a known-good stale backup on a later boot.
-    if (_fs->exists("/mqtt.json.bak")) _fs->remove("/mqtt.json.bak");
+    if (_owns_backup) _fs->remove("/mqtt.json.bak");
     return true;
   }
+
+  // Size and FNV-1a of the image finish() verified on flash.
+  size_t bytesWritten() const { return _bytes_written; }
+  uint32_t imageCrc() const { return _expected_crc; }
 
   // Undo a commit that failed midway. Without this, a failed publish can leave
   // the old primary parked in .bak and the verified temp still holding the new
@@ -446,16 +458,39 @@ private:
   uint32_t _expected_crc = MQTT_JSON_FNV1A_OFFSET_BASIS;
 };
 
+// The serializer emits a thousand-odd fragments of a few bytes each, and every
+// File::write on SPIFFS has a fixed cost, so collect them into chunks. Falls
+// back to direct writes if the chunk buffer cannot be allocated.
 class MQTTPrefsStoreStream : public Stream {
 public:
-  explicit MQTTPrefsStoreStream(MQTTPrefsJsonFileStore* store) : _store(store) {}
+  static const size_t kChunkSize = 1024;
+
+  explicit MQTTPrefsStoreStream(MQTTPrefsJsonFileStore* store)
+      : _store(store), _buf(new (std::nothrow) uint8_t[kChunkSize]) {}
+  ~MQTTPrefsStoreStream() { delete[] _buf; }
+  MQTTPrefsStoreStream(const MQTTPrefsStoreStream&) = delete;
+  MQTTPrefsStoreStream& operator=(const MQTTPrefsStoreStream&) = delete;
 
   size_t write(uint8_t byte) override { return write(&byte, 1); }
   size_t write(const uint8_t* buffer, size_t size) override {
     if (!_ok || _store == nullptr) return 0;
-    const size_t written = _store->write(buffer, size);
-    if (written != size) _ok = false;
-    return written;
+    if (_buf == nullptr) return writeThrough(buffer, size);
+    size_t done = 0;
+    while (done < size) {
+      if (_len == kChunkSize && !drain()) return done;
+      size_t n = kChunkSize - _len;
+      if (n > size - done) n = size - done;
+      memcpy(_buf + _len, buffer + done, n);
+      _len += n;
+      done += n;
+    }
+    return done;
+  }
+  // Write out whatever is buffered; must be called before finish().
+  bool drain() {
+    if (_ok && _len > 0) writeThrough(_buf, _len);
+    _len = 0;
+    return _ok;
   }
   int available() override { return 0; }
   int read() override { return -1; }
@@ -463,9 +498,62 @@ public:
   bool ok() const { return _ok; }
 
 private:
+  size_t writeThrough(const uint8_t* buffer, size_t size) {
+    const size_t written = _store->write(buffer, size);
+    if (written != size) _ok = false;
+    return written;
+  }
+
   MQTTPrefsJsonFileStore* _store;
+  uint8_t* _buf;
+  size_t _len = 0;
   bool _ok = true;
 };
+
+// Size and FNV-1a of a serialized image, computed without touching flash.
+class MQTTPrefsHashStream : public Stream {
+public:
+  size_t write(uint8_t byte) override { return write(&byte, 1); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    for (size_t i = 0; i < size; ++i) _crc = (_crc ^ buffer[i]) * MQTT_JSON_FNV1A_PRIME;
+    _size += size;
+    return size;
+  }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  size_t size() const { return _size; }
+  uint32_t crc() const { return _crc; }
+
+private:
+  size_t _size = 0;
+  uint32_t _crc = MQTT_JSON_FNV1A_OFFSET_BASIS;
+};
+
+// Size and FNV-1a of a file on flash; false if it cannot be read completely.
+static bool mqttJsonFileFingerprint(FILESYSTEM* fs, const char* path, size_t* size, uint32_t* crc) {
+  File file = openMqttPrefsRead(fs, path);
+  if (!file) return false;
+  uint32_t h = MQTT_JSON_FNV1A_OFFSET_BASIS;
+  size_t total = 0;
+  uint8_t buf[64];
+  bool read_failed = false;
+  while (file.available() > 0) {
+    const int count = static_cast<int>(file.read(buf, sizeof(buf)));
+    if (count <= 0) {
+      read_failed = count < 0;
+      break;
+    }
+    for (int i = 0; i < count; ++i) h = (h ^ buf[i]) * MQTT_JSON_FNV1A_PRIME;
+    total += static_cast<size_t>(count);
+  }
+  const bool complete = !read_failed && total == file.size();
+  file.close();
+  if (!complete) return false;
+  *size = total;
+  *crc = h;
+  return true;
+}
 
 #endif  // WITH_MQTT_BRIDGE
 
@@ -509,6 +597,9 @@ void ObserverConfig::loadMQTTPrefs(
         adoptMqttJsonFile(fs, "/mqtt.json", &_mqtt_prefs);
     if (jsonPrefsLoaded(json_result)) {
       _legacy_tail.valid = false;
+      if (json_result == JsonPrefsLoadResult::Loaded) {
+        _committed_valid = mqttJsonFileFingerprint(fs, "/mqtt.json", &_committed_size, &_committed_crc);
+      }
       if (json_result == JsonPrefsLoadResult::LoadedWithRepairs) {
         MESH_DEBUG_PRINTLN("MQTT: repaired out-of-range values in /mqtt.json");
         if (!_mqtt_prefs_hold && !saveMQTTPrefs(fs)) {
@@ -752,6 +843,20 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
   if (!serializer.normalize(&repaired)) return false;
   if (repaired) MESH_DEBUG_PRINTLN("MQTT: normalized out-of-range observer settings before save");
 
+  // A setter that stores the value already on flash would rewrite an identical
+  // file; on SPIFFS that costs seconds. Compare the serialized bytes with the
+  // last image committed or loaded this boot, not the RAM before the command:
+  // some callers change these prefs in RAM without saving them.
+  if (_committed_valid && !_observer_save_indeterminate) {
+    MQTTPrefsHashStream hash;
+    if (serializer.saveSerial(hash) && hash.size() == _committed_size &&
+        hash.crc() == _committed_crc) {
+      return true;
+    }
+  }
+  // From here the file may change, so the old fingerprint no longer holds.
+  _committed_valid = false;
+
   MQTTPrefsJsonFileStore store(fs);
   bool verify_oom = false;
   const MQTTPrefsAtomicStore::VerifiedImageResult result =
@@ -759,7 +864,8 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
           store,
           [&]() -> bool {
             MQTTPrefsStoreStream stream(&store);
-            return serializer.saveSerial(stream) && stream.ok();
+            const bool serialized = serializer.saveSerial(stream);
+            return stream.drain() && serialized && stream.ok();
           },
           [&]() -> bool {
             MQTTPrefs* verify = new (std::nothrow) MQTTPrefs;
@@ -783,6 +889,9 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
 
   switch (result) {
     case MQTTPrefsAtomicStore::VerifiedImageResult::Committed:
+      _committed_size = store.bytesWritten();
+      _committed_crc = store.imageCrc();
+      _committed_valid = true;
       return true;
     case MQTTPrefsAtomicStore::VerifiedImageResult::BeginFailed:
       MESH_DEBUG_PRINTLN("MQTT: atomic /mqtt.json save failed at begin; source preserved");
