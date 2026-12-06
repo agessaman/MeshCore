@@ -487,6 +487,10 @@ class CommonCLI {
   // a rollback. Latched for the boot: the artifact left behind also makes every
   // later transaction fail to begin, so the condition cannot clear itself.
   bool _observer_save_indeterminate = false;
+  // SHA-256 of /mqtt.json as last committed or cleanly loaded this boot, so a
+  // save that would write identical bytes can be skipped.
+  bool _committed_valid = false;
+  uint8_t _committed_digest[32] = {};
 #endif
   bool _com_prefs_needs_upgrade = false;  // old-format legacy prefs detected; rewrite once after load
 
