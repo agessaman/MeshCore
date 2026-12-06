@@ -2,7 +2,7 @@
 #include "MQTTErrorLabels.h"
 #include "../WifiPowerSavePolicy.h"
 #include "../MQTTConnectionPolicy.h"
-#include "../NtpSyncPolicy.h"
+#include "../NtpClockSync.h"
 #include "../NtpValidation.h"
 #include "../MQTTMessageBuilder.h"
 #include "../ObserverSelfHealRtc.h"
@@ -5062,13 +5062,7 @@ void MQTTBridge::storeRawRadioData(const uint8_t* raw_data, int len, float snr, 
 // NTP time sync
 // ---------------------------------------------------------------------------
 
-// Periodic refresh. This used to call configTime(), i.e. start lwIP's SNTP and
-// let it set the system clock asynchronously — an acceptance path with NO
-// validation of its own (see the syncTimeWithNTP() note below), running every
-// hour for the life of the node. It now goes through the same validated probe
-// as every other sync and touches nothing until a reply passes every check.
-// One attempt per server bounds the blocking walk on a network that drops
-// UDP/123 to about one probe timeout per server, instead of three.
+// One validated probe per server limits the time spent on an hourly refresh.
 void MQTTBridge::refreshNTP() {
   syncTimeWithNTP(/*force=*/true, /*primary_only=*/false, /*attempts_per_server=*/1);
 }
@@ -5207,9 +5201,30 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     fillNtpServerList(_obs, servers, server_count);
   }
 
-  const uint32_t kMinValidEpoch = kNtpMinValidEpoch;
-  const auto walk = NtpSyncPolicy::walkServers(
-      servers, server_count, attempts_per_server,
+  struct ClockPort {
+    mesh::RTCClock* rtc;
+
+    bool hasRtc() const { return rtc != nullptr; }
+    uint32_t rtcNow() const { return rtc->getCurrentTime(); }
+    unsigned long systemNow() const { return (unsigned long)time(nullptr); }
+
+    void setSystem(unsigned long epoch) const {
+      struct timeval accepted;
+      accepted.tv_sec = (time_t)epoch;
+      accepted.tv_usec = 0;
+      settimeofday(&accepted, nullptr);
+
+      // Keep libc in UTC without starting SNTP.
+      setenv("TZ", "UTC0", 1);
+      tzset();
+    }
+
+    void setRtc(uint32_t epoch) const { rtc->setCurrentTime(epoch); }
+  } clock{_rtc};
+
+  const auto result = NtpClockSync::sync(
+      servers, server_count, attempts_per_server, primary_only, allow_step_back,
+      kNtpMinValidEpoch,
       [this](const char* server, uint32_t* epoch) {
         const char* why = nullptr;
         if (probeNtpServer(server, kNtpMinValidEpoch, epoch, &why)) {
@@ -5222,101 +5237,29 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
       [](const char* server, int attempt, int max_attempts) {
         MQTT_DEBUG_PRINTLN("NTP retry %d/%d on %s...", attempt, max_attempts, server);
         delay(1000);
+      },
+      clock, _ntp_validated_once,
+      [](const NtpClockSync::Result& decision) {
+        if (decision.clamped) {
+          MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
+              (unsigned long)decision.current, (unsigned long)decision.proposed, decision.applied);
+        }
+        if (decision.source == NtpClockSync::Source::Rtc ||
+            decision.source == NtpClockSync::Source::System) {
+          MQTT_DEBUG_PRINTLN("No NTP server answered; continuing on the existing %s: %lu",
+              decision.source == NtpClockSync::Source::Rtc ? "RTC" : "system clock",
+              decision.applied);
+        }
       });
-  bool ntp_ok = walk.ok;
-  unsigned long epochTime = walk.epoch;
-  const char* ntp_server_used = walk.ok ? servers[walk.server_index] : nullptr;
 
-  // There is deliberately no SNTP fallback here any more.
-  //
-  // It used to call configTime() and accept SNTP_SYNC_STATUS_COMPLETED plus a
-  // plausible epoch. lwIP's SNTP checks its own response only as far as
-  // SNTP_CHECK_RESPONSE allows, and in this build that is **0**: the default in
-  // lwip/src/include/lwip/apps/sntp_opts.h, not overridden in the ESP32
-  // lwipopts.h or any sdkconfig here — and lwIP is shipped precompiled in the
-  // SDK, so a -D from our build cannot change it. At 0 it verifies neither that
-  // the reply came from the server it queried nor that the originate timestamp
-  // matches the request it sent. Those are exactly the two checks that make the
-  // probe above trustworthy, so the fallback was strictly weaker than the path
-  // it backed up — and it ran precisely when the validated path had failed,
-  // which is when interference is most likely.
-  //
-  // Nothing is lost operationally: it queried the same servers over the same
-  // UDP/123 with a weaker parser. The RTC/system-clock fallback below is a
-  // separate decision and stays.
-
-  // No server answered, but the clock itself may still be usable. Requiring a
-  // validated reply above removed something the old plausible-clock test was
-  // doing by accident: an RTC-backed device on a network that blocks NTP (UDP/123) while
-  // allowing the broker (443) stayed synced and kept minting JWTs. _ntp_synced gates
-  // slot setup outright, so losing that strands those deployments with no slots at
-  // all. Keep the behaviour, but as its own decision rather than as a claim about a
-  // server that never replied. Not on the validation path — `set mqtt.ntp` asks
-  // whether that server works, and the clock cannot answer for it.
-  if (!ntp_ok) {
-    const unsigned long system_time = (unsigned long)time(nullptr);
-    // On a cold boot with a detected RTC chip these disagree: ESP32RTCClock::begin()
-    // stamps libc with a 2024 placeholder on power-on, AutoDiscoverRTCClock::begin()
-    // never copies the chip into it, and getCurrentTime() reads the chip. Asking libc
-    // alone would reject a board that knows exactly what time it is.
-    const unsigned long rtc_time = _rtc ? (unsigned long)_rtc->getCurrentTime() : 0;
-    const MQTTConnectionPolicy::ClockSource source = MQTTConnectionPolicy::chooseFallbackClock(
-        primary_only, (uint32_t)system_time, (uint32_t)rtc_time, (uint32_t)kMinValidEpoch);
-    if (source != MQTTConnectionPolicy::ClockSource::None) {
-      const bool from_rtc = (source == MQTTConnectionPolicy::ClockSource::Rtc);
-      epochTime = from_rtc ? rtc_time : system_time;
-      ntp_ok = true;
-      MQTT_DEBUG_PRINTLN("No NTP server answered; continuing on the existing %s: %lu",
-          from_rtc ? "RTC" : "system clock", epochTime);
-    }
-  }
-
-  if (ntp_ok) {
-    if (ntp_server_used != nullptr) {
-      const uint32_t current = _rtc ? _rtc->getCurrentTime() : (uint32_t)time(nullptr);
-      const auto step = NtpSyncPolicy::decideStep(
-          current, (uint32_t)epochTime,
-          NtpSyncPolicy::allowFullStepBack(allow_step_back, _ntp_validated_once));
-      if (step.clamped) {
-        MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
-            (unsigned long)current, epochTime, (unsigned long)step.applied);
-      }
-      epochTime = step.applied;
-      _ntp_validated_once = true;
-    }
-
-    // Take ownership of the system clock here, before anything reads it. configTime()
-    // only restarts SNTP and returns, and _rtc reaches settimeofday() on exactly one
-    // path: AutoDiscoverRTCClock writes a detected DS3231/RV3028/PCF8563/RX8130CE chip
-    // *instead of* its fallback, so on any board carrying one, libc keeps the pre-sync
-    // time. Everything downstream reads time(nullptr) — the stale-token test below, and
-    // the iat of every JWT minted from here on — so once _ntp_synced is true that call
-    // has to already return the epoch we accepted.
-    struct timeval accepted;
-    accepted.tv_sec = (time_t)epochTime;
-    accepted.tv_usec = 0;
-    settimeofday(&accepted, nullptr);
-
-    // Keep the process timezone at UTC without starting lwIP's SNTP. This used
-    // to be configTime(0, 0, ntp_server_used), whose timezone side effect is all
-    // that was wanted here — the rest of it starts a background SNTP poller that
-    // would go on setting the clock from replies nothing validates, for the life
-    // of the node (see the note where the SNTP fallback used to be). System time
-    // is UTC; the prefs Timezone is applied separately by the message builders.
-    setenv("TZ", "UTC0", 1);
-    tzset();
-
-    if (_rtc) {
-      _rtc->setCurrentTime(epochTime);
-    }
-
+  if (result.ok) {
     bool was_ntp_synced = _ntp_synced;
     _ntp_synced = true;
     _last_ntp_sync = millis();
     sync_in_progress = false;
 
-    MQTT_DEBUG_PRINTLN("Time synced: %lu (via %s)", epochTime,
-        ntp_server_used ? ntp_server_used : "existing clock");
+    MQTT_DEBUG_PRINTLN("Time synced: %lu (via %s)", result.applied,
+        result.source == NtpClockSync::Source::Server ? servers[result.server_index] : "existing clock");
 
     // If slots are already set up and the time jumped significantly (e.g., SNTP
     // initially returned stale RTC time, then a later sync corrected it), re-issue
