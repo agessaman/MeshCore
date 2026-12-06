@@ -37,6 +37,8 @@ Result sync(const char* const* servers, int server_count, int attempts_per_serve
     result = {true, step.applied, Source::Server, walk.server_index, step.clamped,
               walk.epoch, current};
   } else {
+    // Keeps RTC-backed nodes on UDP/123-blocked networks minting JWTs; _ntp_synced gates slot setup.
+    // Read both: on a cold boot with an RTC chip, libc still holds the 2024 placeholder.
     const unsigned long system_time = clock.systemNow();
     const uint32_t rtc_time = has_rtc ? clock.rtcNow() : 0;
     switch (MQTTConnectionPolicy::chooseFallbackClock(
