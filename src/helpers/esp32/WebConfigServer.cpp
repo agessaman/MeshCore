@@ -735,7 +735,7 @@ void WebConfigServer::dispatchRequest(AsyncWebServerRequest* req, RequestHandler
 }
 
 void WebConfigServer::registerRoutes() {
-  _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) { 
+  _server->on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
     // The page itself is static; serve it even while a save holds _mux.
     dispatchRequest(r, &WebConfigServer::handleRoot, false); });
   _server->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatus); });
