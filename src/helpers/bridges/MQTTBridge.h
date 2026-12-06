@@ -18,6 +18,7 @@
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
 #include "helpers/MQTTConnectionPolicy.h"
+#include "helpers/NtpDiagPolicy.h"
 #include <atomic>
 
 #ifdef WITH_SNMP
@@ -330,15 +331,7 @@ private:
   std::atomic<uint32_t> _ntp_diag_seq{0};           // odd while the snapshot is being written
   std::atomic<uint32_t> _ntp_diag_started_ms{0};    // when the running probe began
   std::atomic<uint32_t> _ntp_diag_completed_ms{0};  // when the snapshot was published
-  struct NtpDiagResult {
-    char     server[64];
-    bool     ok;
-    uint32_t epoch;  // server-reported UTC epoch when ok
-    // Why a probe failed, as a static literal ("DNS failed", "unsolicited
-    // reply", ...). Previously every failure looked alike, and a name that never
-    // resolved could be credited with another server's reply.
-    const char* why;
-  };
+  using NtpDiagResult = NtpDiagPolicy::NtpDiagResult;
   NtpDiagResult _ntp_diag_results[kMaxNtpServers];
   int _ntp_diag_count;
 #ifdef ESP_PLATFORM

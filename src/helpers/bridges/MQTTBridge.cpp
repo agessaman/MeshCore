@@ -3,6 +3,7 @@
 #include "../WifiPowerSavePolicy.h"
 #include "../MQTTConnectionPolicy.h"
 #include "../NtpClockSync.h"
+#include "../NtpSyncPolicy.h"
 #include "../NtpValidation.h"
 #include "../MQTTMessageBuilder.h"
 #include "../ObserverSelfHealRtc.h"
@@ -20,7 +21,6 @@
 #include <sys/time.h>
 #include <math.h>
 #include <new>
-#include <strings.h>
 
 #ifdef WITH_SNMP
 #include "../SNMPAgent.h"
@@ -67,36 +67,15 @@ static_assert(MQTTBridge::kMaxNtpServers >= 1 + (int)kNtpBuiltinFallbackCount,
 // and stop retrying: nothing was sent, so a second attempt changes nothing.
 static const char* const kNtpDnsFailedReason = "DNS failed";
 
-static bool ntpHostnameEquals(const char* a, const char* b) {
-  if (!a || !b) return false;
-  return strcasecmp(a, b) == 0;
-}
-
-static void fillNtpServerList(const MQTTPrefs* prefs, const char* servers[], int& count) {
-  count = 0;
-  if (prefs && prefs->mqtt_ntp_server[0] != '\0') {
-    servers[count++] = prefs->mqtt_ntp_server;
-  }
-  for (size_t i = 0; i < kNtpBuiltinFallbackCount && count < MQTTBridge::kMaxNtpServers; i++) {
-    const char* fb = kNtpBuiltinFallbacks[i];
-    bool dup = false;
-    for (int j = 0; j < count; j++) {
-      if (ntpHostnameEquals(servers[j], fb)) {
-        dup = true;
-        break;
-      }
-    }
-    if (!dup) {
-      servers[count++] = fb;
-    }
-  }
+static int fillNtpServerList(const MQTTPrefs* prefs, const char* servers[]) {
+  return NtpSyncPolicy::fillNtpServerList(
+      prefs ? prefs->mqtt_ntp_server : nullptr, kNtpBuiltinFallbacks, kNtpBuiltinFallbackCount,
+      servers, MQTTBridge::kMaxNtpServers);
 }
 
 const char* MQTTBridge::effectiveNtpPrimary(const MQTTPrefs* obs) {
-  if (obs && obs->mqtt_ntp_server[0] != '\0') {
-    return obs->mqtt_ntp_server;
-  }
-  return kNtpBuiltinFallbacks[0];
+  return NtpSyncPolicy::effectiveNtpPrimary(obs ? obs->mqtt_ntp_server : nullptr,
+                                           kNtpBuiltinFallbacks[0]);
 }
 
 void MQTTBridge::refreshOriginFromPrefs() {
@@ -5083,7 +5062,6 @@ void MQTTBridge::refreshNTP() {
 // name (F08).
 bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
                                 uint32_t* epoch_out, const char** why) {
-  if (why) *why = "no reply";
   if (!server || server[0] == '\0') { if (why) *why = "no server"; return false; }
 
   bool have_expected_ip = false;
@@ -5136,7 +5114,7 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     return false;
   }
 
-  bool accepted = false;
+  NtpSyncPolicy::ProbeSession probe;
   const unsigned long started = millis();
   while (millis() - started < kNtpProbeTimeoutMs) {
     delay(10);
@@ -5149,25 +5127,21 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     // while an unread one is still buffered, so an oversized reply would
     // otherwise block the rest of this wait.
     _ntp_udp.flush();
-    const bool source_ok = (!have_expected_ip || _ntp_udp.remoteIP() == expected_ip) &&
-                           _ntp_udp.remotePort() == kNtpPort;
-    NtpValidation::Result r = NtpValidation::validate(
-        reply, read_len > 0 ? (size_t)read_len : 0, source_ok, nonce,
-        min_epoch, kNtpMaxValidEpoch);
-    if (r.reject == NtpValidation::kAccepted) {
+    const bool ip_matches = have_expected_ip && _ntp_udp.remoteIP() == expected_ip;
+    const auto& r = probe.feed(reply, read_len, have_expected_ip, ip_matches,
+                              _ntp_udp.remotePort(), kNtpPort, nonce, min_epoch, kNtpMaxValidEpoch);
+    if (r.accepted) {
       if (epoch_out) *epoch_out = r.epoch;
       const uint32_t stamp = (uint32_t)millis();
       _ntp_reply_ms.store(stamp ? stamp : 1, std::memory_order_relaxed);
-      if (why) *why = "ok";
-      accepted = true;
       break;
     }
     // Keep waiting: a rejected datagram must not consume this server's chance.
-    if (why) *why = NtpValidation::rejectReason(r.reject);
   }
 
+  if (why) *why = probe.result().why;
   _ntp_udp.stop();
-  return accepted;
+  return probe.result().accepted;
 }
 
 bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per_server,
@@ -5198,7 +5172,7 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     servers[0] = effectiveNtpPrimary(_obs);
     server_count = 1;
   } else {
-    fillNtpServerList(_obs, servers, server_count);
+    server_count = fillNtpServerList(_obs, servers);
   }
 
   // No lwIP SNTP fallback: the prebuilt SDK has SNTP_CHECK_RESPONSE=0, so it skips source and origin checks.
@@ -5367,8 +5341,7 @@ void MQTTBridge::probeNtpReachability() {
   if (_stop_requested.load(std::memory_order_acquire)) return;
   #endif
   const char* servers[kMaxNtpServers];
-  int count = 0;
-  fillNtpServerList(_obs, servers, count);
+  const int count = fillNtpServerList(_obs, servers);
   if (count <= 0) return;
   // One server per round bounds the stall to a single lookup and probe.
   const int i = _reachability_server_idx % count;
@@ -5414,8 +5387,7 @@ uint8_t MQTTBridge::candidateSlotCount() const {
 // the RTC — this is a read-only diagnostic and must leave the system clock untouched.
 void MQTTBridge::runNtpDiagProbe(uint32_t probe_id) {
   const char* servers[kMaxNtpServers];
-  int count = 0;
-  fillNtpServerList(_obs, servers, count);
+  const int count = fillNtpServerList(_obs, servers);
 
   // Probe into a local table so a reader can still copy the previous snapshot
   // while this probe runs.
@@ -5515,58 +5487,27 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
   const bool have_snapshot =
       copyNtpDiagSnapshot(snapshot, &count, &completed_id, &age_ms) && completed_id != 0;
 
-  uint32_t running = _ntp_diag_running_id.load(std::memory_order_acquire);
-  uint32_t requested = _ntp_diag_request_id.load(std::memory_order_relaxed);
-  // The probe that produced the snapshot may still be marked running for an instant
-  // after it published; do not report it as a second, newer probe.
-  if (have_snapshot && running == completed_id) running = 0;
-
-  // Ask for a fresh probe when nothing is running and what we have is stale (or
-  // missing). Repeated reads inside the refresh window reuse the snapshot rather
-  // than queueing probe after probe.
-  bool started_probe = false;
-  if (running == 0 && (!have_snapshot || age_ms >= kNtpDiagRefreshMs)) {
-    requested = requested + 1;
-    if (requested == 0) requested = 1;   // 0 means "never asked"
-    _ntp_diag_request_id.store(requested, std::memory_order_release);
-    started_probe = true;
+  const uint32_t running = _ntp_diag_running_id.load(std::memory_order_acquire);
+  const uint32_t requested = _ntp_diag_request_id.load(std::memory_order_relaxed);
+  const auto request = NtpDiagPolicy::decideRequest(
+      running, completed_id, have_snapshot, age_ms, kNtpDiagRefreshMs, requested);
+  if (request.started_probe) {
+    _ntp_diag_request_id.store(request.requested, std::memory_order_release);
   }
 
-  // The snapshot is identified by the request id it belongs to and its age, so a
-  // completion that lands late cannot be mistaken for the answer to a newer read.
   char snapshot_label[40] = "";
   if (have_snapshot) {
-    const uint32_t secs = age_ms / 1000;
-    char age[16];
-    if (secs < 60) snprintf(age, sizeof(age), "%lus ago", (unsigned long)secs);
-    else if (secs < 3600) snprintf(age, sizeof(age), "%lum ago", (unsigned long)(secs / 60));
-    else snprintf(age, sizeof(age), "%luh ago", (unsigned long)(secs / 3600));
-    snprintf(snapshot_label, sizeof(snapshot_label), "#%lu %s",
-             (unsigned long)completed_id, age);
+    NtpDiagPolicy::formatSnapshotLabel(snapshot_label, sizeof(snapshot_label), completed_id, age_ms);
   }
 
+  uint32_t running_age_ms = 0;
+  if (request.running != 0) {
+    running_age_ms = (uint32_t)millis() - _ntp_diag_started_ms.load(std::memory_order_relaxed);
+  }
   char probe_note[64] = "";
-  if (running != 0) {
-    snprintf(probe_note, sizeof(probe_note), "probe #%lu running (%lus)",
-             (unsigned long)running,
-             (unsigned long)(((uint32_t)millis() -
-                              _ntp_diag_started_ms.load(std::memory_order_relaxed)) / 1000));
-  } else if (started_probe) {
-    snprintf(probe_note, sizeof(probe_note), "probe #%lu started", (unsigned long)requested);
-  }
+  NtpDiagPolicy::formatProbeNote(probe_note, sizeof(probe_note), request, running_age_ms);
 
-  if (!have_snapshot) {
-    snprintf(reply, reply_size, "> NTP diag: %s - read again in a few seconds",
-             probe_note[0] ? probe_note : "no result yet");
-    return true;
-  }
-
-  int ok_count = 0;
-  for (int i = 0; i < count; i++) {
-    if (snapshot[i].ok) ok_count++;
-  }
-
-  if (verbose) {
+  if (have_snapshot && verbose) {
     // Detailed table to the serial console; reply carries a short summary (the operator
     // sees the table above the "-> <reply>" line). Mirrors the dumpLogFile() convention.
     Serial.printf("NTP diag %s - %d server(s):\r\n", snapshot_label, count);
@@ -5583,27 +5524,9 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
         Serial.printf("  %-20s FAIL  %s\r\n", r.server, r.why ? r.why : "no reply");
       }
     }
-    if (probe_note[0]) {
-      snprintf(reply, reply_size, "> NTP diag %s: %d/%d OK (%s) (see console)",
-               snapshot_label, ok_count, count, probe_note);
-    } else {
-      snprintf(reply, reply_size, "> NTP diag %s: %d/%d OK (see console)",
-               snapshot_label, ok_count, count);
-    }
-  } else {
-    // Compact list for LoRa: "#N <age>[(probe note)]" then one "<server> ok|fail"
-    // per line, bounded to reply_size.
-    int pos = 0;
-    if (probe_note[0]) {
-      replyAppendf(reply, reply_size, &pos, "%s (%s)", snapshot_label, probe_note);
-    } else {
-      replyAppendf(reply, reply_size, &pos, "%s", snapshot_label);
-    }
-    for (int i = 0; i < count; i++) {
-      const NtpDiagResult& r = snapshot[i];
-      replyAppendf(reply, reply_size, &pos, "\n%s %s", r.server, r.ok ? "ok" : "fail");
-    }
   }
+  NtpDiagPolicy::formatReply(reply, reply_size, have_snapshot, verbose,
+                            snapshot_label, probe_note, snapshot, count);
   return true;
 }
 
