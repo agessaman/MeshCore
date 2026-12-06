@@ -5896,7 +5896,8 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     if (ntp_server_used != nullptr) {
       const uint32_t current = _rtc ? _rtc->getCurrentTime() : (uint32_t)time(nullptr);
       const auto step = NtpSyncPolicy::decideStep(
-          current, (uint32_t)epochTime, allow_step_back || !_ntp_validated_once);
+          current, (uint32_t)epochTime,
+          NtpSyncPolicy::allowFullStepBack(allow_step_back, _ntp_validated_once));
       if (step.clamped) {
         MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
             (unsigned long)current, epochTime, (unsigned long)step.applied);

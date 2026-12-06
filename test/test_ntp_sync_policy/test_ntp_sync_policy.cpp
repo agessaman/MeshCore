@@ -32,13 +32,26 @@ TEST(NtpSyncPolicy, SmallBackwardStepsAreApplied) {
   expectStep(5000, 4995, false, 4995, false);
 }
 
-TEST(NtpSyncPolicy, LargeRoutineBackwardStepsAreClamped) {
+TEST(NtpSyncPolicy, ModerateRoutineBackwardStepsAreClamped) {
   expectStep(5000, 4994, false, 4995, true);
-  expectStep(5000, 2000, false, 4995, true);
+  expectStep(5000, 4940, false, 4995, true);
+}
+
+TEST(NtpSyncPolicy, MissetClockIsCorrectedInFull) {
+  expectStep(5000, 4939, false, 4939, false);
+  expectStep(5000, 2000, false, 2000, false);
 }
 
 TEST(NtpSyncPolicy, FullBackwardStepIsAppliedWhenAllowed) {
+  expectStep(5000, 4990, true, 4990, false);
   expectStep(5000, 2000, true, 2000, false);
+}
+
+TEST(NtpSyncPolicy, FullStepBackOnlyWhenForcedOrFirstValidated) {
+  EXPECT_TRUE(allowFullStepBack(false, false));
+  EXPECT_TRUE(allowFullStepBack(true, false));
+  EXPECT_TRUE(allowFullStepBack(true, true));
+  EXPECT_FALSE(allowFullStepBack(false, true));
 }
 
 TEST(NtpSyncPolicy, UnsetClockAcceptsAnyEpoch) {
@@ -46,10 +59,12 @@ TEST(NtpSyncPolicy, UnsetClockAcceptsAnyEpoch) {
 }
 
 TEST(NtpSyncPolicy, ExtremeEpochsDoNotOverflow) {
-  expectStep(UINT32_MAX, 1, false, UINT32_MAX - 5, true);
+  expectStep(UINT32_MAX, 1789000000, false, 1789000000, false);
+  expectStep(UINT32_MAX, UINT32_MAX - 6, false, UINT32_MAX - 5, true);
   expectStep(1, UINT32_MAX, false, UINT32_MAX, false);
   expectStep(5, 0, false, 0, false);
   expectStep(6, 0, false, 1, true);
+  expectStep(61, 0, false, 0, false);
 }
 
 TEST(NtpSyncPolicy, FirstAcceptedReplyStopsTheWalk) {
