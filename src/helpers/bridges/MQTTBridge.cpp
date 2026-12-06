@@ -1870,6 +1870,9 @@ bool MQTTBridge::ensureSlotClient(int index) {
     _slot_attempt_pending[index] = false;
     _slots[index].client_state = ClientState::Connected;
     _slots[index].connected = true;
+#ifdef ESP_PLATFORM
+    _network->noteNetworkProof();
+#endif
     noteSlotConnected(index, true);
     _slot_force_jwt_mint[index] = false;
     // NOTE: reconnect_backoff / max_backoff_failures are NOT reset here.
@@ -1934,6 +1937,17 @@ bool MQTTBridge::ensureSlotClient(int index) {
   });
   slot.client->onError([this, index](esp_mqtt_error_codes error) {
     noteSlotTaskStack(index);
+#ifdef ESP_PLATFORM
+    if (error.error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
+      if (error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsCannotResolveHostname) {
+        _network->noteResolveFailure();
+      } else if (error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsFailedConnectToHost ||
+                 error.esp_tls_last_esp_err == MQTTErrorLabels::kTlsConnectionTimeout) {
+        // These TCP errors are reported after address resolution.
+        _network->noteNetworkProof();
+      }
+    }
+#endif
     _slots[index].last_tls_err = error.esp_tls_last_esp_err;
     _slots[index].last_tls_stack_err = error.esp_tls_stack_err;
     _slots[index].last_sock_errno = error.esp_transport_sock_errno;
@@ -5074,9 +5088,11 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
   // epoch, answered by the pool address left over from boot. Resolution goes
   // through the link so it follows whichever esp_netif is selected.
   if (!_network->resolveHost(server, expected_ip)) {
+    _network->noteResolveFailure();
     if (why) *why = kNtpDnsFailedReason;
     return false;
   }
+  _network->noteNetworkProof();
   have_expected_ip = true;
   #endif
 
@@ -5131,6 +5147,9 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     const auto& r = probe.feed(reply, read_len, have_expected_ip, ip_matches,
                               _ntp_udp.remotePort(), kNtpPort, nonce, min_epoch, kNtpMaxValidEpoch);
     if (r.accepted) {
+#ifdef ESP_PLATFORM
+      _network->noteNetworkProof();
+#endif
       if (epoch_out) *epoch_out = r.epoch;
       const uint32_t stamp = (uint32_t)millis();
       _ntp_reply_ms.store(stamp ? stamp : 1, std::memory_order_relaxed);
