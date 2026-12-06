@@ -2,6 +2,7 @@
 #include "MQTTErrorLabels.h"
 #include "../WifiPowerSavePolicy.h"
 #include "../MQTTConnectionPolicy.h"
+#include "../NtpClockSync.h"
 #include "../NtpSyncPolicy.h"
 #include "../NtpValidation.h"
 #include "../MQTTMessageBuilder.h"
@@ -20,7 +21,6 @@
 #include <sys/time.h>
 #include <math.h>
 #include <new>
-#include <strings.h>
 
 #ifdef WITH_SNMP
 #include "../SNMPAgent.h"
@@ -67,36 +67,15 @@ static_assert(MQTTBridge::kMaxNtpServers >= 1 + (int)kNtpBuiltinFallbackCount,
 // and stop retrying: nothing was sent, so a second attempt changes nothing.
 static const char* const kNtpDnsFailedReason = "DNS failed";
 
-static bool ntpHostnameEquals(const char* a, const char* b) {
-  if (!a || !b) return false;
-  return strcasecmp(a, b) == 0;
-}
-
-static void fillNtpServerList(const MQTTPrefs* prefs, const char* servers[], int& count) {
-  count = 0;
-  if (prefs && prefs->mqtt_ntp_server[0] != '\0') {
-    servers[count++] = prefs->mqtt_ntp_server;
-  }
-  for (size_t i = 0; i < kNtpBuiltinFallbackCount && count < MQTTBridge::kMaxNtpServers; i++) {
-    const char* fb = kNtpBuiltinFallbacks[i];
-    bool dup = false;
-    for (int j = 0; j < count; j++) {
-      if (ntpHostnameEquals(servers[j], fb)) {
-        dup = true;
-        break;
-      }
-    }
-    if (!dup) {
-      servers[count++] = fb;
-    }
-  }
+static int fillNtpServerList(const MQTTPrefs* prefs, const char* servers[]) {
+  return NtpSyncPolicy::fillNtpServerList(
+      prefs ? prefs->mqtt_ntp_server : nullptr, kNtpBuiltinFallbacks, kNtpBuiltinFallbackCount,
+      servers, MQTTBridge::kMaxNtpServers);
 }
 
 const char* MQTTBridge::effectiveNtpPrimary(const MQTTPrefs* obs) {
-  if (obs && obs->mqtt_ntp_server[0] != '\0') {
-    return obs->mqtt_ntp_server;
-  }
-  return kNtpBuiltinFallbacks[0];
+  return NtpSyncPolicy::effectiveNtpPrimary(obs ? obs->mqtt_ntp_server : nullptr,
+                                           kNtpBuiltinFallbacks[0]);
 }
 
 void MQTTBridge::refreshOriginFromPrefs() {
@@ -5062,13 +5041,7 @@ void MQTTBridge::storeRawRadioData(const uint8_t* raw_data, int len, float snr, 
 // NTP time sync
 // ---------------------------------------------------------------------------
 
-// Periodic refresh. This used to call configTime(), i.e. start lwIP's SNTP and
-// let it set the system clock asynchronously — an acceptance path with NO
-// validation of its own (see the syncTimeWithNTP() note below), running every
-// hour for the life of the node. It now goes through the same validated probe
-// as every other sync and touches nothing until a reply passes every check.
-// One attempt per server bounds the blocking walk on a network that drops
-// UDP/123 to about one probe timeout per server, instead of three.
+// One validated probe per server limits the time spent on an hourly refresh.
 void MQTTBridge::refreshNTP() {
   syncTimeWithNTP(/*force=*/true, /*primary_only=*/false, /*attempts_per_server=*/1);
 }
@@ -5089,7 +5062,6 @@ void MQTTBridge::refreshNTP() {
 // name (F08).
 bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
                                 uint32_t* epoch_out, const char** why) {
-  if (why) *why = "no reply";
   if (!server || server[0] == '\0') { if (why) *why = "no server"; return false; }
 
   bool have_expected_ip = false;
@@ -5142,7 +5114,7 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     return false;
   }
 
-  bool accepted = false;
+  NtpSyncPolicy::ProbeSession probe;
   const unsigned long started = millis();
   while (millis() - started < kNtpProbeTimeoutMs) {
     delay(10);
@@ -5155,25 +5127,21 @@ bool MQTTBridge::probeNtpServer(const char* server, uint32_t min_epoch,
     // while an unread one is still buffered, so an oversized reply would
     // otherwise block the rest of this wait.
     _ntp_udp.flush();
-    const bool source_ok = (!have_expected_ip || _ntp_udp.remoteIP() == expected_ip) &&
-                           _ntp_udp.remotePort() == kNtpPort;
-    NtpValidation::Result r = NtpValidation::validate(
-        reply, read_len > 0 ? (size_t)read_len : 0, source_ok, nonce,
-        min_epoch, kNtpMaxValidEpoch);
-    if (r.reject == NtpValidation::kAccepted) {
+    const bool ip_matches = have_expected_ip && _ntp_udp.remoteIP() == expected_ip;
+    const auto& r = probe.feed(reply, read_len, have_expected_ip, ip_matches,
+                              _ntp_udp.remotePort(), kNtpPort, nonce, min_epoch, kNtpMaxValidEpoch);
+    if (r.accepted) {
       if (epoch_out) *epoch_out = r.epoch;
       const uint32_t stamp = (uint32_t)millis();
       _ntp_reply_ms.store(stamp ? stamp : 1, std::memory_order_relaxed);
-      if (why) *why = "ok";
-      accepted = true;
       break;
     }
     // Keep waiting: a rejected datagram must not consume this server's chance.
-    if (why) *why = NtpValidation::rejectReason(r.reject);
   }
 
+  if (why) *why = probe.result().why;
   _ntp_udp.stop();
-  return accepted;
+  return probe.result().accepted;
 }
 
 bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per_server,
@@ -5204,12 +5172,35 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
     servers[0] = effectiveNtpPrimary(_obs);
     server_count = 1;
   } else {
-    fillNtpServerList(_obs, servers, server_count);
+    server_count = fillNtpServerList(_obs, servers);
   }
 
-  const uint32_t kMinValidEpoch = kNtpMinValidEpoch;
-  const auto walk = NtpSyncPolicy::walkServers(
-      servers, server_count, attempts_per_server,
+  // No lwIP SNTP fallback: the prebuilt SDK has SNTP_CHECK_RESPONSE=0, so it skips source and origin checks.
+  struct ClockPort {
+    mesh::RTCClock* rtc;
+
+    bool hasRtc() const { return rtc != nullptr; }
+    uint32_t rtcNow() const { return rtc->getCurrentTime(); }
+    unsigned long systemNow() const { return (unsigned long)time(nullptr); }
+
+    // JWT iat reads libc, and an RTC chip build never writes libc, so set it here.
+    void setSystem(unsigned long epoch) const {
+      struct timeval accepted;
+      accepted.tv_sec = (time_t)epoch;
+      accepted.tv_usec = 0;
+      settimeofday(&accepted, nullptr);
+
+      // UTC without configTime(), which would start an unvalidated SNTP poller.
+      setenv("TZ", "UTC0", 1);
+      tzset();
+    }
+
+    void setRtc(uint32_t epoch) const { rtc->setCurrentTime(epoch); }
+  } clock{_rtc};
+
+  const auto result = NtpClockSync::sync(
+      servers, server_count, attempts_per_server, primary_only, allow_step_back,
+      kNtpMinValidEpoch,
       [this](const char* server, uint32_t* epoch) {
         const char* why = nullptr;
         if (probeNtpServer(server, kNtpMinValidEpoch, epoch, &why)) {
@@ -5222,101 +5213,29 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
       [](const char* server, int attempt, int max_attempts) {
         MQTT_DEBUG_PRINTLN("NTP retry %d/%d on %s...", attempt, max_attempts, server);
         delay(1000);
+      },
+      clock, _ntp_validated_once,
+      [](const NtpClockSync::Result& decision) {
+        if (decision.clamped) {
+          MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
+              (unsigned long)decision.current, (unsigned long)decision.proposed, decision.applied);
+        }
+        if (decision.source == NtpClockSync::Source::Rtc ||
+            decision.source == NtpClockSync::Source::System) {
+          MQTT_DEBUG_PRINTLN("No NTP server answered; continuing on the existing %s: %lu",
+              decision.source == NtpClockSync::Source::Rtc ? "RTC" : "system clock",
+              decision.applied);
+        }
       });
-  bool ntp_ok = walk.ok;
-  unsigned long epochTime = walk.epoch;
-  const char* ntp_server_used = walk.ok ? servers[walk.server_index] : nullptr;
 
-  // There is deliberately no SNTP fallback here any more.
-  //
-  // It used to call configTime() and accept SNTP_SYNC_STATUS_COMPLETED plus a
-  // plausible epoch. lwIP's SNTP checks its own response only as far as
-  // SNTP_CHECK_RESPONSE allows, and in this build that is **0**: the default in
-  // lwip/src/include/lwip/apps/sntp_opts.h, not overridden in the ESP32
-  // lwipopts.h or any sdkconfig here — and lwIP is shipped precompiled in the
-  // SDK, so a -D from our build cannot change it. At 0 it verifies neither that
-  // the reply came from the server it queried nor that the originate timestamp
-  // matches the request it sent. Those are exactly the two checks that make the
-  // probe above trustworthy, so the fallback was strictly weaker than the path
-  // it backed up — and it ran precisely when the validated path had failed,
-  // which is when interference is most likely.
-  //
-  // Nothing is lost operationally: it queried the same servers over the same
-  // UDP/123 with a weaker parser. The RTC/system-clock fallback below is a
-  // separate decision and stays.
-
-  // No server answered, but the clock itself may still be usable. Requiring a
-  // validated reply above removed something the old plausible-clock test was
-  // doing by accident: an RTC-backed device on a network that blocks NTP (UDP/123) while
-  // allowing the broker (443) stayed synced and kept minting JWTs. _ntp_synced gates
-  // slot setup outright, so losing that strands those deployments with no slots at
-  // all. Keep the behaviour, but as its own decision rather than as a claim about a
-  // server that never replied. Not on the validation path — `set mqtt.ntp` asks
-  // whether that server works, and the clock cannot answer for it.
-  if (!ntp_ok) {
-    const unsigned long system_time = (unsigned long)time(nullptr);
-    // On a cold boot with a detected RTC chip these disagree: ESP32RTCClock::begin()
-    // stamps libc with a 2024 placeholder on power-on, AutoDiscoverRTCClock::begin()
-    // never copies the chip into it, and getCurrentTime() reads the chip. Asking libc
-    // alone would reject a board that knows exactly what time it is.
-    const unsigned long rtc_time = _rtc ? (unsigned long)_rtc->getCurrentTime() : 0;
-    const MQTTConnectionPolicy::ClockSource source = MQTTConnectionPolicy::chooseFallbackClock(
-        primary_only, (uint32_t)system_time, (uint32_t)rtc_time, (uint32_t)kMinValidEpoch);
-    if (source != MQTTConnectionPolicy::ClockSource::None) {
-      const bool from_rtc = (source == MQTTConnectionPolicy::ClockSource::Rtc);
-      epochTime = from_rtc ? rtc_time : system_time;
-      ntp_ok = true;
-      MQTT_DEBUG_PRINTLN("No NTP server answered; continuing on the existing %s: %lu",
-          from_rtc ? "RTC" : "system clock", epochTime);
-    }
-  }
-
-  if (ntp_ok) {
-    if (ntp_server_used != nullptr) {
-      const uint32_t current = _rtc ? _rtc->getCurrentTime() : (uint32_t)time(nullptr);
-      const auto step = NtpSyncPolicy::decideStep(
-          current, (uint32_t)epochTime,
-          NtpSyncPolicy::allowFullStepBack(allow_step_back, _ntp_validated_once));
-      if (step.clamped) {
-        MQTT_DEBUG_PRINTLN("NTP backward step clamped: current=%lu proposed=%lu applied=%lu",
-            (unsigned long)current, epochTime, (unsigned long)step.applied);
-      }
-      epochTime = step.applied;
-      _ntp_validated_once = true;
-    }
-
-    // Take ownership of the system clock here, before anything reads it. configTime()
-    // only restarts SNTP and returns, and _rtc reaches settimeofday() on exactly one
-    // path: AutoDiscoverRTCClock writes a detected DS3231/RV3028/PCF8563/RX8130CE chip
-    // *instead of* its fallback, so on any board carrying one, libc keeps the pre-sync
-    // time. Everything downstream reads time(nullptr) — the stale-token test below, and
-    // the iat of every JWT minted from here on — so once _ntp_synced is true that call
-    // has to already return the epoch we accepted.
-    struct timeval accepted;
-    accepted.tv_sec = (time_t)epochTime;
-    accepted.tv_usec = 0;
-    settimeofday(&accepted, nullptr);
-
-    // Keep the process timezone at UTC without starting lwIP's SNTP. This used
-    // to be configTime(0, 0, ntp_server_used), whose timezone side effect is all
-    // that was wanted here — the rest of it starts a background SNTP poller that
-    // would go on setting the clock from replies nothing validates, for the life
-    // of the node (see the note where the SNTP fallback used to be). System time
-    // is UTC; the prefs Timezone is applied separately by the message builders.
-    setenv("TZ", "UTC0", 1);
-    tzset();
-
-    if (_rtc) {
-      _rtc->setCurrentTime(epochTime);
-    }
-
+  if (result.ok) {
     bool was_ntp_synced = _ntp_synced;
     _ntp_synced = true;
     _last_ntp_sync = millis();
     sync_in_progress = false;
 
-    MQTT_DEBUG_PRINTLN("Time synced: %lu (via %s)", epochTime,
-        ntp_server_used ? ntp_server_used : "existing clock");
+    MQTT_DEBUG_PRINTLN("Time synced: %lu (via %s)", result.applied,
+        result.source == NtpClockSync::Source::Server ? servers[result.server_index] : "existing clock");
 
     // If slots are already set up and the time jumped significantly (e.g., SNTP
     // initially returned stale RTC time, then a later sync corrected it), re-issue
@@ -5422,8 +5341,7 @@ void MQTTBridge::probeNtpReachability() {
   if (_stop_requested.load(std::memory_order_acquire)) return;
   #endif
   const char* servers[kMaxNtpServers];
-  int count = 0;
-  fillNtpServerList(_obs, servers, count);
+  const int count = fillNtpServerList(_obs, servers);
   if (count <= 0) return;
   // One server per round bounds the stall to a single lookup and probe.
   const int i = _reachability_server_idx % count;
@@ -5469,8 +5387,7 @@ uint8_t MQTTBridge::candidateSlotCount() const {
 // the RTC — this is a read-only diagnostic and must leave the system clock untouched.
 void MQTTBridge::runNtpDiagProbe(uint32_t probe_id) {
   const char* servers[kMaxNtpServers];
-  int count = 0;
-  fillNtpServerList(_obs, servers, count);
+  const int count = fillNtpServerList(_obs, servers);
 
   // Probe into a local table so a reader can still copy the previous snapshot
   // while this probe runs.
@@ -5570,58 +5487,27 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
   const bool have_snapshot =
       copyNtpDiagSnapshot(snapshot, &count, &completed_id, &age_ms) && completed_id != 0;
 
-  uint32_t running = _ntp_diag_running_id.load(std::memory_order_acquire);
-  uint32_t requested = _ntp_diag_request_id.load(std::memory_order_relaxed);
-  // The probe that produced the snapshot may still be marked running for an instant
-  // after it published; do not report it as a second, newer probe.
-  if (have_snapshot && running == completed_id) running = 0;
-
-  // Ask for a fresh probe when nothing is running and what we have is stale (or
-  // missing). Repeated reads inside the refresh window reuse the snapshot rather
-  // than queueing probe after probe.
-  bool started_probe = false;
-  if (running == 0 && (!have_snapshot || age_ms >= kNtpDiagRefreshMs)) {
-    requested = requested + 1;
-    if (requested == 0) requested = 1;   // 0 means "never asked"
-    _ntp_diag_request_id.store(requested, std::memory_order_release);
-    started_probe = true;
+  const uint32_t running = _ntp_diag_running_id.load(std::memory_order_acquire);
+  const uint32_t requested = _ntp_diag_request_id.load(std::memory_order_relaxed);
+  const auto request = NtpDiagPolicy::decideRequest(
+      running, completed_id, have_snapshot, age_ms, kNtpDiagRefreshMs, requested);
+  if (request.started_probe) {
+    _ntp_diag_request_id.store(request.requested, std::memory_order_release);
   }
 
-  // The snapshot is identified by the request id it belongs to and its age, so a
-  // completion that lands late cannot be mistaken for the answer to a newer read.
   char snapshot_label[40] = "";
   if (have_snapshot) {
-    const uint32_t secs = age_ms / 1000;
-    char age[16];
-    if (secs < 60) snprintf(age, sizeof(age), "%lus ago", (unsigned long)secs);
-    else if (secs < 3600) snprintf(age, sizeof(age), "%lum ago", (unsigned long)(secs / 60));
-    else snprintf(age, sizeof(age), "%luh ago", (unsigned long)(secs / 3600));
-    snprintf(snapshot_label, sizeof(snapshot_label), "#%lu %s",
-             (unsigned long)completed_id, age);
+    NtpDiagPolicy::formatSnapshotLabel(snapshot_label, sizeof(snapshot_label), completed_id, age_ms);
   }
 
+  uint32_t running_age_ms = 0;
+  if (request.running != 0) {
+    running_age_ms = (uint32_t)millis() - _ntp_diag_started_ms.load(std::memory_order_relaxed);
+  }
   char probe_note[64] = "";
-  if (running != 0) {
-    snprintf(probe_note, sizeof(probe_note), "probe #%lu running (%lus)",
-             (unsigned long)running,
-             (unsigned long)(((uint32_t)millis() -
-                              _ntp_diag_started_ms.load(std::memory_order_relaxed)) / 1000));
-  } else if (started_probe) {
-    snprintf(probe_note, sizeof(probe_note), "probe #%lu started", (unsigned long)requested);
-  }
+  NtpDiagPolicy::formatProbeNote(probe_note, sizeof(probe_note), request, running_age_ms);
 
-  if (!have_snapshot) {
-    snprintf(reply, reply_size, "> NTP diag: %s - read again in a few seconds",
-             probe_note[0] ? probe_note : "no result yet");
-    return true;
-  }
-
-  int ok_count = 0;
-  for (int i = 0; i < count; i++) {
-    if (snapshot[i].ok) ok_count++;
-  }
-
-  if (verbose) {
+  if (have_snapshot && verbose) {
     // Detailed table to the serial console; reply carries a short summary (the operator
     // sees the table above the "-> <reply>" line). Mirrors the dumpLogFile() convention.
     Serial.printf("NTP diag %s - %d server(s):\r\n", snapshot_label, count);
@@ -5638,27 +5524,9 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
         Serial.printf("  %-20s FAIL  %s\r\n", r.server, r.why ? r.why : "no reply");
       }
     }
-    if (probe_note[0]) {
-      snprintf(reply, reply_size, "> NTP diag %s: %d/%d OK (%s) (see console)",
-               snapshot_label, ok_count, count, probe_note);
-    } else {
-      snprintf(reply, reply_size, "> NTP diag %s: %d/%d OK (see console)",
-               snapshot_label, ok_count, count);
-    }
-  } else {
-    // Compact list for LoRa: "#N <age>[(probe note)]" then one "<server> ok|fail"
-    // per line, bounded to reply_size.
-    int pos = 0;
-    if (probe_note[0]) {
-      replyAppendf(reply, reply_size, &pos, "%s (%s)", snapshot_label, probe_note);
-    } else {
-      replyAppendf(reply, reply_size, &pos, "%s", snapshot_label);
-    }
-    for (int i = 0; i < count; i++) {
-      const NtpDiagResult& r = snapshot[i];
-      replyAppendf(reply, reply_size, &pos, "\n%s %s", r.server, r.ok ? "ok" : "fail");
-    }
   }
+  NtpDiagPolicy::formatReply(reply, reply_size, have_snapshot, verbose,
+                            snapshot_label, probe_note, snapshot, count);
   return true;
 }
 
