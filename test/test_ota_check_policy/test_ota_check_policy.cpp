@@ -93,6 +93,15 @@ TEST(OtaCheckPolicy, ErrorsAndSpawnFailuresUseTheSameCacheAndPermitUpdates) {
   EXPECT_TRUE(OTA::read(state, 60101, 0).start);
 }
 
+TEST(OtaCheckPolicy, FreshCacheIsNotHiddenByAnotherChannelsCheck) {
+  OTA::State state;
+  OTA::complete(state, 100, 0);
+  EXPECT_EQ(OTA::Reply::Started, OTA::read(state, 200, 1).reply);
+  auto back = OTA::read(state, 300, 0);
+  EXPECT_EQ(OTA::Reply::Cached, back.reply);
+  EXPECT_FALSE(back.start);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

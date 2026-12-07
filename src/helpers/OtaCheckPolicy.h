@@ -27,8 +27,9 @@ inline Read read(State& state, uint32_t now, uint8_t channel) {
   const bool start = state.activity == Activity::Idle &&
                      (!cached || age >= kRefreshMs);
   if (start) state.activity = Activity::Check;
-  // A refresh in progress answers Started/Running, so every caller waits for the fresh result.
+  // A fresh result answers at once; a refresh in progress answers Started/Running.
   return {start ? Reply::Started :
+          (cached && age < kRefreshMs) ? Reply::Cached :
           state.activity == Activity::Check ? Reply::Running :
           cached ? Reply::Cached : Reply::Busy,
           start, age};

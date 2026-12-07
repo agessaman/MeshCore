@@ -599,10 +599,11 @@ void WebConfigServer::drainBatch(uint32_t now) {
       if (running && !CliAwaitPolicy::expired(now, _await_started)) {
         return;
       }
-      // Timed out: show the last progress; the operator can read it again later.
+      // Final (or timed out: the last progress). Keep a reflected companion prefix.
       BatchEntry& e = _batch[_batch_next];
-      strncpy(e.reply, poll_reply[0] ? poll_reply : e.reply, sizeof(e.reply) - 1);
-      e.reply[sizeof(e.reply) - 1] = 0;
+      const size_t keep = CliAwaitPolicy::prefixLen(e.cmd);
+      snprintf(e.reply + keep, sizeof(e.reply) - keep, "%s",
+               poll_reply[0] ? poll_reply : "ERR: result unavailable; read it again");
       _await_poll = NULL;
       _batch_next++;
     }
