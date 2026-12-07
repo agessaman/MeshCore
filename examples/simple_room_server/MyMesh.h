@@ -147,6 +147,8 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
     uint32_t sender_timestamp = 0;
     uint32_t started_ms = 0;
     uint32_t last_poll_ms = 0;
+    char prefix[3];
+    uint8_t prefix_len = 0;
   } _pending_cli;
   void pollPendingCliReply();
 #endif

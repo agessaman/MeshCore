@@ -16,6 +16,16 @@ static inline bool isPing(const char* cmd) {
   return cmd && strncmp(cmd, "ping", 4) == 0 && (cmd[4] == '\0' || cmd[4] == ' ');
 }
 
+// Companion-radio CLI prefix ("ab|cmd"), reflected at the start of the reply.
+static inline size_t prefixLen(const char* cmd) {
+  if (cmd) while (*cmd == ' ') cmd++;
+  return (cmd && strlen(cmd) > 4 && cmd[2] == '|') ? 3 : 0;
+}
+
+static inline bool pingStarted(const char* reply) {
+  return reply && strncmp(reply, "> ping #", 8) == 0 && strstr(reply, " started (") != NULL;
+}
+
 static inline bool pingRunning(const char* reply) {
   return reply && strncmp(reply, "> ping #", 8) == 0 &&
          (strstr(reply, " started (") != NULL || strstr(reply, " running") != NULL);
@@ -27,8 +37,15 @@ static inline bool otaCheckRunning(const char* reply) {
 }
 
 // The command that reads the job's result, or NULL when the reply is already final.
+// A ping that only found another ping running is final: its result is not this request's.
 static inline const char* pollCommand(const char* cmd, const char* reply) {
-  if (isPing(cmd) && pingRunning(reply)) return "get link.ping";
+  if (cmd) while (*cmd == ' ') cmd++;
+  const size_t skip = prefixLen(cmd);
+  if (skip && reply && strncmp(reply, cmd, skip) == 0) {
+    cmd += skip;
+    reply += skip;
+  }
+  if (isPing(cmd) && pingStarted(reply)) return "get link.ping";
   if (cmd && strncmp(cmd, "ota check", 9) == 0 && otaCheckRunning(reply)) return "ota check";
   return NULL;
 }

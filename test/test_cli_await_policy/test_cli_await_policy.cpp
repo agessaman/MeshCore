@@ -5,7 +5,7 @@
 TEST(CliAwaitPolicy, PingStartIsHeldUntilTheResult) {
   using namespace CliAwaitPolicy;
   EXPECT_STREQ(pollCommand("ping", "> ping #1 started (gw 192.168.1.1)"), "get link.ping");
-  EXPECT_STREQ(pollCommand("ping 1.1.1.1", "> ping #2 running"), "get link.ping");
+  EXPECT_EQ(pollCommand("ping 1.1.1.1", "> ping #2 running"), nullptr);
   EXPECT_TRUE(stillRunning("get link.ping", "> ping #2 running (1/3)"));
   EXPECT_FALSE(stillRunning("get link.ping", "> ping #2 3s ago 1.1.1.1 3/3 avg 9ms"));
 }
@@ -27,6 +27,17 @@ TEST(CliAwaitPolicy, OtaCheckIsHeldUntilTheResult) {
                "ota check");
   EXPECT_TRUE(stillRunning("ota check", "OTA check running; result follows"));
   EXPECT_FALSE(stillRunning("ota check", "[0s ago] update available: a -> b (1 behind)"));
+}
+
+TEST(CliAwaitPolicy, CompanionPrefixIsSkippedForMatching) {
+  EXPECT_EQ(CliAwaitPolicy::prefixLen("ab|ota check"), 3u);
+  EXPECT_EQ(CliAwaitPolicy::prefixLen("ota check"), 0u);
+  EXPECT_EQ(CliAwaitPolicy::prefixLen("  ab|ota check"), 3u);
+  EXPECT_STREQ(CliAwaitPolicy::pollCommand("ab|ota check", "ab|OTA check started; read again in a few seconds"),
+               "ota check");
+  EXPECT_STREQ(CliAwaitPolicy::pollCommand("x1|ping", "x1|> ping #3 started (gw 10.0.0.1)"),
+               "get link.ping");
+  EXPECT_EQ(CliAwaitPolicy::pollCommand("ab|ver", "ab|v1.19"), nullptr);
 }
 
 TEST(CliAwaitPolicy, PollPacingAndDeadlineAreWrapSafe) {
