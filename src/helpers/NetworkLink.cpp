@@ -416,6 +416,12 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     // It must be set before WiFi.mode()/begin() for the first DHCP exchange.
     if (_hostname[0] != '\0') WiFi.setHostname(_hostname);
     WiFi.mode(WIFI_STA);
+    // WiFi.mode() returns early when the STA is already up (e.g. after a WebConfig AP),
+    // and the cached name is only copied at STA start; set it on the live netif too.
+    if (_hostname[0] != '\0') {
+      esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+      if (sta) esp_netif_set_hostname(sta, _hostname);
+    }
     WiFi.setAutoReconnect(true);
     // Scan every channel and join the strongest AP; the default takes the first one found.
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
