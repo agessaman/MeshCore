@@ -26,15 +26,15 @@ TEST(OtaCheckPolicy, CompletedCheckIsCachedEvenAtZeroMillis) {
   EXPECT_EQ(OTA::Activity::Idle, state.activity);
 }
 
-TEST(OtaCheckPolicy, RefreshStartsAtSixtySecondsAndKeepsCachedResult) {
+TEST(OtaCheckPolicy, RefreshStartsAtSixtySecondsAndReportsItRunning) {
   OTA::State state;
   OTA::complete(state, 123, 0);
   EXPECT_FALSE(OTA::read(state, 60122, 0).start);
   auto stale = OTA::read(state, 60123, 0);
-  EXPECT_EQ(OTA::Reply::Cached, stale.reply);
+  EXPECT_EQ(OTA::Reply::Started, stale.reply);
   EXPECT_TRUE(stale.start);
   auto repeat = OTA::read(state, 60124, 0);
-  EXPECT_EQ(OTA::Reply::Cached, repeat.reply);
+  EXPECT_EQ(OTA::Reply::Running, repeat.reply);
   EXPECT_FALSE(repeat.start);
   OTA::complete(state, 60125, 0);
   EXPECT_EQ(1u, OTA::read(state, 60126, 0).age_ms);
