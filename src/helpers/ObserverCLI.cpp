@@ -1342,7 +1342,7 @@ bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, cha
 #ifdef WITH_MQTT_BRIDGE
 #ifdef ESP_PLATFORM
   if (strncmp(command, "ping", 4) == 0 && (command[4] == '\0' || command[4] == ' ')) {
-    LinkPing::start(command + 4, reply, 160);
+    LinkPing::start(command + 4, reply, 160, sender_timestamp == 0);
     return true;
   }
 #endif
@@ -1412,7 +1412,8 @@ bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, cha
       if (_callbacks->isDeferredOtaUpdatePending()) {
         strcpy(reply, "ERR: OTA update pending; retry check later");
       } else {
-        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply);
+        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply,
+                         sender_timestamp == 0);
       }
     } else {
       // `ota update`: cheap pre-check first (plain HTTP, bridge stays up). Only

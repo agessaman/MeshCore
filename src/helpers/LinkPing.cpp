@@ -12,6 +12,7 @@ namespace {
 
 portMUX_TYPE ping_mux = portMUX_INITIALIZER_UNLOCKED;
 LinkPingPolicy::Snapshot last_ping{};
+bool report_to_serial = false;
 
 LinkPingPolicy::Snapshot readSnapshot() {
   portENTER_CRITICAL(&ping_mux);
@@ -48,17 +49,30 @@ void onEnd(esp_ping_handle_t session, void*) {
   portENTER_CRITICAL(&ping_mux);
   last_ping.completed_ms = completed_ms;
   last_ping.running = false;
+  const auto snapshot = last_ping;
+  const bool report = report_to_serial;
+  report_to_serial = false;
   portEXIT_CRITICAL(&ping_mux);
+  if (report) {
+    char reply[160];
+    LinkPingPolicy::formatStatus(reply, sizeof(reply), snapshot, completed_ms);
+    Serial.printf("  -> %s\n", reply);
+  }
 }
 
 }  // namespace
 
-void LinkPing::start(const char* input, char* reply, size_t reply_size) {
+void LinkPing::start(const char* input, char* reply, size_t reply_size, bool serial) {
   using namespace LinkPingPolicy;
 
   // Both CLI entry points run on the node loop.
   const Snapshot previous = readSnapshot();
   if (previous.running) {
+    if (serial) {
+      portENTER_CRITICAL(&ping_mux);
+      report_to_serial = true;
+      portEXIT_CRITICAL(&ping_mux);
+    }
     formatBusy(reply, reply_size, previous.id);
     return;
   }
@@ -94,6 +108,8 @@ void LinkPing::start(const char* input, char* reply, size_t reply_size) {
   config.interval_ms = 1000;
   config.timeout_ms = 1000;
   config.data_size = 32;
+  // Room for formatting and printing the serial report from the end callback.
+  config.task_stack_size = 4096;
   IP_ADDR4(&config.target_addr, ip[0], ip[1], ip[2], ip[3]);
 
   esp_ping_callbacks_t callbacks{};
@@ -110,10 +126,16 @@ void LinkPing::start(const char* input, char* reply, size_t reply_size) {
   snapshot.id = nextId(previous.id);
   snapshot.running = true;
   formatTarget(snapshot, target, ip);
-  publishSnapshot(snapshot);
+  portENTER_CRITICAL(&ping_mux);
+  last_ping = snapshot;
+  report_to_serial = serial;
+  portEXIT_CRITICAL(&ping_mux);
   if (esp_ping_start(session) != ESP_OK) {
     esp_ping_delete_session(session);
     publishSnapshot(previous);
+    portENTER_CRITICAL(&ping_mux);
+    report_to_serial = false;
+    portEXIT_CRITICAL(&ping_mux);
     formatError(reply, reply_size, "start failed");
     return;
   }

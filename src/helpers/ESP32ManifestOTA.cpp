@@ -35,6 +35,7 @@ static struct {
   ESP32Board* board;
   const char* version;
   uint8_t channel;
+  bool report_to_serial;
   char reply[160];
 } ota_check;
 
@@ -53,11 +54,15 @@ static void ota_check_entry(void*) {
   portENTER_CRITICAL(&ota_check_mux);
   memcpy(ota_check.reply, reply, sizeof(reply));
   OtaCheckPolicy::complete(ota_check.state, now, channel);
+  const bool report = ota_check.report_to_serial;
+  ota_check.report_to_serial = false;
   portEXIT_CRITICAL(&ota_check_mux);
+  if (report) Serial.printf("  -> %s\n", reply);
   vTaskDelete(nullptr);
 }
 
-void ESP32Board::otaCheck(uint8_t channel, const char* current_ver, char reply[]) {
+void ESP32Board::otaCheck(uint8_t channel, const char* current_ver, char reply[],
+                          bool report_to_serial) {
   char snapshot[160] = {};
   portENTER_CRITICAL(&ota_check_mux);
   const auto read = OtaCheckPolicy::read(ota_check.state, millis(), channel);
@@ -68,6 +73,11 @@ void ESP32Board::otaCheck(uint8_t channel, const char* current_ver, char reply[]
     ota_check.board = this;
     ota_check.version = current_ver;
     ota_check.channel = channel;
+    ota_check.report_to_serial = false;
+  }
+  // A serial request to a running check also gets the result printed when it ends.
+  if (report_to_serial && (read.start || read.reply == OtaCheckPolicy::Reply::Running)) {
+    ota_check.report_to_serial = true;
   }
   portEXIT_CRITICAL(&ota_check_mux);
 
@@ -87,10 +97,12 @@ void ESP32Board::otaCheck(uint8_t channel, const char* current_ver, char reply[]
       snprintf(reply, 160, "[%lus ago] %s", (unsigned long)(read.age_ms / 1000), snapshot);
       break;
     case OtaCheckPolicy::Reply::Started:
-      strcpy(reply, "OTA check started; read again in a few seconds");
+      strcpy(reply, report_to_serial ? "OTA check started; result follows"
+                                     : "OTA check started; read again in a few seconds");
       break;
     case OtaCheckPolicy::Reply::Running:
-      strcpy(reply, "OTA check running; read again in a few seconds");
+      strcpy(reply, report_to_serial ? "OTA check running; result follows"
+                                     : "OTA check running; read again in a few seconds");
       break;
     case OtaCheckPolicy::Reply::Busy:
       strcpy(reply, "ERR: OTA update busy; retry check later");
@@ -528,7 +540,9 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
 #endif  // OTA_MANIFEST_BASE && OTA_VARIANT
 }
 #else
-void ESP32Board::otaCheck(uint8_t channel, const char* current_ver, char reply[]) {
+void ESP32Board::otaCheck(uint8_t channel, const char* current_ver, char reply[],
+                          bool report_to_serial) {
+  (void)report_to_serial;
   strcpy(reply, "ERR: not supported");
 }
 bool ESP32Board::otaFromManifest(const char* manifest_base, const char* current_ver, bool dry_run, char reply[]) {
