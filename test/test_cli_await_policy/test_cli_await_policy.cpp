@@ -51,6 +51,18 @@ TEST(CliAwaitPolicy, PollPacingAndDeadlineAreWrapSafe) {
   EXPECT_TRUE(expired(19000, 0xFFFFF000u - 1000));
 }
 
+TEST(CliAwaitPolicy, NtpDiagWaitsForARunningProbe) {
+  using namespace CliAwaitPolicy;
+  EXPECT_STREQ(pollCommand("get mqtt.ntp.diag", "> NTP diag: probe #3 started; result follows"),
+               "get mqtt.ntp.diag");
+  EXPECT_STREQ(pollCommand("get mqtt.ntp.diag", "> NTP diag #2 5m ago (probe #3 started)\npool.ntp.org ok"),
+               "get mqtt.ntp.diag");
+  EXPECT_EQ(pollCommand("get mqtt.ntp.diag", "> NTP diag #3 2s ago: 5/5 OK (see console)"), nullptr);
+  EXPECT_EQ(pollCommand("get mqtt.ntp.diag", "> NTP diag #3 2s ago\npool.ntp.org ok"), nullptr);
+  EXPECT_TRUE(stillRunning("get mqtt.ntp.diag", "> NTP diag: probe #3 running (4s); result follows"));
+  EXPECT_FALSE(stillRunning("get mqtt.ntp.diag", "> NTP diag #3 0s ago: 5/5 OK (see console)"));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

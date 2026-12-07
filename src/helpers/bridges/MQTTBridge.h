@@ -326,6 +326,7 @@ private:
   // missing or stale, so the caller never waits. _ntp_diag_seq is odd while the task
   // publishes. The table copy is a short critical section.
   std::atomic<uint32_t> _ntp_diag_request_id{0};    // bumped by a reader wanting fresh results
+  std::atomic<bool> _ntp_diag_serial_report{false}; // a serial reader waits for the running probe's table
   std::atomic<uint32_t> _ntp_diag_running_id{0};    // id the MQTT task is probing for (0 = idle)
   std::atomic<uint32_t> _ntp_diag_completed_id{0};  // id the published snapshot belongs to
   std::atomic<uint32_t> _ntp_diag_seq{0};           // odd while the snapshot is being written
