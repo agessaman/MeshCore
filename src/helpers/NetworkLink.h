@@ -69,6 +69,12 @@ class NetworkLink {
   virtual void lockSwitching() {}
   virtual void unlockSwitching() {}
 
+  virtual void noteResolveFailure(bool corroborates) { (void)corroborates; }
+  virtual void noteNetworkProof() {}
+#ifdef TEST_LINK_STALL
+  virtual bool testLinkStall() { return false; }
+#endif
+
   virtual bool isConnected() const = 0;
   virtual IPAddress localIP() const = 0;
   virtual int rssi() const = 0;  // INT_MIN when the selected medium has no RSSI.
