@@ -20,6 +20,7 @@
 #include <climits>
 #include <new>
 #ifdef ESP_PLATFORM
+#include "LinkPing.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_wifi.h>
@@ -1179,6 +1180,10 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
     activeNetworkLink().formatDiagnostics(reply, 160);
   } else if (strcmp(config, "link.dns") == 0) {
     activeNetworkLink().formatDns(reply, 160);
+#ifdef ESP_PLATFORM
+  } else if (strcmp(config, "link.ping") == 0) {
+    LinkPing::formatStatus(reply, 160);
+#endif
   } else if (memcmp(config, "link.status", 11) == 0 ||
              memcmp(config, "wifi.status", 11) == 0) {
     NetworkLink& network = activeNetworkLink();
@@ -1335,6 +1340,12 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
 
 bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
+#ifdef ESP_PLATFORM
+  if (strncmp(command, "ping", 4) == 0 && (command[4] == '\0' || command[4] == ' ')) {
+    LinkPing::start(command + 4, reply, 160, sender_timestamp == 0);
+    return true;
+  }
+#endif
 #if defined(ESP_PLATFORM) && defined(TEST_LINK_STALL)
   if (sender_timestamp == 0 && strcmp(command, "test link.stall") == 0) {
     strcpy(reply, activeNetworkLink().testLinkStall()
@@ -1401,7 +1412,8 @@ bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, cha
       if (_callbacks->isDeferredOtaUpdatePending()) {
         strcpy(reply, "ERR: OTA update pending; retry check later");
       } else {
-        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply);
+        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply,
+                         sender_timestamp == 0);
       }
     } else {
       // `ota update`: cheap pre-check first (plain HTTP, bridge stays up). Only

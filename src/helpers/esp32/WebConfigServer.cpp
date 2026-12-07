@@ -1,6 +1,7 @@
 #if defined(ESP_PLATFORM) && defined(WITH_MQTT_BRIDGE)
 
 #include "WebConfigServer.h"
+#include "../CliAwaitPolicy.h"
 
 #include <WiFi.h>
 #include <AsyncTCP.h>
@@ -466,8 +467,11 @@ void WebConfigServer::finalizeTeardown() {
   _stop_warn_at = 0;
   _stop_warned = false;
   _reboot_at = 0;
+  // A batch stopped mid-drain still owes its end callback (queued bridge restarts).
+  if (_batch_state == BATCH_PENDING && (_batch_next > 0 || _await_poll)) _cb->onConfigBatchEnd();
   _batch_state = BATCH_IDLE;
   _batch_next = 0;
+  _await_poll = NULL;
   _batch_reboot_armed = false;
   memset(_session_secret, 0, sizeof(_session_secret));
   _session_generation = 0;
@@ -574,12 +578,40 @@ void WebConfigServer::drainBatch(uint32_t now) {
   // write, and flash writes stall the WiFi task (flash cache off); running a
   // whole batch back-to-back starves the softAP of beacons long enough for
   // clients (iPhones especially) to drop off mid-save.
-  if (_batch_next == 0) {
+  if (_batch_next == 0 && !_await_poll) {
     _cb->onConfigBatchStart();
+  } else if (_await_poll) {
+    // Polled below at its own pace.
   } else if (WebConfigBatch::drainMustWait(_batch_next, _batch_count, now, _batch_last_cmd)) {
     return;  // let the WiFi task breathe between flash writes
   }
-  if (_batch_next < _batch_count) {
+  if (_await_poll && _batch_next < _batch_count) {
+    if (!CliAwaitPolicy::pollDue(now, _await_last)) return;
+    _await_last = now;
+    char poll[24];
+    char poll_reply[160] = {0};
+    strncpy(poll, _await_poll, sizeof(poll) - 1);
+    poll[sizeof(poll) - 1] = 0;
+    {
+      WCLock lock(_mux);
+      _cb->execCommand(poll, poll_reply);
+      const bool running = poll_reply[0] == 0 || CliAwaitPolicy::stillRunning(_await_poll, poll_reply);
+      if (running && !CliAwaitPolicy::expired(now, _await_started)) {
+        return;
+      }
+      // Final (or timed out: the last progress). Keep a reflected companion prefix.
+      BatchEntry& e = _batch[_batch_next];
+      const size_t keep = CliAwaitPolicy::prefixLen(e.cmd);
+      snprintf(e.reply + keep, sizeof(e.reply) - keep, "%s",
+               poll_reply[0] ? poll_reply : "ERR: result unavailable; read it again");
+      _await_poll = NULL;
+      _batch_next++;
+    }
+    _batch_last_cmd = millis();
+    Serial.printf("WC: cli %d/%d done after %lums\n", (int)_batch_next, (int)_batch_count,
+                  (unsigned long)(_batch_last_cmd - _await_started));
+    if (!WebConfigBatch::drainFinished(_batch_next, _batch_count)) return;
+  } else if (_batch_next < _batch_count) {
     uint32_t t0 = millis();
     // Hold _mux across the setter: it mutates the same _prefs/_obs strings that
     // handleConfigGet() serializes on the async_tcp task, so without the lock
@@ -625,6 +657,15 @@ void WebConfigServer::drainBatch(uint32_t now) {
       if (_batch_kind != BATCH_CLI || WebConfigBatch::cliReplyGatesReboot(e.cmd)) {
         _batch_all_ok = WebConfigBatch::nextAllOk(
             _batch_all_ok, WebConfigBatch::cliWriteSucceeded(e.reply));
+      }
+      // Hold a background-job entry (index not advanced) until its result is in.
+      const char* poll = _batch_kind == BATCH_CLI
+                             ? CliAwaitPolicy::pollCommand(e.cmd, e.reply) : NULL;
+      if (poll) {
+        _await_poll = poll;
+        _await_started = millis();
+        _await_last = _await_started;
+        return;
       }
       _batch_next++;
     }
@@ -1196,6 +1237,7 @@ void WebConfigServer::handleConfigPost(AsyncWebServerRequest* req) {
   _batch_kind = BATCH_CONFIG;
   _batch_count = count;
   _batch_next = 0;
+  _await_poll = NULL;
   _batch_reboot = reboot_after;
   _batch_reboot_armed = false;
   _batch_all_ok = true;
@@ -1434,6 +1476,7 @@ void WebConfigServer::handleCliPost(AsyncWebServerRequest* req) {
   _batch_kind = BATCH_CLI;
   _batch_count = count;
   _batch_next = 0;
+  _await_poll = NULL;
   _batch_reboot = defer_reboot;
   _batch_reboot_armed = false;
   _batch_all_ok = true;

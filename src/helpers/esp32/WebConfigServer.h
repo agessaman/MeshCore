@@ -169,6 +169,10 @@ private:
   // reused/lost/concurrent result can't be mistaken for this client's own.
   char _batch_reqid[24] = {0};
   BatchEntry _batch[MAX_BATCH];
+  // Entry held until its background job (ping / ota check) reports a result.
+  const char* _await_poll = NULL;
+  uint32_t _await_started = 0;
+  uint32_t _await_last = 0;
 
   // LAN-mode session (single slot; new login evicts the old session)
   uint8_t _session_secret[32] = {0};
