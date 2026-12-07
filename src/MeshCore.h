@@ -79,7 +79,10 @@ public:
   // dry_run is true the build is only reported, not flashed. Observer (ESP32+WiFi) builds only.
   virtual bool otaFromManifest(const char* manifest_base, const char* current_ver, bool dry_run, char reply[]) { return false; }
   // The board and current_ver must outlive the background check.
-  virtual void otaCheck(uint8_t channel, const char* current_ver, char reply[]) {
+  // report_to_serial: also print the result to Serial when the background check ends.
+  virtual void otaCheck(uint8_t channel, const char* current_ver, char reply[],
+                        bool report_to_serial = false) {
+    (void)report_to_serial;
     strcpy(reply, "ERR: online OTA not supported on this build");
   }
 
