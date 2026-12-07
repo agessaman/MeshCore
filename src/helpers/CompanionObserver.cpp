@@ -53,8 +53,13 @@ void CompanionObserver::begin(mesh::Dispatcher* dispatcher, mesh::Radio* radio, 
   NetworkLink& link = activeNetworkLink();
   link.setWifiTxPower(obs->wifi_tx_power);
   char hostname[NetworkHostname::kBufferSize];
+#ifdef ADVERT_NAME
+  const bool default_name = strcmp(_host.getObserverNodeName(), ADVERT_NAME) == 0;
+#else
+  const bool default_name = false;
+#endif
   NetworkHostname::build(hostname, sizeof(hostname), _host.getObserverNodeName(),
-                         identity->pub_key, PUB_KEY_SIZE);
+                         identity->pub_key, PUB_KEY_SIZE, default_name);
   link.setHostname(hostname);
   if (link.isAutomatic()) {
     link.bootstrap(obs->wifi_ssid, obs->wifi_password, NETWORK_ETHERNET_BOOT_WAIT_MS);
