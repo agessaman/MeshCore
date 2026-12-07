@@ -30,7 +30,7 @@ TEST(NetworkHostname, PrefixesAndLowercasesReadableNodeName) {
   ASSERT_TRUE(NetworkHostname::build(hostname, sizeof(hostname),
                                      "Hill Repeater 2", kStableId,
                                      sizeof(kStableId)));
-  EXPECT_STREQ("meshcore-hill-repeater-2", hostname);
+  EXPECT_STREQ("meshcore-hill-repeater-2-abcd01", hostname);
   expectDhcpSafe(hostname);
 }
 
@@ -39,7 +39,7 @@ TEST(NetworkHostname, CollapsesInvalidRunsAndTrimsEdges) {
   ASSERT_TRUE(NetworkHostname::build(hostname, sizeof(hostname),
                                      "  Adam's___Hill / Repeater!  ",
                                      kStableId, sizeof(kStableId)));
-  EXPECT_STREQ("meshcore-adam-s-hill-repeater", hostname);
+  EXPECT_STREQ("meshcore-adam-s-hill-rep-abcd01", hostname);
   expectDhcpSafe(hostname);
 }
 
@@ -95,12 +95,12 @@ TEST(NetworkHostname, MalformedUtf8CannotReachDhcpHostname) {
   expectDhcpSafe(hostname);
 }
 
-TEST(NetworkHostname, KeepsExactBoundaryWithoutIdentitySuffix) {
+TEST(NetworkHostname, ShortensAtTheBoundaryToKeepTheSuffix) {
   char hostname[NetworkHostname::kBufferSize];
   ASSERT_TRUE(NetworkHostname::build(hostname, sizeof(hostname),
                                      "abcdefghijklmnopqrstuv", kStableId,
                                      sizeof(kStableId)));
-  EXPECT_STREQ("meshcore-abcdefghijklmnopqrstuv", hostname);
+  EXPECT_STREQ("meshcore-abcdefghijklmno-abcd01", hostname);
   EXPECT_EQ(NetworkHostname::kMaxLength, strlen(hostname));
 }
 
@@ -133,17 +133,15 @@ TEST(NetworkHostname, RejectsMissingOutputBuffer) {
                                       sizeof(kStableId)));
 }
 
-TEST(NetworkHostname, ForcedIdentityTellsDefaultNamedNodesApart) {
+TEST(NetworkHostname, SameNameOnTwoNodesGivesDistinctHostnames) {
   const uint8_t a[] = {0xC8, 0xC8, 0xC8, 0x58};
   const uint8_t b[] = {0x12, 0x34, 0x56, 0x78};
   char first[NetworkHostname::kBufferSize];
   char second[NetworkHostname::kBufferSize];
-  ASSERT_TRUE(NetworkHostname::build(first, sizeof(first), "MQTT Observer", a, sizeof(a), true));
-  ASSERT_TRUE(NetworkHostname::build(second, sizeof(second), "MQTT Observer", b, sizeof(b), true));
-  EXPECT_STREQ(first, "meshcore-mqtt-observer-c8c8c8");
-  EXPECT_STREQ(second, "meshcore-mqtt-observer-123456");
-  ASSERT_TRUE(NetworkHostname::build(first, sizeof(first), "MQTT Observer", a, sizeof(a)));
-  EXPECT_STREQ(first, "meshcore-mqtt-observer");
+  ASSERT_TRUE(NetworkHostname::build(first, sizeof(first), "CAW CompObs 01", a, sizeof(a)));
+  ASSERT_TRUE(NetworkHostname::build(second, sizeof(second), "CAW CompObs 01", b, sizeof(b)));
+  EXPECT_STREQ(first, "meshcore-caw-compobs-01-c8c8c8");
+  EXPECT_STREQ(second, "meshcore-caw-compobs-01-123456");
 }
 
 int main(int argc, char** argv) {

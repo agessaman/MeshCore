@@ -36,6 +36,16 @@ static inline bool otaCheckRunning(const char* reply) {
                    strncmp(reply, "OTA check running", 17) == 0);
 }
 
+static inline bool isNtpDiag(const char* cmd) {
+  return cmd && strcmp(cmd, "get mqtt.ntp.diag") == 0;
+}
+
+// Matches both the serial summary and the compact LoRa list ("#2 5m ago (probe #3 started)").
+static inline bool ntpDiagRunning(const char* reply) {
+  const char* note = reply ? strstr(reply, "probe #") : NULL;
+  return note && (strstr(note, " started") != NULL || strstr(note, " running") != NULL);
+}
+
 // The command that reads the job's result, or NULL when the reply is already final.
 // A ping that only found another ping running is final: its result is not this request's.
 static inline const char* pollCommand(const char* cmd, const char* reply) {
@@ -46,6 +56,7 @@ static inline const char* pollCommand(const char* cmd, const char* reply) {
     reply += skip;
   }
   if (isPing(cmd) && pingStarted(reply)) return "get link.ping";
+  if (isNtpDiag(cmd) && ntpDiagRunning(reply)) return "get mqtt.ntp.diag";
   if (cmd && strncmp(cmd, "ota check", 9) == 0 && otaCheckRunning(reply)) return "ota check";
   return NULL;
 }
@@ -53,6 +64,7 @@ static inline const char* pollCommand(const char* cmd, const char* reply) {
 static inline bool stillRunning(const char* poll_cmd, const char* poll_reply) {
   if (!poll_cmd) return false;
   if (strcmp(poll_cmd, "get link.ping") == 0) return pingRunning(poll_reply);
+  if (strcmp(poll_cmd, "get mqtt.ntp.diag") == 0) return ntpDiagRunning(poll_reply);
   return otaCheckRunning(poll_reply);
 }
 
@@ -60,8 +72,12 @@ static inline bool pollDue(uint32_t now, uint32_t last_poll) {
   return (uint32_t)(now - last_poll) >= kPollMs;
 }
 
-static inline bool expired(uint32_t now, uint32_t started) {
-  return (uint32_t)(now - started) >= kMaxMs;
+// An NTP diag probe resolves servers one by one and can take ~35 s when DNS is down.
+static const uint32_t kNtpDiagMaxMs = 45000;
+
+static inline bool expired(uint32_t now, uint32_t started, const char* poll_cmd = NULL) {
+  const uint32_t max_ms = (poll_cmd && strcmp(poll_cmd, "get mqtt.ntp.diag") == 0) ? kNtpDiagMaxMs : kMaxMs;
+  return (uint32_t)(now - started) >= max_ms;
 }
 
 }  // namespace CliAwaitPolicy

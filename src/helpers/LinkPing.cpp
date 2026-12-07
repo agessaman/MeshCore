@@ -43,11 +43,14 @@ void onTimeout(esp_ping_handle_t, void*) {
 }
 
 void onEnd(esp_ping_handle_t session, void*) {
+  uint32_t transmitted = 0;
+  esp_ping_get_profile(session, ESP_PING_PROF_REQUEST, &transmitted, sizeof(transmitted));
   // IDF 4.4 frees the session in the ping task after this callback returns.
   esp_ping_delete_session(session);
   const uint32_t completed_ms = millis();
   portENTER_CRITICAL(&ping_mux);
   last_ping.completed_ms = completed_ms;
+  last_ping.sent = transmitted;
   last_ping.running = false;
   const auto snapshot = last_ping;
   const bool report = report_to_serial;

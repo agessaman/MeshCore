@@ -48,6 +48,7 @@ struct Snapshot {
   uint64_t reply_time_ms;
   unsigned received;
   unsigned timed_out;
+  unsigned sent;  // echoes the stack actually transmitted (set at the end)
   bool running;
   char target[84];
 };
@@ -95,7 +96,11 @@ inline void formatStatus(char* reply, size_t size, const Snapshot& snapshot, uin
     NtpDiagPolicy::formatSnapshotLabel(label, sizeof(label), snapshot.id,
                                       now_ms - snapshot.completed_ms);
     const unsigned attempted = snapshot.received + snapshot.timed_out;
-    if (snapshot.received == 0) {
+    if (snapshot.received == 0 && snapshot.sent < attempted) {
+      // Fewer echoes left than were attempted: the node could not send, so the target never saw them.
+      snprintf(reply, size, "> ping %s %s: 0/%u replies (%u sent: send failed)", label, snapshot.target,
+               attempted, snapshot.sent);
+    } else if (snapshot.received == 0) {
       snprintf(reply, size, "> ping %s %s: 0/%u replies (no answer)", label, snapshot.target, attempted);
     } else {
       const uint64_t avg_ms = (snapshot.reply_time_ms + snapshot.received / 2) / snapshot.received;

@@ -1525,7 +1525,7 @@ Requires WiFi connected and the MQTT bridge running.
 - `ping` or `ping gw` tests the selected link's IPv4 gateway.
 - `ping <ipv4>` tests another destination, such as `ping 1.1.1.1`. Hostnames are refused, so the test never depends on DNS; use `get mqtt.ntp.diag` to check name resolution.
 - `get link.ping` shows progress or the last result, including its age, reply count, and average round-trip time when replies arrive: `> ping #1 4s ago gw 192.168.1.1: 3/3 replies, avg 9ms`, or `0/3 replies (no answer)` when nothing came back.
-- Observers send `meshcore-<node name>` as their DHCP hostname on Wi-Fi and Ethernet, so the router's lease list shows the node name. A rename reaches the router after the next reboot.
+- Observers send `meshcore-<node name>-<first 6 hex digits of the public key>` as their DHCP hostname on Wi-Fi and Ethernet, so the router's lease list shows the node name. A rename reaches the router after the next reboot.
 
 Both ping commands work over serial and LoRa remote admin. On the serial console the result is also printed by itself when the session ends, and the WebConfig terminal and LoRa remote admin (repeater and room server) wait for it and reply once with the result, up to 20 seconds later. `get link.ping` reads it again. The start command returns at once with a request number and sends three 32-byte ICMP echoes in the background, with a one-second interval and timeout. Only one session can run at a time.
 

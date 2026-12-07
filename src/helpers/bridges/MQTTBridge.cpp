@@ -65,6 +65,24 @@ static_assert(MQTTBridge::kMaxNtpServers >= 1 + (int)kNtpBuiltinFallbackCount,
 
 // Shared so the retry loop can recognise "this name did not resolve" by pointer
 // and stop retrying: nothing was sent, so a second attempt changes nothing.
+// Detailed per-server table for the serial console.
+static void printNtpDiagTable(const char* label, const NtpDiagPolicy::NtpDiagResult* results, int count) {
+  Serial.printf("NTP diag %s - %d server(s):\r\n", label, count);
+  for (int i = 0; i < count; i++) {
+    const NtpDiagPolicy::NtpDiagResult& r = results[i];
+    if (r.ok) {
+      time_t t = (time_t)r.epoch;
+      struct tm tmv;
+      gmtime_r(&t, &tmv);   // caller-owned storage: gmtime()'s buffer is shared
+      Serial.printf("  %-20s OK    %04d-%02d-%02d %02d:%02d:%02d UTC\r\n",
+                    r.server, tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+                    tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    } else {
+      Serial.printf("  %-20s FAIL  %s\r\n", r.server, r.why ? r.why : "no reply");
+    }
+  }
+}
+
 static const char* const kNtpDnsFailedReason = "DNS failed";
 
 static int fillNtpServerList(const MQTTPrefs* prefs, const char* servers[]) {
@@ -3635,8 +3653,9 @@ void MQTTBridge::publishStatusToSlot(int index) {
     int result = slot.client->publish(status_topic, 1, use_retain, json_buffer, len);
     if (result <= 0) {
       MQTT_DEBUG_PRINTLN("MQTT%d status publish failed", index + 1);
-    } else if (crash_included) {
-      CrashReport::notePublished();
+    } else {
+      MQTT_DEBUG_PRINTLN("MQTT%d status queued (on connect)", index + 1);
+      if (crash_included) CrashReport::notePublished();
     }
   }
 }
@@ -5453,6 +5472,16 @@ void MQTTBridge::runNtpDiagProbe(uint32_t probe_id) {
   _ntp_diag_completed_ms.store(completed_ms, std::memory_order_relaxed);
   _ntp_diag_completed_id.store(probe_id, std::memory_order_release);
   _ntp_diag_seq.fetch_add(1, std::memory_order_acq_rel);   // -> even: readable
+
+  uint32_t report_id = probe_id;
+  if (_ntp_diag_report_id.compare_exchange_strong(report_id, 0, std::memory_order_acq_rel)) {
+    char label[40];
+    NtpDiagPolicy::formatSnapshotLabel(label, sizeof(label), probe_id, 0);
+    printNtpDiagTable(label, results, probed);
+    int ok = 0;
+    for (int i = 0; i < probed; i++) ok += results[i].ok ? 1 : 0;
+    Serial.printf("  -> > NTP diag %s: %d/%d OK\r\n", label, ok, probed);
+  }
 }
 
 // Copies the published snapshot, or reports that one is being written. See the
@@ -5491,7 +5520,7 @@ bool MQTTBridge::copyNtpDiagSnapshot(NtpDiagResult* out, int* count_out,
 
 // Reports the last completed probe and requests a fresh one when that snapshot
 // is missing or stale; returns without waiting for the probe.
-bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
+bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose, bool serial_follow) {
   if (!isRunning() || _stop_requested.load(std::memory_order_acquire) ||
       reply == nullptr || reply_size == 0) {
     return false;
@@ -5524,23 +5553,23 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
   char probe_note[64] = "";
   NtpDiagPolicy::formatProbeNote(probe_note, sizeof(probe_note), request, running_age_ms);
 
+  // A serial reader with a probe started or running gets that probe's table printed when it ends.
+  if (verbose && serial_follow && (request.running != 0 || request.started_probe)) {
+    const uint32_t id = request.running != 0 ? request.running : request.requested;
+    _ntp_diag_report_id.store(id, std::memory_order_release);
+    // Finished before the request was registered: answer from the fresh snapshot instead.
+    uint32_t expected = id;
+    if (_ntp_diag_completed_id.load(std::memory_order_acquire) == id &&
+        _ntp_diag_report_id.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
+      return ntpDiag(reply, reply_size, verbose, false);
+    }
+    snprintf(reply, reply_size, "> NTP diag: %s; result follows", probe_note);
+    return true;
+  }
   if (have_snapshot && verbose) {
     // Detailed table to the serial console; reply carries a short summary (the operator
     // sees the table above the "-> <reply>" line). Mirrors the dumpLogFile() convention.
-    Serial.printf("NTP diag %s - %d server(s):\r\n", snapshot_label, count);
-    for (int i = 0; i < count; i++) {
-      const NtpDiagResult& r = snapshot[i];
-      if (r.ok) {
-        time_t t = (time_t)r.epoch;
-        struct tm tmv;
-        gmtime_r(&t, &tmv);   // caller-owned storage: gmtime()'s buffer is shared
-        Serial.printf("  %-20s OK    %04d-%02d-%02d %02d:%02d:%02d UTC\r\n",
-                      r.server, tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-                      tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-      } else {
-        Serial.printf("  %-20s FAIL  %s\r\n", r.server, r.why ? r.why : "no reply");
-      }
-    }
+    printNtpDiagTable(snapshot_label, snapshot, count);
   }
   NtpDiagPolicy::formatReply(reply, reply_size, have_snapshot, verbose,
                             snapshot_label, probe_note, snapshot, count);

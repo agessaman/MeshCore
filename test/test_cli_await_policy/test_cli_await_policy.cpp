@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "helpers/CliAwaitPolicy.h"
+#include "helpers/NtpDiagPolicy.h"
 
 TEST(CliAwaitPolicy, PingStartIsHeldUntilTheResult) {
   using namespace CliAwaitPolicy;
@@ -49,6 +50,27 @@ TEST(CliAwaitPolicy, PollPacingAndDeadlineAreWrapSafe) {
   EXPECT_FALSE(expired(19999, 0));
   EXPECT_TRUE(expired(20000, 0));
   EXPECT_TRUE(expired(19000, 0xFFFFF000u - 1000));
+}
+
+TEST(CliAwaitPolicy, NtpDiagWaitsForARunningProbe) {
+  using namespace CliAwaitPolicy;
+  EXPECT_STREQ(pollCommand("get mqtt.ntp.diag", "> NTP diag: probe #3 started; result follows"),
+               "get mqtt.ntp.diag");
+  // The compact LoRa reply, exactly as NtpDiagPolicy::formatReply builds it.
+  NtpDiagPolicy::NtpDiagResult rows[1] = {};
+  strcpy(rows[0].server, "pool.ntp.org");
+  rows[0].ok = true;
+  char compact[160];
+  NtpDiagPolicy::formatReply(compact, sizeof(compact), true, false, "#2 5m ago", "probe #3 started", rows, 1);
+  EXPECT_STREQ(pollCommand("get mqtt.ntp.diag", compact), "get mqtt.ntp.diag");
+  NtpDiagPolicy::formatReply(compact, sizeof(compact), true, false, "#3 2s ago", "", rows, 1);
+  EXPECT_EQ(pollCommand("get mqtt.ntp.diag", compact), nullptr);
+  EXPECT_EQ(pollCommand("get mqtt.ntp.diag", "> NTP diag #3 2s ago: 5/5 OK (see console)"), nullptr);
+  EXPECT_FALSE(expired(44999, 0, "get mqtt.ntp.diag"));
+  EXPECT_TRUE(expired(45000, 0, "get mqtt.ntp.diag"));
+  EXPECT_TRUE(expired(20000, 0, "get link.ping"));
+  EXPECT_TRUE(stillRunning("get mqtt.ntp.diag", "> NTP diag: probe #3 running (4s); result follows"));
+  EXPECT_FALSE(stillRunning("get mqtt.ntp.diag", "> NTP diag #3 0s ago: 5/5 OK (see console)"));
 }
 
 int main(int argc, char** argv) {

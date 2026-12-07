@@ -1092,7 +1092,7 @@ void MyMesh::pollPendingCliReply() {
   memcpy(text, _pending_cli.prefix, _pending_cli.prefix_len);
   char* body = text + _pending_cli.prefix_len;
   handleCommand(_pending_cli.sender_timestamp, cmd, body);
-  const bool expired = CliAwaitPolicy::expired(now, _pending_cli.started_ms);
+  const bool expired = CliAwaitPolicy::expired(now, _pending_cli.started_ms, _pending_cli.poll);
   // An empty reply means interactive CLI state (region load) took the poll; try again.
   if ((body[0] == 0 || CliAwaitPolicy::stillRunning(_pending_cli.poll, body)) && !expired) {
     return;
@@ -1329,8 +1329,7 @@ void MyMesh::applyNetworkHostname(const char* when) {
   NetworkLink& link = activeNetworkLink();
   char network_hostname[NetworkHostname::kBufferSize];
   NetworkHostname::build(network_hostname, sizeof(network_hostname),
-                         _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE,
-                         strcmp(_prefs.node_name, ADVERT_NAME) == 0);
+                         _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE);
   link.setHostname(network_hostname);
   Serial.printf("Network: hostname %s%s\n", network_hostname, when);
 }
