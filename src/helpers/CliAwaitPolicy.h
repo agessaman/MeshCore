@@ -36,6 +36,16 @@ static inline bool otaCheckRunning(const char* reply) {
                    strncmp(reply, "OTA check running", 17) == 0);
 }
 
+static inline bool isNtpDiag(const char* cmd) {
+  return cmd && strcmp(cmd, "get mqtt.ntp.diag") == 0;
+}
+
+static inline bool ntpDiagRunning(const char* reply) {
+  return reply && strncmp(reply, "> NTP diag", 10) == 0 &&
+         (strstr(reply, "probe #") != NULL &&
+          (strstr(reply, " started") != NULL || strstr(reply, " running") != NULL));
+}
+
 // The command that reads the job's result, or NULL when the reply is already final.
 // A ping that only found another ping running is final: its result is not this request's.
 static inline const char* pollCommand(const char* cmd, const char* reply) {
@@ -46,6 +56,7 @@ static inline const char* pollCommand(const char* cmd, const char* reply) {
     reply += skip;
   }
   if (isPing(cmd) && pingStarted(reply)) return "get link.ping";
+  if (isNtpDiag(cmd) && ntpDiagRunning(reply)) return "get mqtt.ntp.diag";
   if (cmd && strncmp(cmd, "ota check", 9) == 0 && otaCheckRunning(reply)) return "ota check";
   return NULL;
 }
@@ -53,6 +64,7 @@ static inline const char* pollCommand(const char* cmd, const char* reply) {
 static inline bool stillRunning(const char* poll_cmd, const char* poll_reply) {
   if (!poll_cmd) return false;
   if (strcmp(poll_cmd, "get link.ping") == 0) return pingRunning(poll_reply);
+  if (strcmp(poll_cmd, "get mqtt.ntp.diag") == 0) return ntpDiagRunning(poll_reply);
   return otaCheckRunning(poll_reply);
 }
 

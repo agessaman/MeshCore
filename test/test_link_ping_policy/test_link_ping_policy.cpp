@@ -102,8 +102,20 @@ TEST(LinkPingPolicy, ExcludesLostEchoesFromAverage) {
   snapshot.received = 0;
   snapshot.reply_time_ms = 0;
   snapshot.timed_out = 3;
+  snapshot.sent = 3;
   formatStatus(reply, sizeof(reply), snapshot, 2000);
   EXPECT_STREQ(reply, "> ping #4 2s ago 1.1.1.1: 0/3 replies (no answer)");
+}
+
+TEST(LinkPingPolicy, ReportsEchoesTheStackCouldNotSend) {
+  char reply[160];
+  Snapshot snapshot{};
+  snapshot.id = 5;
+  snapshot.timed_out = 3;
+  snapshot.sent = 0;
+  formatTarget(snapshot, parseTarget("gw"), kAddress);
+  formatStatus(reply, sizeof(reply), snapshot, 0);
+  EXPECT_STREQ(reply, "> ping #5 0s ago gw 192.168.3.1: 0/3 replies (0 sent: send failed)");
 }
 
 TEST(LinkPingPolicy, FormatsAgeAcrossUnitsAndMillisWrap) {
@@ -112,6 +124,7 @@ TEST(LinkPingPolicy, FormatsAgeAcrossUnitsAndMillisWrap) {
   snapshot.id = 1;
   snapshot.completed_ms = UINT32_MAX - 999;
   snapshot.timed_out = 3;
+  snapshot.sent = 3;
   formatTarget(snapshot, parseTarget("gw"), kAddress);
   formatStatus(reply, sizeof(reply), snapshot, 0);
   EXPECT_STREQ(reply, "> ping #1 1s ago gw 192.168.3.1: 0/3 replies (no answer)");
@@ -148,6 +161,7 @@ TEST(LinkPingPolicy, FitsFullHostnameInEveryReplyState) {
 
   snapshot.running = false;
   snapshot.timed_out = kEchoCount;
+  snapshot.sent = kEchoCount;
   formatStatus(reply, sizeof(reply), snapshot, UINT32_MAX);
   EXPECT_EQ(std::string(reply), "> ping #4294967295 1193h ago " + destination + ": 0/3 replies (no answer)");
   snapshot.received = kEchoCount;
