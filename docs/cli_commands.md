@@ -1523,10 +1523,10 @@ Requires WiFi connected and the MQTT bridge running.
 - `get link.diag` shows the selected link and its diagnostics.
 - `get link.dns` shows the active DNS servers, selected link, and gateway.
 - `ping` or `ping gw` tests the selected link's IPv4 gateway.
-- `ping <ipv4-or-hostname>` tests another destination. An IPv4 literal bypasses DNS.
+- `ping <ipv4>` tests another destination, such as `ping 1.1.1.1`. Hostnames are refused, so the test never depends on DNS; use `get mqtt.ntp.diag` to check name resolution.
 - `get link.ping` shows progress or the last result, including its age, reply count, and average round-trip time when replies arrive.
 
-Both ping commands work over serial and LoRa remote admin. After any required DNS lookup, the start command returns a request number and sends three 32-byte ICMP echoes in the background, with a one-second interval and timeout. Only one session can run at a time.
+Both ping commands work over serial and LoRa remote admin. The start command returns at once with a request number and sends three 32-byte ICMP echoes in the background, with a one-second interval and timeout. Only one session can run at a time.
 
 ---
 

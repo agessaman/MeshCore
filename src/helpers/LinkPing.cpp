@@ -83,15 +83,9 @@ void LinkPing::start(const char* input, char* reply, size_t reply_size) {
       address = IPAddress(target.octets);
       break;
     case TargetKind::Hostname:
-      if (!network.resolveHost(target.name, address)) {
-        formatError(reply, reply_size, "DNS failed");
-        return;
-      }
-      if (!network.isConnected()) {
-        formatError(reply, reply_size, "link down");
-        return;
-      }
-      break;
+      // A lookup would block the node loop for seconds when DNS is down; mqtt.ntp.diag covers DNS.
+      formatError(reply, reply_size, "use gw or an IPv4 address");
+      return;
   }
 
   const uint8_t ip[4] = {address[0], address[1], address[2], address[3]};
