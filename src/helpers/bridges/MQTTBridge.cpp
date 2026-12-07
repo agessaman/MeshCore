@@ -3719,7 +3719,7 @@ void MQTTBridge::publishStatusToSlot(int index) {
     if (result <= 0) {
       MQTT_DEBUG_PRINTLN("MQTT%d status publish failed", index + 1);
     } else {
-      MQTT_DEBUG_PRINTLN("MQTT%d status published (on connect)", index + 1);
+      MQTT_DEBUG_PRINTLN("MQTT%d status queued (on connect)", index + 1);
       if (crash_included) CrashReport::notePublished();
     }
   }
@@ -6100,7 +6100,8 @@ void MQTTBridge::runNtpDiagProbe(uint32_t probe_id) {
   _ntp_diag_completed_id.store(probe_id, std::memory_order_release);
   _ntp_diag_seq.fetch_add(1, std::memory_order_acq_rel);   // -> even: readable
 
-  if (_ntp_diag_serial_report.exchange(false, std::memory_order_acq_rel)) {
+  uint32_t report_id = probe_id;
+  if (_ntp_diag_report_id.compare_exchange_strong(report_id, 0, std::memory_order_acq_rel)) {
     char label[40];
     NtpDiagPolicy::formatSnapshotLabel(label, sizeof(label), probe_id, 0);
     printNtpDiagTable(label, results, probed);
@@ -6146,7 +6147,7 @@ bool MQTTBridge::copyNtpDiagSnapshot(NtpDiagResult* out, int* count_out,
 
 // Reports the last completed probe and requests a fresh one when that snapshot
 // is missing or stale; returns without waiting for the probe.
-bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
+bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose, bool serial_follow) {
   if (!isRunning() || _stop_requested.load(std::memory_order_acquire) ||
       reply == nullptr || reply_size == 0) {
     return false;
@@ -6179,9 +6180,16 @@ bool MQTTBridge::ntpDiag(char* reply, size_t reply_size, bool verbose) {
   char probe_note[64] = "";
   NtpDiagPolicy::formatProbeNote(probe_note, sizeof(probe_note), request, running_age_ms);
 
-  // A serial reader with a probe started or running gets the fresh table printed when it ends.
-  if (verbose && (request.running != 0 || request.started_probe)) {
-    _ntp_diag_serial_report.store(true, std::memory_order_release);
+  // A serial reader with a probe started or running gets that probe's table printed when it ends.
+  if (verbose && serial_follow && (request.running != 0 || request.started_probe)) {
+    const uint32_t id = request.running != 0 ? request.running : request.requested;
+    _ntp_diag_report_id.store(id, std::memory_order_release);
+    // Finished before the request was registered: answer from the fresh snapshot instead.
+    uint32_t expected = id;
+    if (_ntp_diag_completed_id.load(std::memory_order_acquire) == id &&
+        _ntp_diag_report_id.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
+      return ntpDiag(reply, reply_size, verbose, false);
+    }
     snprintf(reply, reply_size, "> NTP diag: %s; result follows", probe_note);
     return true;
   }

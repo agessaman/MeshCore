@@ -27,7 +27,7 @@ static inline char asciiLower(uint8_t ch) {
  * digits and hyphens, and never exceeds ESP-IDF's practical 31-character
  * payload limit. It always ends in six hex digits from the stable node
  * identity, shortening the readable name to fit, so nodes that share a name
- * (or sanitize to the same one) never share a DHCP identity.
+ * (or sanitize to the same one) almost never share a DHCP identity.
  */
 static inline bool build(char* dest, size_t dest_size, const char* node_name,
                          const uint8_t* stable_id, size_t stable_id_size) {

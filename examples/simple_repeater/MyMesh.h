@@ -493,7 +493,7 @@ public:
 
   bool runMqttNtpDiag(char* reply, size_t reply_size, bool verbose) override {
     if (!bridge || !bridge->isRunning()) return false;
-    return bridge->ntpDiag(reply, reply_size, verbose);
+    return bridge->ntpDiag(reply, reply_size, verbose, verbose);
   }
 #endif
 

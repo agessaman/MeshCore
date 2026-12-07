@@ -40,10 +40,10 @@ static inline bool isNtpDiag(const char* cmd) {
   return cmd && strcmp(cmd, "get mqtt.ntp.diag") == 0;
 }
 
+// Matches both the serial summary and the compact LoRa list ("#2 5m ago (probe #3 started)").
 static inline bool ntpDiagRunning(const char* reply) {
-  return reply && strncmp(reply, "> NTP diag", 10) == 0 &&
-         (strstr(reply, "probe #") != NULL &&
-          (strstr(reply, " started") != NULL || strstr(reply, " running") != NULL));
+  const char* note = reply ? strstr(reply, "probe #") : NULL;
+  return note && (strstr(note, " started") != NULL || strstr(note, " running") != NULL);
 }
 
 // The command that reads the job's result, or NULL when the reply is already final.
@@ -72,8 +72,12 @@ static inline bool pollDue(uint32_t now, uint32_t last_poll) {
   return (uint32_t)(now - last_poll) >= kPollMs;
 }
 
-static inline bool expired(uint32_t now, uint32_t started) {
-  return (uint32_t)(now - started) >= kMaxMs;
+// An NTP diag probe resolves servers one by one and can take ~35 s when DNS is down.
+static const uint32_t kNtpDiagMaxMs = 45000;
+
+static inline bool expired(uint32_t now, uint32_t started, const char* poll_cmd = NULL) {
+  const uint32_t max_ms = (poll_cmd && strcmp(poll_cmd, "get mqtt.ntp.diag") == 0) ? kNtpDiagMaxMs : kMaxMs;
+  return (uint32_t)(now - started) >= max_ms;
 }
 
 }  // namespace CliAwaitPolicy

@@ -596,7 +596,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
       WCLock lock(_mux);
       _cb->execCommand(poll, poll_reply);
       const bool running = poll_reply[0] == 0 || CliAwaitPolicy::stillRunning(_await_poll, poll_reply);
-      if (running && !CliAwaitPolicy::expired(now, _await_started)) {
+      if (running && !CliAwaitPolicy::expired(now, _await_started, _await_poll)) {
         return;
       }
       // Final (or timed out: the last progress). Keep a reflected companion prefix.
