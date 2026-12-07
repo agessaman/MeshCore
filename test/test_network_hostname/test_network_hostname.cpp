@@ -133,6 +133,19 @@ TEST(NetworkHostname, RejectsMissingOutputBuffer) {
                                       sizeof(kStableId)));
 }
 
+TEST(NetworkHostname, ForcedIdentityTellsDefaultNamedNodesApart) {
+  const uint8_t a[] = {0xC8, 0xC8, 0xC8, 0x58};
+  const uint8_t b[] = {0x12, 0x34, 0x56, 0x78};
+  char first[NetworkHostname::kBufferSize];
+  char second[NetworkHostname::kBufferSize];
+  ASSERT_TRUE(NetworkHostname::build(first, sizeof(first), "MQTT Observer", a, sizeof(a), true));
+  ASSERT_TRUE(NetworkHostname::build(second, sizeof(second), "MQTT Observer", b, sizeof(b), true));
+  EXPECT_STREQ(first, "meshcore-mqtt-observer-c8c8c8");
+  EXPECT_STREQ(second, "meshcore-mqtt-observer-123456");
+  ASSERT_TRUE(NetworkHostname::build(first, sizeof(first), "MQTT Observer", a, sizeof(a)));
+  EXPECT_STREQ(first, "meshcore-mqtt-observer");
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

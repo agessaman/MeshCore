@@ -973,8 +973,7 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 }
 
 #if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
-// Only an automatic link carries a hostname today (see the header note). The
-// value reaches DHCP when the link next starts or reconnects: IDF 4.4 states
+// The value reaches DHCP when the link next starts or reconnects: IDF 4.4 states
 // plainly that a hostname changed after the interface is up "would only be
 // reflected once the interface restarts/reconnects", and Arduino 2.x's
 // WiFi.setHostname() does not even touch a running netif — it writes a static
@@ -984,10 +983,10 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 // reasonable price for a cosmetic rename.
 void MyMesh::applyNetworkHostname(const char* when) {
   NetworkLink& link = activeNetworkLink();
-  if (!link.isAutomatic()) return;
   char network_hostname[NetworkHostname::kBufferSize];
   NetworkHostname::build(network_hostname, sizeof(network_hostname),
-                         _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE);
+                         _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE,
+                         strcmp(_prefs.node_name, ADVERT_NAME) == 0);
   link.setHostname(network_hostname);
   Serial.printf("Network: hostname %s%s\n", network_hostname, when);
 }
@@ -1030,8 +1029,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   NetworkLink& boot_network = activeNetworkLink();
   // Retained before any Wi-Fi start, so the first association is capped too.
   boot_network.setWifiTxPower(_cli.getObserverPrefs()->wifi_tx_power);
+  // Before any link start: Wi-Fi applies it when the STA interface comes up.
+  applyNetworkHostname("");
   if (boot_network.isAutomatic()) {
-    applyNetworkHostname("");
     MQTTPrefs* obs = _cli.getObserverPrefs();
     Serial.printf("Network: probing Ethernet for up to %lums\n",
                   (unsigned long)NETWORK_ETHERNET_BOOT_WAIT_MS);
