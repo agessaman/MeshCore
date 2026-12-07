@@ -103,6 +103,7 @@ NOT_OFFERED = {
     "clock sync",      # takes its time from the caller; a web request has none
     "log",             # streams to Serial and stalls the radio ("log start" is offered)
     "get acl",         # streams to Serial, returns nothing
+    "test link.stall", # TEST_LINK_STALL bench builds only
 }
 
 # Of those, the ones /api/cli does NOT reject at POST (wcCliUnavailable). They
@@ -110,7 +111,7 @@ NOT_OFFERED = {
 # harmless — `stop ota` just reports that no OTA server is running, which is
 # always true here. Everything else in NOT_OFFERED must come back a 400 with a
 # reason, so the portal never pretends to run something it cannot.
-NOT_REFUSED = {"tls.bundletest", "stop ota"}
+NOT_REFUSED = {"tls.bundletest", "stop ota", "test link.stall"}
 
 
 def webconfig_variants():
