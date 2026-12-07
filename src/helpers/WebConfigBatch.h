@@ -2,6 +2,7 @@
 
 #include <stddef.h>   // size_t / NULL for the reply classifiers below
 #include <stdint.h>
+#include <string.h>
 
 // Fork-owned, dependency-free spec for the WebConfig "config batch / reboot /
 // stop" decision + timing core, plus its host tests (test/test_webconfig_batch/).
@@ -305,6 +306,40 @@ static inline StopAction stopStep(uint32_t handler_refs, bool already_warned,
     return StopAction::Warn;
   }
   return StopAction::Wait;
+}
+
+// --------------------------------------------------------------------------
+// Background-job commands. `ping` and `ota check` answer "started" and finish
+// on another task; the terminal holds that entry and re-reads until the job ends.
+// --------------------------------------------------------------------------
+static const uint32_t kCliAwaitPollMs = 500;
+static const uint32_t kCliAwaitMaxMs = 20000;
+
+static inline bool cliIsPing(const char* cmd) {
+  return cmd && strncmp(cmd, "ping", 4) == 0 && (cmd[4] == '\0' || cmd[4] == ' ');
+}
+
+static inline bool cliPingRunning(const char* reply) {
+  return reply && strncmp(reply, "> ping #", 8) == 0 &&
+         (strstr(reply, " started (") != NULL || strstr(reply, " running") != NULL);
+}
+
+static inline bool cliOtaCheckRunning(const char* reply) {
+  return reply && (strncmp(reply, "OTA check started", 17) == 0 ||
+                   strncmp(reply, "OTA check running", 17) == 0);
+}
+
+// The command that reads the job's result, or NULL when the reply is already final.
+static inline const char* cliAwaitPollCommand(const char* cmd, const char* reply) {
+  if (cliIsPing(cmd) && cliPingRunning(reply)) return "get link.ping";
+  if (cmd && strncmp(cmd, "ota check", 9) == 0 && cliOtaCheckRunning(reply)) return "ota check";
+  return NULL;
+}
+
+static inline bool cliAwaitStillRunning(const char* poll_cmd, const char* poll_reply) {
+  if (!poll_cmd) return false;
+  if (strcmp(poll_cmd, "get link.ping") == 0) return cliPingRunning(poll_reply);
+  return cliOtaCheckRunning(poll_reply);
 }
 
 }  // namespace WebConfigBatch
