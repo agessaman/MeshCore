@@ -1353,8 +1353,7 @@ void MyMesh::applyNetworkHostname(const char* when) {
   NetworkLink& link = activeNetworkLink();
   char network_hostname[NetworkHostname::kBufferSize];
   NetworkHostname::build(network_hostname, sizeof(network_hostname),
-                         _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE,
-                         strcmp(_prefs.node_name, ADVERT_NAME) == 0);
+                         _prefs.node_name, self_id.pub_key, PUB_KEY_SIZE);
   link.setHostname(network_hostname);
   Serial.printf("Network: hostname %s%s\n", network_hostname, when);
 }
