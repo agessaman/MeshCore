@@ -303,33 +303,6 @@ TEST(WebConfigBatch, ScheduleAtNeverReturnsTheUnscheduledSentinel) {
   EXPECT_EQ(1u, Batch::scheduleAt(just_below_wrap, 1));
 }
 
-TEST(WebConfigBatchAwait, PingStartIsHeldUntilTheResult) {
-  using namespace WebConfigBatch;
-  EXPECT_STREQ(cliAwaitPollCommand("ping", "> ping #1 started (gw 192.168.1.1)"), "get link.ping");
-  EXPECT_STREQ(cliAwaitPollCommand("ping 1.1.1.1", "> ping #2 running"), "get link.ping");
-  EXPECT_TRUE(cliAwaitStillRunning("get link.ping", "> ping #2 running (1/3)"));
-  EXPECT_FALSE(cliAwaitStillRunning("get link.ping", "> ping #2 3s ago 1.1.1.1 3/3 avg 9ms"));
-}
-
-TEST(WebConfigBatchAwait, FinalOrRefusedRepliesAreNotHeld) {
-  using namespace WebConfigBatch;
-  EXPECT_EQ(cliAwaitPollCommand("ping", "> ping: link down"), nullptr);
-  EXPECT_EQ(cliAwaitPollCommand("ping pool.ntp.org", "> ping: use gw or an IPv4 address"), nullptr);
-  EXPECT_EQ(cliAwaitPollCommand("pingx", "> ping #1 started (gw 1.2.3.4)"), nullptr);
-  EXPECT_EQ(cliAwaitPollCommand("get link.ping", "> ping #1 running (0/3)"), nullptr);
-  EXPECT_EQ(cliAwaitPollCommand("ota check", "[3s ago] up to date"), nullptr);
-  EXPECT_EQ(cliAwaitPollCommand("ota check", "ERR: wifi not connected"), nullptr);
-}
-
-TEST(WebConfigBatchAwait, OtaCheckIsHeldUntilTheResult) {
-  using namespace WebConfigBatch;
-  EXPECT_STREQ(cliAwaitPollCommand("ota check", "OTA check started; result follows"), "ota check");
-  EXPECT_STREQ(cliAwaitPollCommand("ota check", "OTA check running; read again in a few seconds"),
-               "ota check");
-  EXPECT_TRUE(cliAwaitStillRunning("ota check", "OTA check running; result follows"));
-  EXPECT_FALSE(cliAwaitStillRunning("ota check", "[0s ago] update available: a -> b (1 behind)"));
-}
-
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

@@ -1,6 +1,7 @@
 #if defined(ESP_PLATFORM) && defined(WITH_MQTT_BRIDGE)
 
 #include "WebConfigServer.h"
+#include "../CliAwaitPolicy.h"
 
 #include <WiFi.h>
 #include <AsyncTCP.h>
@@ -583,7 +584,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
     return;  // let the WiFi task breathe between flash writes
   }
   if (_await_poll && _batch_next < _batch_count) {
-    if (WebConfigBatch::elapsedMs(now, _await_last) < WebConfigBatch::kCliAwaitPollMs) return;
+    if (!CliAwaitPolicy::pollDue(now, _await_last)) return;
     _await_last = now;
     char poll[24];
     char poll_reply[160] = {0};
@@ -592,8 +593,8 @@ void WebConfigServer::drainBatch(uint32_t now) {
     {
       WCLock lock(_mux);
       _cb->execCommand(poll, poll_reply);
-      const bool running = WebConfigBatch::cliAwaitStillRunning(_await_poll, poll_reply);
-      if (running && WebConfigBatch::elapsedMs(now, _await_started) < WebConfigBatch::kCliAwaitMaxMs) {
+      const bool running = CliAwaitPolicy::stillRunning(_await_poll, poll_reply);
+      if (running && !CliAwaitPolicy::expired(now, _await_started)) {
         return;
       }
       // Timed out: show the last progress; the operator can read it again later.
@@ -656,7 +657,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
       }
       // Hold a background-job entry (index not advanced) until its result is in.
       const char* poll = _batch_kind == BATCH_CLI
-                             ? WebConfigBatch::cliAwaitPollCommand(e.cmd, e.reply) : NULL;
+                             ? CliAwaitPolicy::pollCommand(e.cmd, e.reply) : NULL;
       if (poll) {
         _await_poll = poll;
         _await_started = millis();

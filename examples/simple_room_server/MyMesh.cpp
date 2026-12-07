@@ -589,6 +589,24 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
           } else {
             handleCommand(sender_timestamp, (char *)&data[5], (char *)&temp[5]);
             temp[4] = (TXT_TYPE_CLI_DATA << 2); // attempt and flags,  (NOTE: legacy was: TXT_TYPE_PLAIN)
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+            // Send the job's result instead of "started", so one command gets one final reply.
+            const char* poll = _pending_cli.active ? nullptr
+                : CliAwaitPolicy::pollCommand((const char *)&data[5], (const char *)&temp[5]);
+            if (poll) {
+              _pending_cli.active = true;
+              _pending_cli.poll = poll;
+              _pending_cli.id = client->id;
+              memcpy(_pending_cli.secret, secret, PUB_KEY_SIZE);
+              memcpy(_pending_cli.out_path, client->out_path, sizeof(_pending_cli.out_path));
+              _pending_cli.out_path_len = client->out_path_len;
+              _pending_cli.path_hash_size = packet->getPathHashSize();
+              _pending_cli.sender_timestamp = sender_timestamp;
+              _pending_cli.started_ms = millis();
+              _pending_cli.last_poll_ms = _pending_cli.started_ms;
+              temp[5] = 0;
+            }
+#endif
           }
           send_ack = false;
         } else {
@@ -1562,10 +1580,51 @@ bool MyMesh::saveFilter(ClientInfo* client) {
   return client->isAdmin();    // only save Admins
 }
 
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+void MyMesh::pollPendingCliReply() {
+  if (!_pending_cli.active) return;
+  const uint32_t now_ms = millis();
+  if (!CliAwaitPolicy::pollDue(now_ms, _pending_cli.last_poll_ms)) return;
+  _pending_cli.last_poll_ms = now_ms;
+  char cmd[24];
+  strncpy(cmd, _pending_cli.poll, sizeof(cmd) - 1);
+  cmd[sizeof(cmd) - 1] = 0;
+  // 5-byte datagram header + 160-byte reply text + NUL
+  uint8_t temp[169] = {0};
+  handleCommand(_pending_cli.sender_timestamp, cmd, (char *)&temp[5]);
+  if (CliAwaitPolicy::stillRunning(_pending_cli.poll, (const char *)&temp[5]) &&
+      !CliAwaitPolicy::expired(now_ms, _pending_cli.started_ms)) {
+    return;
+  }
+  _pending_cli.active = false;
+  const int text_len = strlen((char *)&temp[5]);
+  if (text_len == 0) return;
+  uint32_t now = getRTCClock()->getCurrentTimeUnique();
+  if (now == _pending_cli.sender_timestamp) now++;  // the CLI view needs distinct timestamps
+  memcpy(temp, &now, 4);
+  temp[4] = (TXT_TYPE_CLI_DATA << 2);
+  _reply_echo.note(temp, 5 + text_len);
+  auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, _pending_cli.id, _pending_cli.secret, temp, 5 + text_len);
+  if (!reply) return;
+  // Prefer the client's current path: it may have been learned while the job ran.
+  const ClientInfo* client = acl.getClient(_pending_cli.id.pub_key, PUB_KEY_SIZE);
+  const uint8_t* path = client ? client->out_path : _pending_cli.out_path;
+  const uint8_t path_len = client ? client->out_path_len : _pending_cli.out_path_len;
+  if (path_len == OUT_PATH_UNKNOWN) {
+    sendFloodReply(reply, SERVER_RESPONSE_DELAY, _pending_cli.path_hash_size);
+  } else {
+    sendDirect(reply, path, path_len, SERVER_RESPONSE_DELAY);
+  }
+}
+#endif
+
 void MyMesh::loop() {
   // Check radio FIRST to ensure we don't miss incoming packets
   // MQTT processing can take time, so we prioritize radio reception
   mesh::Mesh::loop();
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  pollPendingCliReply();
+#endif
 
 #ifdef WITH_MQTT_BRIDGE
   _bridge_ctl.poll(*this, bridge);
