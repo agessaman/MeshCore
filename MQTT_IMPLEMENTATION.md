@@ -374,7 +374,7 @@ Observer builds update themselves from the release manifest on observer.gessaman
 
 | Command | Purpose |
 |---------|---------|
-| `ota check` | Start a background check or read its cached result and age. Does not flash |
+| `ota check` | Check for a newer build and reply with the result. Does not flash |
 | `ota update` | Download and flash the newer build, then reboot (about 30 s offline) |
 | `ota branch` | Show the selected channel, the channel this build came from, and the manifest URL |
 | `ota branch prod` | Follow production (alias `stable`) |
@@ -391,15 +391,17 @@ Older builds need a normal update on their current channel to pick up `ota branc
 
 ```bash
 ota branch beta
-ota check     # check started; read again in a few seconds
-ota check     # [2s ago] update available: v1.18.0.3 (...) -> v1.18.0.7 (...) (channel switch)
+ota check     # [0s ago] update available: v1.18.0.3 (...) -> v1.18.0.7 (...) (channel switch)
 ota update
 ```
 
-`ota check` returns immediately. The first read starts a short-lived background task;
-read again in a few seconds for the result, prefixed with its age. Reads reuse the
-cache for 60 seconds, then return the cached result while starting one refresh.
-Errors are cached too. Changing channels requires a result for that channel.
+`ota check` runs in a short-lived background task, so the mesh loop never waits on it.
+The serial console prints the result when the task ends; the WebConfig terminal and
+LoRa remote admin (repeater and room server) hold their reply until then (up to 20 s),
+so one command gets one answer, prefixed with its age. A check within 60 seconds of
+the last one answers from that result; after that a fresh check runs. Errors are
+cached too. Builds before this change answered "check started" and needed a second
+read. Changing channels requires a result for that channel.
 The bridge stays up, and a check does not defer MQTT self-heal. `ota update`
 refuses while a check runs; retry after it finishes.
 Checks are refused while an accepted update is pending or executing.
