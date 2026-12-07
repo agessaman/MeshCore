@@ -326,7 +326,7 @@ private:
   // missing or stale, so the caller never waits. _ntp_diag_seq is odd while the task
   // publishes. The table copy is a short critical section.
   std::atomic<uint32_t> _ntp_diag_request_id{0};    // bumped by a reader wanting fresh results
-  std::atomic<bool> _ntp_diag_serial_report{false}; // a serial reader waits for the running probe's table
+  std::atomic<uint32_t> _ntp_diag_report_id{0};     // probe whose table a serial reader is waiting for
   std::atomic<uint32_t> _ntp_diag_running_id{0};    // id the MQTT task is probing for (0 = idle)
   std::atomic<uint32_t> _ntp_diag_completed_id{0};  // id the published snapshot belongs to
   std::atomic<uint32_t> _ntp_diag_seq{0};           // odd while the snapshot is being written
@@ -906,7 +906,8 @@ public:
    *  thread. verbose=true prints a detailed table to the serial console and leaves a short
    *  summary in reply; verbose=false fills reply with a compact "<server> ok|fail" list
    *  (for LoRa). Returns false if the bridge is not running. */
-  bool ntpDiag(char* reply, size_t reply_size, bool verbose);
+  // serial_follow: answer "result follows" while a probe runs and print its table when it ends.
+  bool ntpDiag(char* reply, size_t reply_size, bool verbose, bool serial_follow = false);
   static void formatMqttStatusReply(char* buf, size_t bufsize, const MQTTPrefs* obs);
   /** On-demand publish-health + heap snapshot for `get mqtt.stats` (per-slot ok/err,
    *  outbox size, free/max heap, queue depth). */

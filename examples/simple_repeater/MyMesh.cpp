@@ -1092,7 +1092,7 @@ void MyMesh::pollPendingCliReply() {
   memcpy(text, _pending_cli.prefix, _pending_cli.prefix_len);
   char* body = text + _pending_cli.prefix_len;
   handleCommand(_pending_cli.sender_timestamp, cmd, body);
-  const bool expired = CliAwaitPolicy::expired(now, _pending_cli.started_ms);
+  const bool expired = CliAwaitPolicy::expired(now, _pending_cli.started_ms, _pending_cli.poll);
   // An empty reply means interactive CLI state (region load) took the poll; try again.
   if ((body[0] == 0 || CliAwaitPolicy::stillRunning(_pending_cli.poll, body)) && !expired) {
     return;
