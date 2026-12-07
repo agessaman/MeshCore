@@ -604,6 +604,8 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
               _pending_cli.sender_timestamp = sender_timestamp;
               _pending_cli.started_ms = millis();
               _pending_cli.last_poll_ms = _pending_cli.started_ms;
+              _pending_cli.prefix_len = CliAwaitPolicy::prefixLen((const char *)&data[5]);
+              memcpy(_pending_cli.prefix, &temp[5], _pending_cli.prefix_len);
               temp[5] = 0;
             }
 #endif
@@ -1591,11 +1593,16 @@ void MyMesh::pollPendingCliReply() {
   cmd[sizeof(cmd) - 1] = 0;
   // 5-byte datagram header + 160-byte reply text + NUL
   uint8_t temp[169] = {0};
-  handleCommand(_pending_cli.sender_timestamp, cmd, (char *)&temp[5]);
-  if (CliAwaitPolicy::stillRunning(_pending_cli.poll, (const char *)&temp[5]) &&
-      !CliAwaitPolicy::expired(now_ms, _pending_cli.started_ms)) {
+  // The reflected prefix goes back in front of the result.
+  memcpy(&temp[5], _pending_cli.prefix, _pending_cli.prefix_len);
+  char* body = (char *)&temp[5 + _pending_cli.prefix_len];
+  handleCommand(_pending_cli.sender_timestamp, cmd, body);
+  const bool expired = CliAwaitPolicy::expired(now_ms, _pending_cli.started_ms);
+  // An empty reply means interactive CLI state took the poll; try again.
+  if ((body[0] == 0 || CliAwaitPolicy::stillRunning(_pending_cli.poll, body)) && !expired) {
     return;
   }
+  if (body[0] == 0) strcpy(body, "ERR: result unavailable; read it again");
   _pending_cli.active = false;
   const int text_len = strlen((char *)&temp[5]);
   if (text_len == 0) return;

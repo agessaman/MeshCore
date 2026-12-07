@@ -66,13 +66,12 @@ void LinkPing::start(const char* input, char* reply, size_t reply_size, bool ser
   using namespace LinkPingPolicy;
 
   // Both CLI entry points run on the node loop.
-  const Snapshot previous = readSnapshot();
+  // Observe and register the serial waiter in one section, so an ending session cannot slip between.
+  portENTER_CRITICAL(&ping_mux);
+  const Snapshot previous = last_ping;
+  if (previous.running && serial) report_to_serial = true;
+  portEXIT_CRITICAL(&ping_mux);
   if (previous.running) {
-    if (serial) {
-      portENTER_CRITICAL(&ping_mux);
-      report_to_serial = true;
-      portEXIT_CRITICAL(&ping_mux);
-    }
     formatBusy(reply, reply_size, previous.id);
     return;
   }

@@ -467,6 +467,8 @@ void WebConfigServer::finalizeTeardown() {
   _stop_warn_at = 0;
   _stop_warned = false;
   _reboot_at = 0;
+  // A batch stopped mid-drain still owes its end callback (queued bridge restarts).
+  if (_batch_state == BATCH_PENDING && (_batch_next > 0 || _await_poll)) _cb->onConfigBatchEnd();
   _batch_state = BATCH_IDLE;
   _batch_next = 0;
   _await_poll = NULL;
@@ -593,7 +595,7 @@ void WebConfigServer::drainBatch(uint32_t now) {
     {
       WCLock lock(_mux);
       _cb->execCommand(poll, poll_reply);
-      const bool running = CliAwaitPolicy::stillRunning(_await_poll, poll_reply);
+      const bool running = poll_reply[0] == 0 || CliAwaitPolicy::stillRunning(_await_poll, poll_reply);
       if (running && !CliAwaitPolicy::expired(now, _await_started)) {
         return;
       }
