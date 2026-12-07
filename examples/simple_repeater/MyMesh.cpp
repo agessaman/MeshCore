@@ -1088,7 +1088,7 @@ void MyMesh::pollPendingCliReply() {
   strncpy(cmd, _pending_cli.poll, sizeof(cmd) - 1);
   cmd[sizeof(cmd) - 1] = 0;
   // The reflected prefix goes back in front of the result.
-  char text[161] = {0};
+  char text[3 + 160 + 1] = {0};  // prefix + 160-byte reply + NUL
   memcpy(text, _pending_cli.prefix, _pending_cli.prefix_len);
   char* body = text + _pending_cli.prefix_len;
   handleCommand(_pending_cli.sender_timestamp, cmd, body);
