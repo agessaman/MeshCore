@@ -5867,6 +5867,10 @@ bool MQTTBridge::syncTimeWithNTP(bool force, bool primary_only, int attempts_per
       });
 
   if (result.ok) {
+    // The poller trusts only a server-validated clock, never the RTC/system fallback.
+    if (result.source == NtpClockSync::Source::Server) {
+      s_ntp_time_applied.store(true, std::memory_order_release);
+    }
     bool was_ntp_synced = _ntp_synced;
     _ntp_synced = true;
     _last_ntp_sync = millis();
