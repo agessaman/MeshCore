@@ -677,7 +677,7 @@ probes NTP about every 20 min without changing the clock.
 
 **Ethernet (ThinkNode M7).** The observer uses Ethernet when it has a DHCP lease at boot,
 otherwise WiFi, and switches at runtime. Without a cable, boot waits about 1 s for
-Ethernet. The DHCP hostname is `meshcore-<node name>` on both.
+Ethernet. The DHCP hostname is `meshcore-<node name>` on both (Wi-Fi-only observers send it too).
 
 **NTP.** JWT auth needs the correct time. The node syncs hourly from `mqtt.ntp`, then
 `pool.ntp.org`, `time.google.com`, `time.cloudflare.com`, `time.aws.com`, and

@@ -96,10 +96,10 @@ inline void formatStatus(char* reply, size_t size, const Snapshot& snapshot, uin
                                       now_ms - snapshot.completed_ms);
     const unsigned attempted = snapshot.received + snapshot.timed_out;
     if (snapshot.received == 0) {
-      snprintf(reply, size, "> ping %s %s 0/%u", label, snapshot.target, attempted);
+      snprintf(reply, size, "> ping %s %s: 0/%u replies (no answer)", label, snapshot.target, attempted);
     } else {
       const uint64_t avg_ms = (snapshot.reply_time_ms + snapshot.received / 2) / snapshot.received;
-      snprintf(reply, size, "> ping %s %s %u/%u avg %lums",
+      snprintf(reply, size, "> ping %s %s: %u/%u replies, avg %lums",
                label, snapshot.target, snapshot.received, attempted, (unsigned long)avg_ms);
     }
   }

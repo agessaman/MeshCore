@@ -619,7 +619,7 @@ GETTERS = {
         "why:ethernet-not-enabled selected:wifi\n"
         "wifi:state:connected ip:192.168.1.42"),
     "link.dns": lambda c: "dns:192.168.1.1 gw:192.168.1.1 lease:192.168.1.1",
-    "link.ping": lambda c: "> ping #1 2s ago gw 192.168.1.1 3/3 avg 4ms",
+    "link.ping": lambda c: "> ping #1 2s ago gw 192.168.1.1: 3/3 replies, avg 4ms",
     "mqtt.status": lambda c: cli_mqtt_status(c),
     "mqtt.presets": lambda c: "\n".join(
         "%2d. %s%s" % (i + 1, n, "" if nd == "none" else "  (needs %s)" % nd)
@@ -773,7 +773,7 @@ def run_cli(cfg, line):
         return True, "OK - test alert sent"
     if cmd == "ping" or cmd.startswith("ping "):
         target = cmd[5:].strip() or "gw 192.168.1.1"
-        return True, "> ping #1 0s ago %s 3/3 avg 4ms" % target
+        return True, "> ping #1 0s ago %s: 3/3 replies, avg 4ms" % target
     if cmd.startswith("ota "):
         return True, ("v1.7.2 available (current v1.7.1-mock)" if cmd == "ota check"
                       else "OK - downloading v1.7.2, will reboot when flashed")

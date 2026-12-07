@@ -309,9 +309,7 @@ protected:
   void sendFloodReply(mesh::Packet* packet, unsigned long delay_millis, uint8_t path_hash_size);
 
   // Build the DHCP hostname from the current node name and hand it to the
-  // link. Only automatic links carry one: a plain Wi-Fi observer keeps the
-  // framework default, and changing that for the existing fleet is a separate
-  // decision.
+  // link (Wi-Fi and Ethernet), so the router's lease list shows the node name.
   void applyNetworkHostname(const char* when);
 
 public:

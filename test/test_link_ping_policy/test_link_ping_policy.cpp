@@ -81,10 +81,10 @@ TEST(LinkPingPolicy, RoundsAverageAcrossThreeReplies) {
   snapshot.completed_ms = 5000;
   formatTarget(snapshot, parseTarget("gw"), kAddress);
   formatStatus(reply, sizeof(reply), snapshot, 17000);
-  EXPECT_STREQ(reply, "> ping #3 12s ago gw 192.168.3.1 3/3 avg 4ms");
+  EXPECT_STREQ(reply, "> ping #3 12s ago gw 192.168.3.1: 3/3 replies, avg 4ms");
   snapshot.reply_time_ms = 10;
   formatStatus(reply, sizeof(reply), snapshot, 17000);
-  EXPECT_STREQ(reply, "> ping #3 12s ago gw 192.168.3.1 3/3 avg 3ms");
+  EXPECT_STREQ(reply, "> ping #3 12s ago gw 192.168.3.1: 3/3 replies, avg 3ms");
 }
 
 TEST(LinkPingPolicy, ExcludesLostEchoesFromAverage) {
@@ -97,13 +97,13 @@ TEST(LinkPingPolicy, ExcludesLostEchoesFromAverage) {
   const Target target = parseTarget("1.1.1.1");
   formatTarget(snapshot, target, target.octets);
   formatStatus(reply, sizeof(reply), snapshot, 2000);
-  EXPECT_STREQ(reply, "> ping #4 2s ago 1.1.1.1 1/3 avg 7ms");
+  EXPECT_STREQ(reply, "> ping #4 2s ago 1.1.1.1: 1/3 replies, avg 7ms");
 
   snapshot.received = 0;
   snapshot.reply_time_ms = 0;
   snapshot.timed_out = 3;
   formatStatus(reply, sizeof(reply), snapshot, 2000);
-  EXPECT_STREQ(reply, "> ping #4 2s ago 1.1.1.1 0/3");
+  EXPECT_STREQ(reply, "> ping #4 2s ago 1.1.1.1: 0/3 replies (no answer)");
 }
 
 TEST(LinkPingPolicy, FormatsAgeAcrossUnitsAndMillisWrap) {
@@ -114,13 +114,13 @@ TEST(LinkPingPolicy, FormatsAgeAcrossUnitsAndMillisWrap) {
   snapshot.timed_out = 3;
   formatTarget(snapshot, parseTarget("gw"), kAddress);
   formatStatus(reply, sizeof(reply), snapshot, 0);
-  EXPECT_STREQ(reply, "> ping #1 1s ago gw 192.168.3.1 0/3");
+  EXPECT_STREQ(reply, "> ping #1 1s ago gw 192.168.3.1: 0/3 replies (no answer)");
   formatStatus(reply, sizeof(reply), snapshot, 58999);
-  EXPECT_STREQ(reply, "> ping #1 59s ago gw 192.168.3.1 0/3");
+  EXPECT_STREQ(reply, "> ping #1 59s ago gw 192.168.3.1: 0/3 replies (no answer)");
   formatStatus(reply, sizeof(reply), snapshot, 59000);
-  EXPECT_STREQ(reply, "> ping #1 1m ago gw 192.168.3.1 0/3");
+  EXPECT_STREQ(reply, "> ping #1 1m ago gw 192.168.3.1: 0/3 replies (no answer)");
   formatStatus(reply, sizeof(reply), snapshot, 3599000);
-  EXPECT_STREQ(reply, "> ping #1 1h ago gw 192.168.3.1 0/3");
+  EXPECT_STREQ(reply, "> ping #1 1h ago gw 192.168.3.1: 0/3 replies (no answer)");
 }
 
 TEST(LinkPingPolicy, RequestIdsNeverWrapToZero) {
@@ -149,12 +149,12 @@ TEST(LinkPingPolicy, FitsFullHostnameInEveryReplyState) {
   snapshot.running = false;
   snapshot.timed_out = kEchoCount;
   formatStatus(reply, sizeof(reply), snapshot, UINT32_MAX);
-  EXPECT_EQ(std::string(reply), "> ping #4294967295 1193h ago " + destination + " 0/3");
+  EXPECT_EQ(std::string(reply), "> ping #4294967295 1193h ago " + destination + ": 0/3 replies (no answer)");
   snapshot.received = kEchoCount;
   snapshot.timed_out = 0;
   snapshot.reply_time_ms = uint64_t{UINT32_MAX} * kEchoCount;
   formatStatus(reply, sizeof(reply), snapshot, UINT32_MAX);
-  EXPECT_EQ(std::string(reply), "> ping #4294967295 1193h ago " + destination + " 3/3 avg 4294967295ms");
+  EXPECT_EQ(std::string(reply), "> ping #4294967295 1193h ago " + destination + ": 3/3 replies, avg 4294967295ms");
 }
 
 TEST(LinkPingPolicy, BoundsDisplayOfLongerHostnames) {

@@ -7,7 +7,7 @@ TEST(CliAwaitPolicy, PingStartIsHeldUntilTheResult) {
   EXPECT_STREQ(pollCommand("ping", "> ping #1 started (gw 192.168.1.1)"), "get link.ping");
   EXPECT_EQ(pollCommand("ping 1.1.1.1", "> ping #2 running"), nullptr);
   EXPECT_TRUE(stillRunning("get link.ping", "> ping #2 running (1/3)"));
-  EXPECT_FALSE(stillRunning("get link.ping", "> ping #2 3s ago 1.1.1.1 3/3 avg 9ms"));
+  EXPECT_FALSE(stillRunning("get link.ping", "> ping #2 3s ago 1.1.1.1: 3/3 replies, avg 9ms"));
 }
 
 TEST(CliAwaitPolicy, FinalOrRefusedRepliesAreNotHeld) {
