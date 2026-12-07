@@ -1021,31 +1021,85 @@ void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, 
       } else {
         handleCommand(sender_timestamp, command, reply);
       }
-      int text_len = strlen(reply);
-      if (text_len > 0) {
-        uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
-        if (timestamp == sender_timestamp) {
-          // WORKAROUND: the two timestamps need to be different, in the CLI view
-          timestamp++;
-        }
-        memcpy(temp, &timestamp, 4);        // mostly an extra blob to help make packet_hash unique
-        temp[4] = (TXT_TYPE_CLI_DATA << 2); // NOTE: legacy was: TXT_TYPE_PLAIN
-        _reply_echo.note(temp, 5 + text_len);
-
-        auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, secret, temp, 5 + text_len);
-        if (reply) {
-          if (client->out_path_len == OUT_PATH_UNKNOWN) {
-            sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, packet->getPathHashSize());
-          } else {
-            sendDirect(reply, client->out_path, client->out_path_len, CLI_REPLY_DELAY_MILLIS);
-          }
-        }
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+      // Send the job's result instead of "started", so one command gets one final reply.
+      const char* poll = (!is_retry && !_pending_cli.active)
+                             ? CliAwaitPolicy::pollCommand(command, reply) : nullptr;
+      if (poll) {
+        _pending_cli.active = true;
+        _pending_cli.poll = poll;
+        _pending_cli.id = client->id;
+        memcpy(_pending_cli.secret, secret, PUB_KEY_SIZE);
+        memcpy(_pending_cli.out_path, client->out_path, sizeof(_pending_cli.out_path));
+        _pending_cli.out_path_len = client->out_path_len;
+        _pending_cli.path_hash_size = packet->getPathHashSize();
+        _pending_cli.sender_timestamp = sender_timestamp;
+        _pending_cli.started_ms = millis();
+        _pending_cli.last_poll_ms = _pending_cli.started_ms;
+        *reply = 0;
+      }
+#endif
+      if (*reply) {
+        sendCliReply(client->id, secret, client->out_path, client->out_path_len, sender_timestamp,
+                     reply, packet->getPathHashSize());
       }
     } else {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
     }
   }
 }
+
+void MyMesh::sendCliReply(const mesh::Identity& id, const uint8_t* secret, const uint8_t* out_path,
+                          uint8_t out_path_len, uint32_t sender_timestamp, const char* text,
+                          uint8_t path_hash_size) {
+  // 5-byte datagram header + 160-byte reply text + NUL
+  uint8_t temp[169];
+  int text_len = strnlen(text, sizeof(temp) - 6);
+  if (text_len == 0) return;
+  memcpy(&temp[5], text, text_len);
+  uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
+  if (timestamp == sender_timestamp) {
+    // WORKAROUND: the two timestamps need to be different, in the CLI view
+    timestamp++;
+  }
+  memcpy(temp, &timestamp, 4);        // mostly an extra blob to help make packet_hash unique
+  temp[4] = (TXT_TYPE_CLI_DATA << 2); // NOTE: legacy was: TXT_TYPE_PLAIN
+  _reply_echo.note(temp, 5 + text_len);
+
+  auto reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, id, secret, temp, 5 + text_len);
+  if (reply) {
+    if (out_path_len == OUT_PATH_UNKNOWN) {
+      sendFloodReply(reply, CLI_REPLY_DELAY_MILLIS, path_hash_size);
+    } else {
+      sendDirect(reply, out_path, out_path_len, CLI_REPLY_DELAY_MILLIS);
+    }
+  }
+}
+
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+void MyMesh::pollPendingCliReply() {
+  if (!_pending_cli.active) return;
+  const uint32_t now = millis();
+  if (!CliAwaitPolicy::pollDue(now, _pending_cli.last_poll_ms)) return;
+  _pending_cli.last_poll_ms = now;
+  char cmd[24];
+  strncpy(cmd, _pending_cli.poll, sizeof(cmd) - 1);
+  cmd[sizeof(cmd) - 1] = 0;
+  char text[161] = {0};
+  handleCommand(_pending_cli.sender_timestamp, cmd, text);
+  if (CliAwaitPolicy::stillRunning(_pending_cli.poll, text) &&
+      !CliAwaitPolicy::expired(now, _pending_cli.started_ms)) {
+    return;
+  }
+  _pending_cli.active = false;
+  // Prefer the client's current path: it may have been learned while the job ran.
+  const ClientInfo* client = acl.getClient(_pending_cli.id.pub_key, PUB_KEY_SIZE);
+  const uint8_t* path = client ? client->out_path : _pending_cli.out_path;
+  const uint8_t path_len = client ? client->out_path_len : _pending_cli.out_path_len;
+  sendCliReply(_pending_cli.id, _pending_cli.secret, path, path_len, _pending_cli.sender_timestamp,
+               text, _pending_cli.path_hash_size);
+}
+#endif
 
 bool MyMesh::onPeerPathRecv(mesh::Packet *packet, int sender_idx, const uint8_t *secret, uint8_t *path,
                             uint8_t path_len, uint8_t extra_type, uint8_t *extra, uint8_t extra_len) {
@@ -1870,6 +1924,9 @@ void MyMesh::loop() {
 
 #ifdef WITH_MQTT_BRIDGE
   _bridge_ctl.poll(*this, bridge);
+#endif
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  pollPendingCliReply();
 #endif
 
 #ifdef WITH_BRIDGE

@@ -44,6 +44,7 @@
 #include <helpers/AlertReporter.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/ClientACL.h>
+#include <helpers/CliAwaitPolicy.h>
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/CommonCLI.h>
 #include <helpers/IdentityStore.h>
@@ -110,6 +111,25 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   NodePrefs _prefs;
   ClientACL  acl;
   ReplyEchoGuard _reply_echo;
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  // One remote CLI reply held until its background job (ping / ota check) ends.
+  struct PendingCliReply {
+    bool active = false;
+    const char* poll = nullptr;
+    mesh::Identity id;
+    uint8_t secret[PUB_KEY_SIZE];
+    uint8_t out_path[MAX_PATH_SIZE];
+    uint8_t out_path_len = 0;
+    uint8_t path_hash_size = 0;
+    uint32_t sender_timestamp = 0;
+    uint32_t started_ms = 0;
+    uint32_t last_poll_ms = 0;
+  } _pending_cli;
+  void pollPendingCliReply();
+#endif
+  void sendCliReply(const mesh::Identity& id, const uint8_t* secret, const uint8_t* out_path,
+                    uint8_t out_path_len, uint32_t sender_timestamp, const char* text,
+                    uint8_t path_hash_size);
   CommonCLI _cli;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];
   uint8_t reply_path[MAX_PATH_SIZE];

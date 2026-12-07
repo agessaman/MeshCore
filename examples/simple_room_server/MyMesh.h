@@ -25,6 +25,7 @@
 #include <helpers/CommonCLI.h>
 #include <helpers/StatsFormatHelper.h>
 #include <helpers/ClientACL.h>
+#include <helpers/CliAwaitPolicy.h>
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/RegionMap.h>
 #include <helpers/RoutingPolicy.h>
@@ -133,6 +134,22 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
   RegionMap region_map, temp_map;
   ClientACL acl;
   ReplyEchoGuard _reply_echo;
+#if defined(WITH_MQTT_BRIDGE) && defined(ESP_PLATFORM)
+  // One remote CLI reply held until its background job (ping / ota check) ends.
+  struct PendingCliReply {
+    bool active = false;
+    const char* poll = nullptr;
+    mesh::Identity id;
+    uint8_t secret[PUB_KEY_SIZE];
+    uint8_t out_path[MAX_PATH_SIZE];
+    uint8_t out_path_len = 0;
+    uint8_t path_hash_size = 0;
+    uint32_t sender_timestamp = 0;
+    uint32_t started_ms = 0;
+    uint32_t last_poll_ms = 0;
+  } _pending_cli;
+  void pollPendingCliReply();
+#endif
   CommonCLI _cli;
   unsigned long dirty_contacts_expiry;
   uint8_t reply_data[MAX_PACKET_PAYLOAD];

@@ -92,7 +92,7 @@ This document provides an overview of CLI commands that can be sent to MeshCore 
 
 ### Online firmware update (observer builds)
 
-- `ota check`: starts a background manifest check and returns immediately; read again in a few seconds for the cached result and its age. On the serial console the result is also printed by itself when the check ends, and the WebConfig terminal waits for it. Results (including errors) refresh on a read after 60 seconds. Does not flash or stop the bridge. `ota update` refuses while a check runs; retry after it finishes.
+- `ota check`: starts a background manifest check and returns immediately; read again in a few seconds for the cached result and its age. On the serial console the result is also printed by itself when the check ends; the WebConfig terminal and LoRa remote admin (repeater and room server) wait for it and reply once with the result. Results (including errors) refresh on a read after 60 seconds. Does not flash or stop the bridge. `ota update` refuses while a check runs; retry after it finishes.
 - `ota update`: downloads and flashes the newer build, then reboots. Refuses builds that change the partition table (flash those by cable).
 - `ota branch`: shows the selected channel, the channel this build came from, and the manifest URL.
 - `ota branch prod` (alias `stable`) / `ota branch beta` (alias `dev`): pull future updates from that channel. The choice is saved; run `ota update` to switch.
@@ -1526,7 +1526,7 @@ Requires WiFi connected and the MQTT bridge running.
 - `ping <ipv4>` tests another destination, such as `ping 1.1.1.1`. Hostnames are refused, so the test never depends on DNS; use `get mqtt.ntp.diag` to check name resolution.
 - `get link.ping` shows progress or the last result, including its age, reply count, and average round-trip time when replies arrive.
 
-Both ping commands work over serial and LoRa remote admin. On the serial console the result is also printed by itself when the session ends, and the WebConfig terminal waits for it, so `get link.ping` is only needed remotely. The start command returns at once with a request number and sends three 32-byte ICMP echoes in the background, with a one-second interval and timeout. Only one session can run at a time.
+Both ping commands work over serial and LoRa remote admin. On the serial console the result is also printed by itself when the session ends, and the WebConfig terminal and LoRa remote admin (repeater and room server) wait for it and reply once with the result, up to 20 seconds later. `get link.ping` reads it again. The start command returns at once with a request number and sends three 32-byte ICMP echoes in the background, with a one-second interval and timeout. Only one session can run at a time.
 
 ---
 
