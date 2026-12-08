@@ -10,6 +10,7 @@ protected:
 #ifdef NRF52_POWER_MANAGEMENT
   void initiateShutdown(uint8_t reason) override;
 #endif
+  bool _high_power_pa = false;
 
 public:
   LoRaFEMControl loRaFEMControl;

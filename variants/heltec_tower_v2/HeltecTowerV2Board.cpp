@@ -38,6 +38,10 @@ void HeltecTowerV2Board::initiateShutdown(uint8_t reason) {
 void HeltecTowerV2Board::begin() {
   NRF52Board::begin();
 
+  // P0.13 is strapped HIGH on the high-power (V2H) board, LOW on the standard V2.
+  pinMode(RF_PA_DETECT_PIN, INPUT);
+  _high_power_pa = digitalRead(RF_PA_DETECT_PIN) == RF_PA_HIGH_POWER_VALUE;
+
   pinMode(P_LORA_TX_LED, OUTPUT);
   digitalWrite(P_LORA_TX_LED, !LED_STATE_ON);
 
@@ -85,7 +89,7 @@ uint16_t HeltecTowerV2Board::getBattMilliVolts() {
 }
 
 const char* HeltecTowerV2Board::getManufacturerName() const {
-  return "Heltec Tower V2";
+  return _high_power_pa ? "Heltec Tower V2H" : "Heltec Tower V2";
 }
 
 void HeltecTowerV2Board::powerOff() {
