@@ -130,7 +130,7 @@ static const char ISRG_ROOT_X1[] PROGMEM =
     "-----END CERTIFICATE-----\n";
 
 // Number of built-in presets
-static const int MQTT_PRESET_COUNT = 44;
+static const int MQTT_PRESET_COUNT = 45;
 
 // Built-in preset definitions (stored in flash)
 static const MQTTPresetDef MQTT_PRESETS[MQTT_PRESET_COUNT] = {
@@ -194,6 +194,7 @@ static const MQTTPresetDef MQTT_PRESETS[MQTT_PRESET_COUNT] = {
     { "nodakmesh",     "wss://mqtt.nodakmesh.org:443",            "mqtt.nodakmesh.org",              ISRG_ROOT_X1,  MQTT_AUTH_JWT,      MQTT_TOPIC_MESHCORE,  0,       true,   55,      nullptr,     nullptr     },
     // West Michigan Mesh. JWT; leaf → GTS WE1 → GTS Root R4 (same PEM as GTS_ROOT_R4).
     { "westmichmesh",  "wss://mqtt.westmichmesh.org:443",         "mqtt.westmichmesh.org",           GTS_ROOT_R4,   MQTT_AUTH_JWT,      MQTT_TOPIC_MESHCORE,  0,       true,   55,      nullptr,     nullptr     },
+    { "meshsonar",     "wss://mqtt.meshsonar.com:443/mqtt",      "mqtt.meshsonar.com",              ISRG_ROOT_X1,  MQTT_AUTH_JWT,      MQTT_TOPIC_MESHCORE,  0,       true,   55,      nullptr,     nullptr     },
 };
 
 // Find a preset by name, returns nullptr if not found
