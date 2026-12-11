@@ -116,6 +116,7 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 | `meshcore-analyzer-eu` | `wss://mqtt.meshcore-analyzer.eu:443` | JWT | |
 | `nodakmesh` | `wss://mqtt.nodakmesh.org:443` | JWT | |
 | `westmichmesh` | `wss://mqtt.westmichmesh.org:443` | JWT | |
+| `meshsonar` | `wss://mqtt.meshsonar.com:443/mqtt` | JWT | Any configured MQTT region code |
 | `custom` | your broker | user/pass, or JWT when `mqttN.audience` is set | see [Custom Brokers](#custom-brokers) |
 | `none` | slot disabled | | |
 
