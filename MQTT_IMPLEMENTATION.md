@@ -491,6 +491,13 @@ restart. See [MQTT_SNMP.md](MQTT_SNMP.md).
 | `memory` | Heap, internal RAM, largest free block, PSRAM |
 | `tls.bundletest <host[:port]>` | Test a TLS handshake against the built-in certificate bundle |
 
+When space permits, `get mqttN.diag` appends `ack:42s` for the age of the last
+confirmed QoS 1 status publish on this connection and `ato:3` for the number of
+sampled status publishes without an acknowledgment within 60 seconds since boot.
+A disconnect or disabling status clears the pending sample and age. Zero timeout
+counts are omitted. This is passive monitoring only. It sends no additional
+traffic and never forces a reconnect.
+
 ## MQTT Topics
 
 | Topic | Contents |

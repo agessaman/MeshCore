@@ -14,6 +14,7 @@
 #include "helpers/MQTTPresets.h"
 #include "helpers/MQTTPresetPolicy.h"
 #include "helpers/MQTTLifecycle.h"
+#include "helpers/MQTTStatusAck.h"
 #include "helpers/AlertFaultPolicy.h"
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
@@ -211,6 +212,8 @@ private:
   };
 
   MQTTSlot _slots[RUNTIME_MQTT_SLOTS];
+  portMUX_TYPE _ack_mux = portMUX_INITIALIZER_UNLOCKED;
+  MQTTStatusAck _acks[RUNTIME_MQTT_SLOTS];
 
   // JWT username shared across all JWT-auth slots (same device identity)
   char _jwt_username[70];  // Format: v1_{UPPERCASE_PUBLIC_KEY}
@@ -353,6 +356,9 @@ private:
   std::atomic<uint8_t> _connected_mask{0};
   static_assert(RUNTIME_MQTT_SLOTS <= 8, "_connected_mask holds one bit per slot");
   void noteSlotConnected(int index, bool up) {
+    portENTER_CRITICAL(&_ack_mux);
+    _acks[index].resetSession();
+    portEXIT_CRITICAL(&_ack_mux);
     const uint8_t bit = (uint8_t)(1u << index);
     if (up) _connected_mask.fetch_or(bit, std::memory_order_release);
     else _connected_mask.fetch_and((uint8_t)~bit, std::memory_order_release);
@@ -620,6 +626,7 @@ private:
   // payload_len is the serialized length the builder already returned. Every caller
   // knows it, and passing it avoids re-scanning up to 2 KB of JSON per destination
   // slot (and up to NEIGHBORS_JSON_BUFFER_SIZE per neighbor snapshot).
+  int enqueueStatus(int index, const char* topic, const char* payload, int len, bool retained);
   bool publishToSlot(int index, const char* topic, const char* payload, size_t payload_len, bool retained = false, uint8_t qos = 0);
   bool publishToAllSlots(const char* topic, const char* payload, size_t payload_len, bool retained = false, uint8_t qos = 0);
   void publishStatusToSlot(int index);

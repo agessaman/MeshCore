@@ -664,7 +664,7 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
   // replyAppendf clamps pos on every call, so the chained appends below can't
   // walk past the reply buffer even if the accumulated text exceeds it (A1).
   // A non-default filter is the one healthy-looking reason for a slot to stop
-  // publishing, so it has to appear — but appended last. replyAppendf clamps at
+  // publishing, so it takes priority over optional ACK data. replyAppendf clamps at
   // the 160-byte reply, and an error tail (TLS + mbedTLS + errno + age) can
   // already reach ~117 chars, so putting the filter first would push the
   // operator's diagnostic detail off the end of a failing slot's line.
@@ -738,7 +738,7 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
     replyAppendf(buf, bufsize, &pos, ", cf:%lu", (unsigned long)cf);
   }
 
-  // Appended last so it never displaces connection diagnostics. replyAppendf
+  // Append after connection diagnostics. replyAppendf
   // clamps rather than overflows, but a clipped type list is worse than no
   // list: "…,13,14," parses as a real, different allowlist, and this is the
   // one line an operator reads to find out why a slot is quiet. So the exact
@@ -755,8 +755,12 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
       replyAppendf(buf, bufsize, &pos, ", filter:%u/16", (unsigned)allowed);
     }
     // Neither fits: the slot is reporting so much error detail that the filter
-    // is the least useful field on the line. Omit it rather than mislead.
+    // would not fit. Omit it rather than mislead.
   }
+  portENTER_CRITICAL(&b->_ack_mux);
+  const MQTTStatusAck ack = b->_acks[slot_index];
+  portEXIT_CRITICAL(&b->_ack_mux);
+  ack.append(buf, bufsize, millis(), b->_obs && b->_obs->mqtt_status_enabled);
 }
 
 // Bounded cooperative-stop timeout for end() (see MQTTLifecycle::Coordinator).
@@ -1758,6 +1762,14 @@ void MQTTBridge::mqttTaskLoop() {
       probeNtpReachability();
     }
 
+    portENTER_CRITICAL(&_ack_mux);
+    const uint32_t ack_now = millis();
+    for (auto& ack : _acks) {
+      if (_obs->mqtt_status_enabled) ack.tick(ack_now);
+      else ack.resetSession();
+    }
+    portEXIT_CRITICAL(&_ack_mux);
+
     // Publish status updates (handle millis() overflow correctly).
     // Read the toggle live from prefs (like mqtt.packets/rx/tx below) so a
     // CLI/web `set mqtt.status` change applies without a bridge restart.
@@ -1924,6 +1936,12 @@ bool MQTTBridge::ensureSlotClient(int index) {
     // per-slot flag (see mqttTaskLoop consumer / A2).
     _status_publish_pending[index] = true;
   });
+  slot.client->onPublish([this, index](int id) {
+    portENTER_CRITICAL(&_ack_mux);
+    _acks[index].acknowledged(id, millis());
+    portEXIT_CRITICAL(&_ack_mux);
+  });
+
   slot.client->onDisconnect([this, index](bool sessionPresent) {
     noteSlotTaskStack(index);
     MQTT_DEBUG_PRINTLN("MQTT%d disconnected", index + 1);
@@ -3393,6 +3411,19 @@ bool MQTTBridge::createSlotAuthToken(int index) {
   return false;
 }
 
+// Keep the SDK return code so each status path retains its existing success
+// criteria. Never hold the diagnostic lock across an SDK call.
+int MQTTBridge::enqueueStatus(int index, const char* topic, const char* payload, int len, bool retained) {
+  portENTER_CRITICAL(&_ack_mux);
+  _acks[index].begin(millis());
+  portEXIT_CRITICAL(&_ack_mux);
+  int result = _slots[index].client->publish(topic, 1, retained, payload, len, true);
+  portENTER_CRITICAL(&_ack_mux);
+  _acks[index].finish(result, millis());
+  portEXIT_CRITICAL(&_ack_mux);
+  return result;
+}
+
 bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload, size_t payload_len, bool retained, uint8_t qos) {
   if (index < 0 || index >= RUNTIME_MQTT_SLOTS) return false;
   MQTTSlot& slot = _slots[index];
@@ -3420,8 +3451,9 @@ bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload
   // Return convention: QoS 0 sync publish returns msg_id == 0 on success (no PUBACK
   // tracking). Negative values (-1 write/failure) are the only actual failures; the queue
   // retry/drop path below handles them.
-  bool async = (qos > 0);
-  int result = slot.client->publish(topic, qos, retained, payload, (int)payload_len, async);
+  int result = qos == 1
+      ? enqueueStatus(index, topic, payload, (int)payload_len, retained)
+      : slot.client->publish(topic, qos, retained, payload, (int)payload_len, qos > 0);
   if (result < 0) {
     // QoS0 packet/raw publishes are best-effort and may be retried from the
     // bridge queue; avoid logging transient first-attempt failures here.
@@ -3650,7 +3682,7 @@ void MQTTBridge::publishStatusToSlot(int index) {
     // on-connect status must not force retain=true. Custom slots default to
     // non-retained here too, keeping both status paths consistent.
     bool use_retain = slot.preset ? slot.preset->allow_retain : false;
-    int result = slot.client->publish(status_topic, 1, use_retain, json_buffer, len);
+    int result = enqueueStatus(index, status_topic, json_buffer, len, use_retain);
     if (result <= 0) {
       MQTT_DEBUG_PRINTLN("MQTT%d status publish failed", index + 1);
     } else {
