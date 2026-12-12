@@ -169,6 +169,20 @@ TEST(MQTTPresets, MeshcoreAnalyzerEuIsJwtWithGtsRootR4) {
   EXPECT_FALSE(mqttPresetUsesDevicePubkeyUsername(p));
 }
 
+TEST(MQTTPresets, MarwojIsJwtOverMqttsWithIsrgRootX1) {
+  const MQTTPresetDef* p = findMQTTPreset("marwoj");
+  ASSERT_NE(nullptr, p);
+  EXPECT_EQ(MQTT_AUTH_JWT, p->auth_type);
+  EXPECT_EQ(MQTT_TOPIC_MESHCORE, p->topic_style);
+  EXPECT_STREQ("mqtts://mqtt.marwoj.net:8883", p->server_url);
+  EXPECT_STREQ("mqtt.marwoj.net", p->jwt_audience);
+  EXPECT_EQ(ISRG_ROOT_X1, p->ca_cert);
+  EXPECT_EQ(nullptr, p->userpass_username);
+  EXPECT_EQ(nullptr, p->userpass_password);
+  EXPECT_FALSE(mqttPresetNeedsSlotCredentials(p));
+  EXPECT_FALSE(mqttPresetUsesDevicePubkeyUsername(p));
+}
+
 // ---- slot count constants -------------------------------------------------
 
 TEST(MQTTPresets, SlotCountsAreSane) {
