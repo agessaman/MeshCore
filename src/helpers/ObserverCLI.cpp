@@ -1341,6 +1341,15 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
 bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
 #ifdef ESP_PLATFORM
+  const int recovery = mqttRecoverySlot(command, MAX_MQTT_SLOTS);
+  if (recovery >= 0) {
+    if (_callbacks->isDeferredOtaUpdatePending()) {
+      strcpy(reply, "ERR: OTA update pending");
+    } else {
+      MQTTBridge::requestSlotRecovery(recovery, reply, 160);
+    }
+    return true;
+  }
   if (strncmp(command, "ping", 4) == 0 && (command[4] == '\0' || command[4] == ' ')) {
     LinkPing::start(command + 4, reply, 160, sender_timestamp == 0);
     return true;
