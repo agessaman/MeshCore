@@ -15,6 +15,7 @@
 #include "helpers/MQTTPresetPolicy.h"
 #include "helpers/MQTTLifecycle.h"
 #include "helpers/MQTTStatusAck.h"
+#include "helpers/MQTTSlotRecovery.h"
 #include "helpers/AlertFaultPolicy.h"
 #include "helpers/MQTTEffectiveConfig.h"
 #include "helpers/MQTTClientState.h"
@@ -212,6 +213,8 @@ private:
   };
 
   MQTTSlot _slots[RUNTIME_MQTT_SLOTS];
+  MQTTSlotRecovery _recovery[RUNTIME_MQTT_SLOTS];
+  bool recoverSlot(int index, bool jwt);
   portMUX_TYPE _ack_mux = portMUX_INITIALIZER_UNLOCKED;
   MQTTStatusAck _acks[RUNTIME_MQTT_SLOTS];
 
@@ -943,6 +946,7 @@ public:
   static bool getSlotCounts(int* connected, int* enabled);
   /** True when the selected network is configured and at least one MQTT slot can run. */
   static bool isConfigValid(const MQTTPrefs* obs);
+  static void requestSlotRecovery(int index, char* reply, size_t size);
   static void formatSlotDiagReply(char* buf, size_t bufsize, int slot_index);
   static uint8_t getLastWifiDisconnectReason();
   static unsigned long getLastWifiDisconnectTime();

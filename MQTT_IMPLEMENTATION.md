@@ -215,9 +215,31 @@ Commands work over serial and over a remote admin login unless marked *serial on
 | `get/set mqttN.filter <all\|none\|list>` | Packet types sent to this slot |
 | `get/set mqttN.neighbors auto\|on\|off` | Neighbor snapshots for this slot; `auto` follows `mqtt.neighbors` (neighbors builds) |
 | `get mqttN.diag` | Last connection error and timing for the slot |
+| `mqttN recover` | Request one reconnect for this broker |
 
 Server and port apply only to `custom` slots. The username and password apply to
 `custom` and to presets that take per-device credentials (`inwmesh`, `mesh-chaun14`).
+
+#### Recover one broker
+
+If a single broker appears stuck, run `get mqtt1.diag`, then `mqtt1 recover`.
+Use the slot number of the affected broker. The immediate reply
+`> mqtt1: reconnect requested` confirms queuing. Check `get mqtt1.diag` again
+for `ok` and, with status enabled, a fresh `ack`. A normal disconnect can
+increment `dc`. A successful connection clears the last connection error.
+
+The slot may miss packets while reconnecting. Other slots keep their sessions.
+The command leaves Wi-Fi, Ethernet, saved preferences and forwarding alone.
+It can request one early retry during backoff or an open circuit breaker.
+JWT brokers get a freshly signed token. The usual spacing between TLS
+handshakes still applies.
+
+Repeated requests return `already queued` or `rate limited`. Allow 60 seconds
+between recovery attempts on the same slot. A slot that is starting, being
+reconfigured or waiting for a valid clock can report `not ready`. Check the
+bridge, link and slot configuration before retrying. A quarantined client
+cannot safely restart in place. A link change, shutdown or configuration
+change cancels outstanding work.
 
 #### Packet filters
 

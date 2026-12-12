@@ -619,6 +619,19 @@ const char* MQTTBridge::tlsErrorStr(int32_t err) {
   return MQTTErrorLabels::tlsError(err);
 }
 
+// Called on the same CLI path as the slot diagnostics. Do not inspect a
+// client here: the bridge task can be replacing it on the other core.
+void MQTTBridge::requestSlotRecovery(int index, char* reply, size_t size) {
+  MQTTBridge* b = s_mqtt_bridge_instance;
+  if (!b || !b->isRunning() || b->_stop_requested.load()) {
+    snprintf(reply, size, "> mqtt%d: bridge not running", index + 1);
+    return;
+  }
+  const auto state = index >= 0 && index < RUNTIME_MQTT_SLOTS
+      ? b->_recovery[index].request() : MQTTSlotRecovery::State::Inactive;
+  snprintf(reply, size, "> mqtt%d: %s", index + 1, mqttRecoveryReply(state));
+}
+
 void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) {
   if (!buf || bufsize == 0) return;
   if (!s_mqtt_bridge_instance || !s_mqtt_bridge_instance->_initialized) {
@@ -1970,6 +1983,7 @@ bool MQTTBridge::ensureSlotClient(int index) {
     updateCachedConnectionStatus();
     // Last: a reconnect admitted while this handler runs must still see the event as owed.
     _slot_disconnect_owed[index] = false;
+    _recovery[index].disconnected();
   });
   slot.client->onError([this, index](esp_mqtt_error_codes error) {
     noteSlotTaskStack(index);
@@ -2657,6 +2671,7 @@ void MQTTBridge::stopSlotClient(int index) {
 
 void MQTTBridge::teardownSlot(int index, TeardownReason reason) {
   if (index < 0 || index >= RUNTIME_MQTT_SLOTS) return;
+  _recovery[index].cancel();
   MQTTSlot& slot = _slots[index];
 
   // Gated on the SDK lifecycle state, not on connectivity: a client resolving
@@ -2719,6 +2734,8 @@ esp_err_t MQTTBridge::reconnectSlotClient(int index) {
   }
 
   esp_err_t r;
+  // A normal retry or token renewal also satisfies a queued request.
+  _recovery[index].cancel();
   const bool was_pending = _slot_attempt_pending[index];
   const bool starting = !slot.client->isStarted();
   _slot_attempt_pending[index] = true;
@@ -2759,6 +2776,22 @@ void MQTTBridge::beginDeferredSlotSetup() {
   _last_slot_reconnect_ms = 0;
 }
 
+// One probe outside the slot's retry schedule. Keep the persistent client,
+// counters and earned backoff. Only a real CONNACK can clear a tripped breaker.
+bool MQTTBridge::recoverSlot(int index, bool jwt) {
+  MQTTSlot& slot = _slots[index];
+  if (slot.connected || _stop_requested.load() || _slot_reconfigure_pending[index] || !_network->isConnected())
+    return false;
+  if (jwt && !createSlotAuthToken(index)) {
+    MQTT_DEBUG_PRINTLN("MQTT%d recovery: token mint failed", index + 1);
+    return false;
+  }
+  if (jwt) slot.client->setCredentials(_jwt_username, slot.auth_token);
+  const esp_err_t result = reconnectSlotClient(index);
+  MQTT_DEBUG_PRINTLN("MQTT%d recovery: %s", index + 1, esp_err_to_name(result));
+  return result == ESP_OK;
+}
+
 void MQTTBridge::maintainSlotConnections() {
   // Renewal and reconnect need an identity and a link; a first setup needs only the link.
   const bool link_up = _network->isConnected();
@@ -2774,10 +2807,10 @@ void MQTTBridge::maintainSlotConnections() {
   bool can_do_jwt = MQTTConnectionPolicy::jwtClockAvailable(
       _ntp_synced, static_cast<uint32_t>(clock_sec));
 
-  // Count connected slots to inform reconnect decisions
-  int connected_count = 0;
+  // Never take two healthy sessions down together for operator requests.
+  int recovering = -1;
   for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
-    if (_slots[i].enabled && _slots[i].connected) connected_count++;
+    if (_recovery[i].awaitingReconnect()) recovering = i;
   }
 
   // Only allow one reconnect attempt per maintenance cycle to avoid
@@ -2799,11 +2832,44 @@ void MQTTBridge::maintainSlotConnections() {
   uint8_t waiting_seen = 0;
 
   for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
-    if (!_slots[i].enabled) continue;
+    MQTTSlot& slot = _slots[i];
+    if (!slot.enabled) {
+      _recovery[i].poll(MQTTSlotRecovery::State::Inactive, false, false, now_millis);
+      continue;
+    }
+    const bool slot_jwt = (slot.preset && slot.preset->auth_type == MQTT_AUTH_JWT) ||
+                          (!slot.preset && slot.audience[0] != '\0');
+    const bool busy = !_slots_setup_done || !slot.initial_connect_done || !slot.client ||
+        _slot_attempt_pending[i] || _slot_disconnect_owed[i] || _slot_reconfigure_pending[i] ||
+        slot.link_retry_pending || slot.clock_bounce_owed || slot.bounce_waiting ||
+        (slot_jwt && !can_do_jwt) || _stop_requested.load() || !isSlotReady(i);
+    const auto available = MQTTSlotRecovery::availability(slot.enabled, can_maintain, slot.client_state, busy);
+    const bool allowed = (recovering < 0 || recovering == i) && !reconnect_attempted_this_cycle &&
+        !MQTTConnectionPolicy::yieldsToWaitingBounce(_bounce_waiting_mask, i);
+    using Action = MQTTSlotRecovery::Action;
+    const Action action = _recovery[i].poll(available, slot.connected, allowed, now_millis);
+    if (action == Action::Wait) continue;
+    if (action == Action::Disconnect) {
+      // Keep the esp-mqtt client task. The callback signals
+      // completion, so other brokers can still drain packets in the meantime.
+      if (slot.client->requestSoftDisconnect() == ESP_OK) {
+        recovering = i;
+      } else {
+        _recovery[i].cancel();
+        MQTT_DEBUG_PRINTLN("MQTT%d recovery: disconnect rejected", i + 1);
+      }
+      continue;
+    }
+    if (action == Action::Reconnect) {
+      if (recoverSlot(i, slot_jwt)) {
+        slot.last_reconnect_attempt = now_millis;
+        _last_slot_reconnect_ms = now_millis;
+        _guard_armed_by_slot = -1;
+        reconnect_attempted_this_cycle = true;
+      }
+      continue;
+    }
 
-    // JWT slots need time sync before we can manage tokens
-    bool slot_jwt = (_slots[i].preset && _slots[i].preset->auth_type == MQTT_AUTH_JWT) ||
-                    (!_slots[i].preset && _slots[i].audience[0] != '\0');
     if (slot_jwt && !can_do_jwt) {
       continue;
     }
@@ -3971,6 +4037,9 @@ bool MQTTBridge::handleNetworkConnection(unsigned long now) {
 
   const NetworkPolicy::MQTTTransitionActions actions =
       NetworkPolicy::mqttActions(transition);
+  if (transition != NetworkTransition::None) {
+    for (auto& recovery : _recovery) recovery.cancel();
+  }
   if (actions.disconnect_started_slots) {
     for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
       // Before the close below, which would make every session look like it ended here.
