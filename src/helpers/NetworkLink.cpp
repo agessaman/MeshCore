@@ -12,8 +12,13 @@
 #include <cstring>
 #include <mutex>
 
+#if defined(NETWORK_ETHERNET_ONLY)
+#include <ETH.h>
+#include <target.h>
+#else
 #include <WiFi.h>
 #include <esp_wifi.h>
+#endif
 #include <esp_netif.h>
 #include <lwip/dns.h>
 
@@ -223,6 +228,7 @@ class NetworkLinkBase : public NetworkLink {
 
 };
 
+#ifndef NETWORK_ETHERNET_ONLY
 class WiFiNetworkLink final : public NetworkLinkBase {
   bool _event_registered = false;
   char _hostname[32] = {};
@@ -604,7 +610,9 @@ class WiFiNetworkLink final : public NetworkLinkBase {
   IPAddress gatewayIP() const override { return WiFi.gatewayIP(); }
 };
 
-#if defined(NETWORK_PREFER_ETHERNET)
+#endif
+
+#if defined(NETWORK_PREFER_ETHERNET) || defined(NETWORK_ETHERNET_ONLY)
 class EthernetNetworkLink final : public NetworkLinkBase {
  public:
   enum class EventState : uint8_t {
@@ -638,12 +646,17 @@ class EthernetNetworkLink final : public NetworkLinkBase {
 
   bool begin(const char*, const char*) override {
     if (_started.load(std::memory_order_acquire)) return true;
+#ifdef NETWORK_ETHERNET_ONLY
+    if (!_event_registered) {
+      Network.onEvent([this](arduino_event_id_t event, arduino_event_info_t) {
+#else
     // DNS and WiFiClientSecure are transport-neutral sockets in this Arduino
     // core, but their hostname path still uses WiFiGeneric's event group.
     // Initialize that shared runtime without enabling or associating Wi-Fi.
     tcpipInit();
     if (!_event_registered) {
       WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t) {
+#endif
         switch (event) {
           case ARDUINO_EVENT_ETH_START:
             _event_state.store(static_cast<uint8_t>(EventState::Started),
@@ -681,12 +694,26 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     }
     _event_state.store(static_cast<uint8_t>(EventState::None),
                        std::memory_order_relaxed);
+#ifdef NETWORK_ETHERNET_ONLY
+    const bool started = board.startEthernet(_hostname);
+#else
     const bool started = beginConfiguredCH390(_hostname);
+#endif
     _started.store(started, std::memory_order_release);
     if (started && isConnected()) noteConnected(millis());
     return started;
   }
 
+#ifdef NETWORK_ETHERNET_ONLY
+  // Boot owns link startup so first-run WebConfig can use the DHCP lease.
+  bool isAutomatic() const override { return true; }
+  bool bootstrap(const char*, const char*, uint32_t wait_ms) override {
+    if (!begin(nullptr, nullptr)) return false;
+    const uint32_t start = millis();
+    while (!isConnected() && millis() - start < wait_ms) delay(50);
+    return isConnected();
+  }
+#else
   bool restart() {
     CH390.end();
     _started.store(false, std::memory_order_release);
@@ -695,6 +722,7 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     // prolonged-down alert timer or hide a previously connected transition.
     return begin(nullptr, nullptr);
   }
+#endif
 
   NetworkTransition maintain(uint32_t now_ms, uint8_t) override {
     const bool connected = isConnected();
@@ -735,24 +763,36 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     return NetworkTransition::Down;
   }
 
+#ifdef NETWORK_ETHERNET_ONLY
+  bool isConnected() const override {
+    return _started.load(std::memory_order_acquire) && ETH.connected() && ETH.hasIP();
+  }
+  IPAddress localIP() const override { return ETH.localIP(); }
+  IPAddress gatewayIP() const override { return ETH.gatewayIP(); }
+  bool resolveHost(const char* hostname, IPAddress& address) const override {
+    return Network.hostByName(hostname, address) == 1;
+  }
+#else
   bool isConnected() const override {
     return _started.load(std::memory_order_acquire) && CH390.isConnected();
   }
   IPAddress localIP() const override { return CH390.localIP(); }
-  int rssi() const override { return INT_MIN; }
+  IPAddress gatewayIP() const override { return CH390.gatewayIP(); }
   bool resolveHost(const char* hostname, IPAddress& address) const override {
     // Arduino's hostByName is a thin wrapper over the process-wide lwIP resolver;
     // DNS follows the selected esp_netif even though this entry point is named WiFi.
     return WiFi.hostByName(hostname, address);
   }
+#endif
+  int rssi() const override { return INT_MIN; }
   void formatDiagnostics(char* reply, size_t reply_size) const override {
     snprintf(reply, reply_size, "> ethernet:%s ip=%s",
              statusName(), localIP().toString().c_str());
   }
   void formatDns(char* reply, size_t reply_size) const override {
-    formatDnsFor(reply, reply_size, CH390.gatewayIP());
+    formatDnsFor(reply, reply_size, gatewayIP());
   }
-  IPAddress gatewayIP() const override { return CH390.gatewayIP(); }
+#if defined(NETWORK_PREFER_ETHERNET)
 
   EventState eventState() const {
     return static_cast<EventState>(
@@ -793,8 +833,11 @@ class EthernetNetworkLink final : public NetworkLinkBase {
     }
     return "unknown";
   }
+#endif
 };
+#endif
 
+#if defined(NETWORK_PREFER_ETHERNET)
 class AutomaticNetworkLink final : public NetworkLink {
   EthernetNetworkLink _ethernet;
   WiFiNetworkLink _wifi;
@@ -1280,7 +1323,9 @@ class AutomaticNetworkLink final : public NetworkLink {
 }  // namespace
 
 NetworkLink& activeNetworkLink() {
-#if defined(NETWORK_PREFER_ETHERNET)
+#if defined(NETWORK_ETHERNET_ONLY)
+  static EthernetNetworkLink network;
+#elif defined(NETWORK_PREFER_ETHERNET)
   static AutomaticNetworkLink network;
 #else
   static WiFiNetworkLink network;

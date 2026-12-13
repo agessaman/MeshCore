@@ -27,7 +27,9 @@
 #endif
 
 #ifdef ESP_PLATFORM
+#ifndef NETWORK_ETHERNET_ONLY
 #include <esp_wifi.h>
+#endif
 #include <esp_tls.h>
 #include <esp_random.h>
 #include <esp_heap_caps.h>
@@ -576,6 +578,7 @@ const char* MQTTBridge::getSlotPresetName(int slot_index) const {
 // being compiled against: a framework bump that renumbers a reason or an
 // esp-tls error fails here instead of silently mislabelling it in the field.
 #ifdef ESP_PLATFORM
+#ifndef NETWORK_ETHERNET_ONLY
 static_assert(MQTTErrorLabels::kWifiNoApFound == WIFI_REASON_NO_AP_FOUND, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiAuthFail == WIFI_REASON_AUTH_FAIL, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiAssocFail == WIFI_REASON_ASSOC_FAIL, "wifi reason drift");
@@ -595,6 +598,7 @@ static_assert(MQTTErrorLabels::kWifiCipherSuiteRejected == WIFI_REASON_CIPHER_SU
 static_assert(MQTTErrorLabels::kWifiMissingAcks == WIFI_REASON_MISSING_ACKS, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiTimeout == WIFI_REASON_TIMEOUT, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiInvalidPmkid == WIFI_REASON_INVALID_PMKID, "wifi reason drift");
+#endif
 
 static_assert(MQTTErrorLabels::kTlsCannotResolveHostname == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME, "esp-tls error drift");
 static_assert(MQTTErrorLabels::kTlsCannotCreateSocket == ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET, "esp-tls error drift");

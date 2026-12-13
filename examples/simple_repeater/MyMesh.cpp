@@ -1748,10 +1748,12 @@ void MyMesh::buildStatsJson(char* buf, size_t buf_size) {
     const int signal = network.rssi();
     if (signal != INT_MIN) snprintf(wifi_rssi, sizeof(wifi_rssi), "%d", signal);
   }
+#ifndef NETWORK_ETHERNET_ONLY
   else if (_webconfig && _webconfig->mode() == WebConfigServer::MODE_SETUP) {
     strncpy(ip, WiFi.softAPIP().toString().c_str(), sizeof(ip) - 1);
     network_medium = "wifi-ap";
   }
+#endif
   int pos = snprintf(buf, buf_size,
       "{\"uptime_s\":%lu,\"batt_mv\":%u,"
       "\"heap_free\":%lu,\"heap_min\":%lu,\"heap_max_alloc\":%lu,"

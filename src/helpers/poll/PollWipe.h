@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace poll {
+namespace mesh_poll {
 namespace detail {
 
 static inline void wipe(void* p, size_t n) {
@@ -14,4 +14,4 @@ static inline void wipe(void* p, size_t n) {
 }
 
 }  // namespace detail
-}  // namespace poll
+}  // namespace mesh_poll

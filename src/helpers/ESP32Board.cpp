@@ -46,9 +46,11 @@ void otaRegisterRoutes() {
 
 void otaReleaseTransport() {
   if (ota_server) ota_server->end();
+#ifndef NETWORK_ETHERNET_ONLY
   if (ota_raised_ap) WiFi.softAPdisconnect(true);
   // softAPdisconnect leaves the STA prepareWifiForAp() started; restore off.
   if (ota_started_radio) WiFi.mode(WIFI_OFF);
+#endif
   ota_raised_ap = false;
   ota_started_radio = false;
   ota_server_running = false;
@@ -89,6 +91,7 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
           force_ap, activeNetworkLink().isConnected())) {
     ip = activeNetworkLink().localIP();
   } else {
+#ifndef NETWORK_ETHERNET_ONLY
     // Cap first: OTA pairs sustained Wi-Fi TX with flash writes.
     ota_started_radio = activeNetworkLink().prepareWifiForAp();
     ota_raised_ap = WiFi.softAP("MeshCore-OTA", NULL);
@@ -100,6 +103,11 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
       return false;
     }
     ip = WiFi.softAPIP();
+#else
+    otaReleaseTransport();
+    strcpy(reply, "Error: OTA requires an Ethernet address");
+    return false;
+#endif
   }
 
   snprintf(ota_id_buf, sizeof(ota_id_buf), "%s (%s)", id,

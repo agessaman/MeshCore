@@ -30,6 +30,8 @@
 // so an untouched password field never overwrites the stored value.
 static const char SECRET_SENTINEL[] = "********";
 
+// P4 keeps its SAR ADC entropy source enabled at application startup.
+#ifndef CONFIG_IDF_TARGET_ESP32P4
 // The ESP hardware RNG has a continuous entropy source only while an RF block
 // is running. Ethernet LAN mode deliberately keeps Wi-Fi and Bluetooth down,
 // so briefly start an unassociated station while creating login secrets. The
@@ -55,11 +57,14 @@ class WebConfigEntropyGuard {
 
   bool ready() const { return _ready; }
 };
+#endif
 
 static bool fillRandomBytes(uint8_t* output, size_t byte_count) {
   if (!output || byte_count == 0) return false;
+#ifndef CONFIG_IDF_TARGET_ESP32P4
   WebConfigEntropyGuard entropy;
   if (!entropy.ready()) return false;
+#endif
 
   esp_fill_random(output, byte_count);
   return true;
@@ -255,8 +260,12 @@ bool WebConfigServer::getSetupInfo(char* ssid, size_t ssid_len, char* ip, size_t
     ssid[ssid_len - 1] = 0;
   }
   if (ip && ip_len > 0) {
+#ifndef NETWORK_ETHERNET_ONLY
     const IPAddress address = w->_mode == MODE_LAN
         ? activeNetworkLink().localIP() : WiFi.softAPIP();
+#else
+    const IPAddress address = activeNetworkLink().localIP();
+#endif
     snprintf(ip, ip_len, "%s", address.toString().c_str());
   }
   return true;
@@ -272,6 +281,7 @@ bool WebConfigServer::isLanSetup() {
 // ---------------------------------------------------------------------------
 
 bool WebConfigServer::startSetupMode(char reply[]) {
+#ifndef NETWORK_ETHERNET_ONLY
   if (_mode != MODE_OFF || _stopping) {
     strcpy(reply, "Err: webconfig busy");
     return false;
@@ -328,6 +338,10 @@ bool WebConfigServer::startSetupMode(char reply[]) {
 
   sprintf(reply, "WebConfig AP started: join '%s' then open http://%s/", _ap_ssid, ip.toString().c_str());
   return true;
+#else
+  strcpy(reply, "Err: WebConfig requires an Ethernet address");
+  return false;
+#endif
 }
 
 bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
@@ -450,6 +464,7 @@ void WebConfigServer::finalizeTeardown() {
   _server = NULL;
   delete _dns;
   _dns = NULL;
+#ifndef NETWORK_ETHERNET_ONLY
   if (_was_setup_ap) {
     WiFi.softAPdisconnect(true);
     // A Wi-Fi-selected bridge must be stopped before a forced AP. An
@@ -462,6 +477,7 @@ void WebConfigServer::finalizeTeardown() {
     }
     _was_setup_ap = false;
   }
+#endif
   _initial_setup = false;
   _stopping = false;
   _stop_warn_at = 0;
@@ -551,12 +567,14 @@ void WebConfigServer::tick(uint32_t now) {
     _cb->rebootNow();  // does not return
   }
 
+#ifndef NETWORK_ETHERNET_ONLY
   if ((int32_t)(_diag_until - now) > 0 && (now - _diag_last) >= 1000) {
     _diag_last = now;
     Serial.printf("WC: diag sta=%d heap=%u batch=%d/%d state=%d\n",
                   (int)WiFi.softAPgetStationNum(), (unsigned)ESP.getFreeHeap(),
                   (int)_batch_next, (int)_batch_count, (int)_batch_state);
   }
+#endif
 
   // Refresh the stats snapshot only while a client is actually polling.
   if ((int32_t)(_stats_wanted_until - now) > 0 && (now - _stats_built_at) >= 2000) {
@@ -565,12 +583,14 @@ void WebConfigServer::tick(uint32_t now) {
     _stats_built_at = now;
   }
 
+#ifndef NETWORK_ETHERNET_ONLY
   // Idle timeout: only the setup AP auto-stops (a deployed node must not be
   // left broadcasting an open AP). LAN mode runs until `stop webconfig`.
   if (_mode == MODE_SETUP && WiFi.softAPgetStationNum() == 0 &&
       (now - _last_activity) > WEBCONFIG_AP_IDLE_TIMEOUT_MS) {
     requestStop();
   }
+#endif
 }
 
 void WebConfigServer::drainBatch(uint32_t now) {
@@ -1589,6 +1609,7 @@ void WebConfigServer::handleScan(AsyncWebServerRequest* req) {
   if (_mode == MODE_OFF) { req->send(503); return; }
   if (!checkAuth(req)) { req->send(401, "application/json", "{\"error\":\"auth\"}"); return; }
 
+#ifndef NETWORK_ETHERNET_ONLY
   int n = WiFi.scanComplete();
   if (req->hasParam("rescan") && n >= 0) {
     WiFi.scanDelete();
@@ -1615,6 +1636,9 @@ void WebConfigServer::handleScan(AsyncWebServerRequest* req) {
   AsyncResponseStream* res = req->beginResponseStream("application/json");
   serializeJson(doc, *res);
   req->send(res);
+#else
+  req->send(200, "application/json", "{\"state\":\"done\",\"networks\":[]}");
+#endif
 }
 
 void WebConfigServer::handlePresets(AsyncWebServerRequest* req) {
@@ -1653,6 +1677,7 @@ void WebConfigServer::handleReboot(AsyncWebServerRequest* req) {
 }
 
 void WebConfigServer::handlePortalExit(AsyncWebServerRequest* req) {
+#ifndef NETWORK_ETHERNET_ONLY
   // Setup mode only: switch captive probes to native "success" replies so the
   // OS sign-in sheet can be dismissed (iOS: "Done") without dropping the WiFi;
   // the user then continues at http://<softAP IP>/ in their real browser,
@@ -1664,9 +1689,13 @@ void WebConfigServer::handlePortalExit(AsyncWebServerRequest* req) {
   snprintf(body, sizeof(body), "{\"ok\":true,\"url\":\"http://%s/\"}",
            WiFi.softAPIP().toString().c_str());
   req->send(200, "application/json", body);
+#else
+  req->send(404);
+#endif
 }
 
 void WebConfigServer::handleNotFound(AsyncWebServerRequest* req) {
+#ifndef NETWORK_ETHERNET_ONLY
   // Captive-portal probes (/generate_204, /hotspot-detect.html, /ncsi.txt,
   // /connecttest.txt, ...) all land here; a redirect to the portal makes the
   // phone pop its sign-in sheet.
@@ -1694,6 +1723,7 @@ void WebConfigServer::handleNotFound(AsyncWebServerRequest* req) {
     req->redirect(String("http://") + WiFi.softAPIP().toString() + "/");
     return;
   }
+#endif
   req->send(404);
 }
 
