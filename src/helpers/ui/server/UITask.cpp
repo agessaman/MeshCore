@@ -1,5 +1,6 @@
 #include "UITask.h"
 #include "target.h"
+#include <helpers/ui/OtaDisplayStatus.h>
 #include <Arduino.h>
 #include <helpers/CommonCLI.h>
 
@@ -30,6 +31,9 @@ static const uint8_t meshcore_logo [] PROGMEM = {
 };
 
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
+#if OTA_DISPLAY_FEEDBACK
+  OtaDisplay::attach(_display);
+#endif
   _prevBtnState = HIGH;
   _auto_off = millis() + AUTO_OFF_MILLIS;
   _started_at = millis();
@@ -112,6 +116,14 @@ long UITask::renderCurrScreen() {
 }
 
 void UITask::loop() {
+#if OTA_DISPLAY_FEEDBACK
+  const auto overlay = OtaDisplay::service();
+  if (overlay == OtaDisplay::Result::Showing) return;
+  if (overlay == OtaDisplay::Result::Dismissed) {
+    _auto_off = millis() + AUTO_OFF_MILLIS;
+    _next_refresh = 0;
+  }
+#endif
 #if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
   int ev = user_btn.check();
   if (ev == BUTTON_EVENT_CLICK) {
