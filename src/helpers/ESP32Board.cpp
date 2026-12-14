@@ -13,6 +13,7 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#include "ui/OtaDisplayStatus.h"
 #include <Update.h>
 
 #include <SPIFFS.h>
@@ -40,6 +41,19 @@ void otaRegisterRoutes() {
   ota_server->on("/log", HTTP_GET, [](AsyncWebServerRequest* request) {
     request->send(SPIFFS, "/packet_log", "text/plain");
   });
+#if OTA_DISPLAY_FEEDBACK
+  AsyncElegantOTA.onProgress([](AsyncElegantOtaClass::UploadEvent event, size_t bytes) {
+    using Event = AsyncElegantOtaClass::UploadEvent;
+    constexpr auto upload = OtaDisplay::Source::Upload;
+    switch (event) {
+      case Event::Start: OtaDisplay::begin(upload); break;
+      case Event::Progress: OtaDisplay::progress(upload, bytes, 0); break;
+      case Event::Complete: OtaDisplay::finish(upload); break;
+      case Event::Failed: OtaDisplay::finish(upload, OtaDisplay::Error::Upload); break;
+      case Event::Disconnected: OtaDisplay::finish(upload, OtaDisplay::Error::Disconnect); break;
+    }
+  });
+#endif
   AsyncElegantOTA.begin(ota_server);
   ota_routes_registered = true;
 }
@@ -170,6 +184,10 @@ void ESP32Board::maintainOTAUpdate(uint32_t now_ms) {
   uint32_t armed_ms = 0;
   if (AsyncElegantOTA.restartArmed(armed_ms, client_closed)) {
     if (NetworkPolicy::manualOtaRestartDue(now_ms, armed_ms, client_closed)) {
+#if OTA_DISPLAY_FEEDBACK
+      OtaDisplay::pump();
+      if (!OtaDisplay::restartReady(OtaDisplay::Source::Upload, armed_ms)) return;
+#endif
       Serial.println("OTA: restarting after upload reply");
       Serial.flush();
       ESP.restart();

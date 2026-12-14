@@ -28,6 +28,10 @@
 class AsyncElegantOtaClass{
 
     public:
+        enum class UploadEvent { Start, Progress, Complete, Failed, Disconnected };
+        using ProgressCallback = void (*)(UploadEvent, size_t);
+        void onProgress(ProgressCallback callback) { _progress = callback; }
+
         void
             setID(const char* id),
             begin(AsyncWebServer *server, const char* username = "", const char* password = ""),
@@ -38,6 +42,7 @@ class AsyncElegantOtaClass{
         bool restartArmed(uint32_t& armed_ms, bool& client_closed) const;
 
     private:
+        ProgressCallback _progress = nullptr;
         AsyncWebServer *_server;
         // Upload ownership is confined to the AsyncTCP task.
         AsyncWebServerRequest *_uploadRequest = nullptr;

@@ -82,11 +82,14 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 _restartPending.load(std::memory_order_acquire)) {
                 return request->send(409, "text/plain", "OTA already running");
             }
+            if (_progress) _progress(UploadEvent::Start, 0);
             if(!request->hasParam("MD5", true)) {
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "MD5 parameter missing");
             }
 
             if(!Update.setMD5(request->getParam("MD5", true)->value().c_str())) {
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "MD5 parameter invalid");
             }
 
@@ -101,6 +104,7 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 if (!Update.begin(UPDATE_SIZE_UNKNOWN, cmd)) { // Start with max available size
             #endif
                 Update.printError(Serial);
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "OTA could not begin");
             }
             _uploadRequest = request;
@@ -110,6 +114,7 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 _uploadRequest = nullptr;
                 if (Update.isRunning()) {
                     Update.abort();
+                    if (_progress) _progress(UploadEvent::Disconnected, 0);
                     Serial.println("OTA: abandoned upload aborted");
                 }
             });
@@ -120,15 +125,19 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
         // Write chunked data to the free sketch space
         if(len){
             if (Update.write(data, len) != len) {
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "OTA could not begin");
             }
+            if (_progress) _progress(UploadEvent::Progress, index + len);
         }
-            
+
         if (final) { // if the final flag is set then this is the last frame of data
             if (!Update.end(true)) { //true to set the size to the current progress
                 Update.printError(Serial);
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "Could not end OTA");
             }
+            if (_progress) _progress(UploadEvent::Complete, index + len);
         }else{
             return;
         }
