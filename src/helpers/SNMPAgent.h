@@ -19,6 +19,7 @@
 class MeshSNMPAgent {
 public:
   MeshSNMPAgent();
+  ~MeshSNMPAgent();
   void begin(const char* community);
   void loop();
 
@@ -39,7 +40,9 @@ public:
 
 private:
   WiFiUDP _udp;
-  SNMPAgent _snmp;
+  // Keep the packet buffer inline on C++11 targets, but don't construct the
+  // agent until begin(): its constructor registers this address in a global list.
+  union { SNMPAgent _snmp; };
   bool _running;
 
   // System OIDs

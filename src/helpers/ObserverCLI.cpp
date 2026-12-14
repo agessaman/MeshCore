@@ -23,7 +23,9 @@
 #include "LinkPing.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#ifndef NETWORK_ETHERNET_ONLY
 #include <esp_wifi.h>
+#endif
 #endif
 #ifdef WITH_MQTT_BRIDGE
 #include "bridges/MQTTBridge.h"
@@ -492,7 +494,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
       _mqtt_prefs.wifi_power_save = ps_value;
       if (!persistObserverPrefs(reply)) return true;
       const char* ps_name = WifiPowerSavePolicy::nameFor(ps_value);
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
       if (strcmp(activeNetworkLink().mediumName(), "wifi") == 0 &&
           activeNetworkLink().isConnected()) {
         // Same mapping the link applies on every association, so this cannot
@@ -525,7 +527,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
       } else {
         sprintf(stored, "%u dBm", (unsigned)tx_value);
       }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
       // The radio quantizes the request per chip, so report its readback.
       const int8_t applied = activeNetworkLink().setWifiTxPower(tx_value);
       if (applied >= 0) {
@@ -1273,7 +1275,7 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
     } else {
       sprintf(stored, "%u dBm", (unsigned)_mqtt_prefs.wifi_tx_power);
     }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
     const int8_t applied = activeNetworkLink().appliedWifiTxPower();
     if (applied >= 0) {
       char applied_dbm[8];

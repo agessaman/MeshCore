@@ -355,7 +355,7 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
     return false;
   }
 
-  WiFiClient* stream = http.getStreamPtr();
+  auto* stream = http.getStreamPtr();  // NetworkClient on Arduino 3, WiFiClient on 2
   stream->setTimeout(20000);  // readBytes honours this, so a slow TLS link != EOF
 
   JsonDocument doc;
