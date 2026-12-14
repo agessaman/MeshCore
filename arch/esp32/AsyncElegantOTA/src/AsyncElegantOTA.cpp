@@ -83,13 +83,16 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 _restartPending.load(std::memory_order_acquire)) {
                 return request->send(409, "text/plain", "OTA already running");
             }
+            if (_progress) _progress(UploadEvent::Start, 0);
             if(!request->hasParam("MD5", true)) {
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "MD5 parameter missing");
             }
 
             String md5 = request->getParam("MD5", true)->value();
             md5.toLowerCase();
             if (md5.length() != 32 || strspn(md5.c_str(), "0123456789abcdef") != 32) {
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "MD5 parameter invalid");
             }
 
@@ -104,18 +107,25 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 if (!Update.begin(UPDATE_SIZE_UNKNOWN, cmd)) { // Start with max available size
             #endif
                 Update.printError(Serial);
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "OTA could not begin");
             }
             // Update.begin() clears the expected digest.
             if (!Update.setMD5(md5.c_str())) {
                 Update.abort();
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "MD5 parameter invalid");
             }
             _uploadRequest = request;
             request->client()->setRxTimeout(UPLOAD_IDLE_TIMEOUT_SECONDS);
             request->onDisconnect([this, request]() {
                 if (_uploadRequest != request) return;
+                const bool running = Update.isRunning();
                 releaseUpload();
+                if (running) {
+                    if (_progress) _progress(UploadEvent::Disconnected, 0);
+                    Serial.println("OTA: abandoned upload aborted");
+                }
             });
         }
 
@@ -123,16 +133,20 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
 
         if (len && Update.write(data, len) != len) {
             releaseUpload();
+            if (_progress) _progress(UploadEvent::Failed, 0);
             return request->send(400, "text/plain", "OTA write failed");
         }
+        if (len && _progress) _progress(UploadEvent::Progress, index + len);
 
         if (final) {
             _uploadCommitted = Update.end(true) && !Update.hasError();
             if (!_uploadCommitted) {
                 Update.printError(Serial);
                 releaseUpload();
+                if (_progress) _progress(UploadEvent::Failed, 0);
                 return request->send(400, "text/plain", "Could not end OTA");
             }
+            if (_progress) _progress(UploadEvent::Complete, index + len);
         }
     });
 }

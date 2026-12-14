@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "helpers/bridges/ObserverSelfHeal.h"
+#include "helpers/ui/OtaDisplayStatus.h"
 
 // Start/stop/restart and deferred-OTA sequencing for the observer MQTT bridge,
 // shared by the repeater and room-server roles.
@@ -172,6 +173,9 @@ public:
   void stepOta(Host& host, Bridge*& bridge) {
     switch (_ota_step) {
       case OTA_BEGIN: {
+#if OTA_DISPLAY_FEEDBACK
+        OtaDisplay::pump();
+#endif
         Log::line("OTA: starting update");
         host.drainOutbound(OTA_TX_DRAIN_TIMEOUT_MS);
         if (bridge) bridge->pollLateStopAck();
@@ -217,6 +221,11 @@ public:
         break;
       }
       case OTA_RESUME: {
+#if OTA_DISPLAY_FEEDBACK
+        OtaDisplay::finish(OtaDisplay::Source::Manifest,
+                           _ota_stop_refused ? OtaDisplay::Error::Bridge : OtaDisplay::Error::Download);
+        OtaDisplay::pump();
+#endif
         // Restore only a bridge that was meant to be running; an OTA must not enable
         // MQTT that an operator had deliberately stopped.
         if (_ota_resume) {

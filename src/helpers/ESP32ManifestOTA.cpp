@@ -1,6 +1,7 @@
 #ifdef ESP_PLATFORM
 
 #include "ESP32Board.h"
+#include "ui/OtaDisplayStatus.h"
 #include "NetworkLink.h"
 
 // ---------------------------------------------------------------------------
@@ -264,6 +265,9 @@ bool ESP32Board::otaFromManifest(const char* manifest_base, const char* current_
     return false;
   }
   while (!args.done.load(std::memory_order_acquire)) {
+#if OTA_DISPLAY_FEEDBACK
+    if (!dry_run) OtaDisplay::pump();
+#endif
     delay(50);  // Arduino delay() yields to other tasks
   }
   network.unlockSwitching();
@@ -470,6 +474,9 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
     return false;
   }
   if (up_to_date) {
+#if OTA_DISPLAY_FEEDBACK
+    OtaDisplay::cancel(OtaDisplay::Source::Manifest);
+#endif
     snprintf(reply, 160, "OK: already up to date: %s", avail_disp);
     return false;
   }
@@ -496,15 +503,28 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
   static int ota_progress_decile;
   ota_progress_decile = -1;
   httpUpdate.onProgress([](int cur, int total) {
+#if OTA_DISPLAY_FEEDBACK
+    OtaDisplay::progress(OtaDisplay::Source::Manifest, cur > 0 ? cur : 0, total > 0 ? total : 0);
+#endif
     if (total <= 0) return;
     int d = (int)((int64_t)cur * 10 / total);
     if (d != ota_progress_decile) { ota_progress_decile = d; Serial.printf("OTA: %d%%\n", d * 10); }
   });
   httpUpdate.onEnd([]() { Serial.println("OTA: write complete"); });
-  // A channel switch is checked before it may boot (below); native updates reboot here.
-  httpUpdate.rebootOnUpdate(!cross_channel);
+  httpUpdate.rebootOnUpdate(false);
   t_httpUpdate_return ret = httpUpdate.update(uclient, file_url);
   if (ret != HTTP_UPDATE_OK && Update.isRunning()) Update.abort();
+  auto restart = []() {
+#if OTA_DISPLAY_FEEDBACK
+    OtaDisplay::finish(OtaDisplay::Source::Manifest);
+    const uint32_t started = millis();
+    while (!OtaDisplay::restartReady(OtaDisplay::Source::Manifest, started)) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+    }
+#endif
+    ESP.restart();
+  };
+  if (ret == HTTP_UPDATE_OK && !cross_channel) restart();
   if (ret == HTTP_UPDATE_OK && cross_channel) {
     const esp_partition_t* running = esp_ota_get_running_partition();
     const esp_partition_t* target = esp_ota_get_boot_partition();
@@ -515,7 +535,7 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
     if (tagged && ota_compat_ok(own, img)) {
       Serial.println("OTA: channel switch compatible, rebooting...");
       delay(100);
-      ESP.restart();
+      restart();
     }
     // Point boot back at the running image so the refused build never starts.
     bool reverted = (esp_ota_set_boot_partition(running) == ESP_OK);
@@ -531,7 +551,7 @@ bool ESP32Board::otaFromManifestImpl(const char* manifest_base, const char* curr
     return false;
   }
 
-  // Only reached on failure (success reboots inside update()).
+  // Only reached on failure.
   inhibit_sleep = false;
   snprintf(reply, 160, "ERR: OTA failed (%d): %s", (int)ret,
            httpUpdate.getLastErrorString().c_str());
