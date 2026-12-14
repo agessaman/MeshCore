@@ -86,7 +86,9 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 return request->send(400, "text/plain", "MD5 parameter missing");
             }
 
-            if(!Update.setMD5(request->getParam("MD5", true)->value().c_str())) {
+            String md5 = request->getParam("MD5", true)->value();
+            md5.toLowerCase();
+            if (md5.length() != 32 || strspn(md5.c_str(), "0123456789abcdef") != 32) {
                 return request->send(400, "text/plain", "MD5 parameter invalid");
             }
 
@@ -102,6 +104,11 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
             #endif
                 Update.printError(Serial);
                 return request->send(400, "text/plain", "OTA could not begin");
+            }
+            // Update.begin() clears the expected digest.
+            if (!Update.setMD5(md5.c_str())) {
+                Update.abort();
+                return request->send(400, "text/plain", "MD5 parameter invalid");
             }
             _uploadRequest = request;
             request->client()->setRxTimeout(UPLOAD_IDLE_TIMEOUT_SECONDS);
