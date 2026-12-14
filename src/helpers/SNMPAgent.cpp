@@ -4,12 +4,12 @@
 #include "NetworkLink.h"
 #include <esp_heap_caps.h>
 #include <climits>
+#include <new>
 
 #define SNMP_PORT 161
 
 MeshSNMPAgent::MeshSNMPAgent()
-  : _snmp("public"),
-    _running(false),
+  : _running(false),
     _uptime_secs(0),
     _packets_recv(0), _packets_sent(0), _recv_errors(0),
     _noise_floor(0), _last_rssi(0), _last_snr(0),
@@ -23,12 +23,17 @@ MeshSNMPAgent::MeshSNMPAgent()
   _node_name[0] = '\0';
 }
 
+MeshSNMPAgent::~MeshSNMPAgent() {
+  if (_running) _snmp.~SNMPAgent();
+}
+
 void MeshSNMPAgent::begin(const char* community) {
   if (_running) return;
 
-  _snmp = SNMPAgent(community);
-  _snmp.setUDP(&_udp);
-  _snmp.begin();
+  // Global initialization is complete here. Register the final object, not
+  // a temporary whose address the SNMP library would keep after assignment.
+  new (&_snmp) SNMPAgent(community);
+  _snmp.setUDP(&_udp);  // SNMP_Agent starts the listener in setUDP().
 
   // System group (.1.x.0)
   _snmp.addIntegerHandler(MESHCORE_OID_BASE ".1.1.0", &_uptime_secs);
