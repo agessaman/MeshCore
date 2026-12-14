@@ -48,6 +48,8 @@ struct DiscoveredNode {
 #endif
 
 class UITask : public AbstractUITask {
+  void pollScreenInput();
+  void updateScreen();
   DisplayDriver* _display;
   SensorManager* _sensors;
   BaseChatMesh* the_mesh;
