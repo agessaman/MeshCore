@@ -6,6 +6,7 @@
 
 void UITask::received(const void* key, uint8_t type, uint8_t hops, int8_t snr, int16_t rssi) {
   ++totals.rx;
+  history.received(type);
   uint32_t seconds = esp_timer_get_time()/1000000;
   packets.push({key, localBase + seconds, localBase != 0, type, hops, snr, rssi, tft480::Action::Received});
 }

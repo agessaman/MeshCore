@@ -1,5 +1,5 @@
 #pragma once
-#include <stdint.h>
+#include "PacketMix.h"
 
 namespace tft480 {
 struct Totals {
@@ -14,7 +14,12 @@ struct Window {
 // rolling one-minute rates and hour totals without resetting shared stats.
 class History {
   static constexpr int capacity = 241;
-  struct Sample { uint32_t time; Totals totals; };
+  struct Sample {
+    uint32_t time;
+    Totals totals;
+    uint16_t packets[All];
+  };
+  uint16_t pending[All] = {};
   Sample samples[capacity] = {};
   int head = 0;
   int count = 0;
@@ -22,12 +27,34 @@ class History {
   const Sample& ago(int i) const { return samples[(head + capacity - i) % capacity]; }
 
 public:
+  void received(uint8_t type) { ++pending[bucket(type)]; }
+
+  // Each sample owns the interval ending there. The oldest endpoint
+  // only establishes a baseline, just like the cumulative counters.
+  PacketMix mix(int offset, int span) const {
+    PacketMix result;
+    for (int i = offset; i >= 0 && i < count-1 && span > 0; ++i, --span) {
+      const auto& sample = ago(i);
+      for (int j = 0; j < All; ++j) {
+        result.counts[j] += sample.packets[j];
+        result.total += sample.packets[j];
+      }
+    }
+    return result;
+  }
+
   int size() const { return count; }
   void sample(uint32_t now, const Totals& totals) {
     if (count && now - ago(0).time < 15000) return;
     if (count && now - ago(0).time > 30000) count = 0;
     head = (head + 1) % capacity;
-    samples[head] = {now, totals};
+    auto& sample = samples[head];
+    sample.time = now;
+    sample.totals = totals;
+    for (int j = 0; j < All; ++j) {
+      sample.packets[j] = pending[j];
+      pending[j] = 0;
+    }
     if (count < capacity) ++count;
   }
   Window window(int offset, int span) const {

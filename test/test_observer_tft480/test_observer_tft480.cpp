@@ -67,6 +67,33 @@ TEST(TFT480, FrameBounds) {
   }
 }
 
+TEST(TFT480, PayloadBucketsAndMixAcrossRingWrap) {
+  Bucket expected[] = {Request, Request, TextMessage, Ack, Advert, Group, Other, Request,
+                       Path, TracePacket, Other, Other, Other, Other, Other, Other};
+  for (int i = 0; i < 16; ++i) EXPECT_EQ(bucket(i), expected[i]);
+  EXPECT_EQ(bucket(255), Other);
+  History h;
+  Totals t;
+  h.sample(0, t);
+  for (int i = 1; i <= 260; ++i) {
+    h.received(4);
+    h.sample(i*15000-500, t);
+    h.received(i <= 20 ? 2 : i <= 180 ? 7 : 3);
+    t.rx += 2;
+    h.sample(i*15000, t);
+  }
+  auto hour = h.mix(0, 240);
+  EXPECT_EQ(hour.total, h.window(0, 240).rx);
+  EXPECT_EQ(hour.counts[Advert], 240u);
+  EXPECT_EQ(hour.counts[Request], 160u);
+  EXPECT_EQ(hour.counts[TextMessage], 0u);
+  EXPECT_EQ(h.mix(0, 80).counts[Ack], 80u);
+  EXPECT_EQ(h.mix(78, 4).counts[Request], 2u);
+  EXPECT_EQ(h.mix(239, 4).total, 2u);
+  h.sample(270*15000, t);
+  EXPECT_EQ(h.mix(0, 240).total, 0u);
+}
+
 TEST(TFT480, RollingWindowsAcrossMillisWrap) {
   History h;
   Totals t;
