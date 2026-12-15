@@ -1,6 +1,7 @@
 #pragma once
 
 #include <helpers/ui/LGFXDisplay.h>
+#include <helpers/ui/observer-tft480/SpriteCanvas.h>
 
 class TFT480Device : public LGFX_Device {
   lgfx::Bus_SPI bus;
@@ -63,6 +64,9 @@ public:
 
 class TFT480Display : public LGFXDisplay {
 public:
+  tft480::SpriteCanvas canvas;
+  bool dashboard = false;
+
   explicit TFT480Display(TFT480Device& device) : LGFXDisplay(480, 320, device) {}
 
   bool begin() {
@@ -72,7 +76,7 @@ public:
     setFlipped(false);
     buffer.setPsram(true);
     buffer.setColorDepth(16);
-    if (!buffer.createSprite(width(), height())) return false;
+    if (!canvas.begin() || !buffer.createSprite(width(), height())) return false;
     UIColor::window_bkg = 0;
     UIColor::primary_txt = 0xEF7D;
     UIColor::corp_blue = 0x07B4;
@@ -80,7 +84,37 @@ public:
     return true;
   }
 
+  // The shared observer renders boot, setup and power messages at 3x.
+  // Home uses native pixels and drains the sprite from pollInput().
+  void startFrame(ColorVal bg = UIColor::window_bkg) override {
+    dashboard = false;
+    LGFXDisplay::startFrame(bg);
+  }
+  void endFrame() override {
+    if (!dashboard) {
+      canvas.invalidate();
+      LGFXDisplay::endFrame();
+    }
+  }
+  void flush() { if (_isOn) canvas.flush(*display); }
+  void dim(bool low) { display->setBrightness(low ? 40 : 200); }
+  bool sample(int& x, int& y) {
+    lgfx::touch_point_t pt;
+    if (!display->getTouchRaw(&pt)) return false;
+#ifdef TOUCH480_DEBUG
+    Serial.printf("Touch raw %d %d", pt.x, pt.y);
+#endif
+    display->convertRawXY(&pt);
+    x = pt.x;
+    y = pt.y;
+#ifdef TOUCH480_DEBUG
+    Serial.printf(" -> %d %d\n", x, y);
+#endif
+    return true;
+  }
+
   void setFlipped(bool flipped) override {
+    canvas.invalidate();
     display->setRotation((TFT480_ROTATION + (flipped ? 2 : 0)) & 3);
   }
   void turnOn() override {

@@ -26,8 +26,8 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
 
 #ifdef DISPLAY_CLASS
 #ifdef OBSERVER_TFT480
-  static TFT480Device tft480;
-  DISPLAY_CLASS display(tft480);
+  static TFT480Device panel480;
+  DISPLAY_CLASS display(panel480);
 #else
   DISPLAY_CLASS display(NULL);
 #endif
