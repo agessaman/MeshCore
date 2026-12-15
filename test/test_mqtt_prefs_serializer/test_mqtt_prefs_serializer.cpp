@@ -462,6 +462,36 @@ TEST(MQTTPrefsSerializer, DisplayRotationRoundTripsAcrossVersions) {
   }
 }
 
+// Older firmware rewrites only timeout_s and flip, so a quarter turn
+// degrades to its half-turn component; timeout must survive.
+TEST(MQTTPrefsSerializer, DisplayRotationAfterLegacyRewriteKeepsHalfTurn) {
+  for (int q = 0; q < 4; ++q) {
+    MQTTPrefs source = defaults();
+    source.display_rotate = q;
+    source.display_timeout_secs = 76;
+    OutputStream output;
+    MQTTPrefsSerializer writer(&source);
+    ASSERT_TRUE(writer.saveSerial(output));
+
+    LegacyDisplayReader legacy;
+    InputStream downgrade(output.text());
+    ASSERT_TRUE(legacy.loadSerial(downgrade));
+    OutputStream rewritten;
+    ASSERT_TRUE(legacy.saveSerial(rewritten));
+    EXPECT_EQ(std::string::npos, rewritten.text().find("rotate"));
+
+    // The frozen reader models only the display section; add the version back.
+    MQTTPrefs loaded = defaults();
+    InputStream input("{version:1," + rewritten.text().substr(1));
+    MQTTPrefsSerializer reader(&loaded);
+    ASSERT_TRUE(reader.loadSerial(input));
+    bool repaired = false;
+    ASSERT_TRUE(reader.apply(&repaired));
+    EXPECT_EQ(q & 2, loaded.display_rotate);
+    EXPECT_EQ(76, loaded.display_timeout_secs);
+  }
+}
+
 TEST(MQTTPrefsSerializer, DisplayRotationUpgradesAndRepairs) {
   const struct { const char* fields; int expected; bool repair; } cases[] = {
     {"flip:0", 0, false}, {"flip:1", 2, false}, {"flip:7", 0, true},
