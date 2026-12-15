@@ -6,10 +6,22 @@ The dashboard renders to the existing RGB565 sprite. The two panel drivers keep 
 | --- | --- | --- |
 | 1 | Traffic | Switch RATE / MIX and 20 / 60 minutes. In RATE tap the title for 15-second detail. |
 | 2 | Airtime | Tap the title for detail or the right control to change the time range. |
-| 3 | Wire Monitor | Tap the filter to cycle payload groups. HOLD freezes the snapshot while reception continues. RESUME returns to live data. |
+| 3 | Wire Monitor | Tap a packet to inspect it. Tap the filter to cycle payload groups. HOLD freezes the snapshot while reception continues. RESUME returns to live data. |
 | 4 | Status | Radio, Wi-Fi, time sync, memory, neighbors and six MQTT slots. Amber indicates degraded service. A blinking red lamp indicates a fault. |
 
 Drag on Traffic or Airtime to inspect a sample. Release to return to the newest reading. The cursor restores the old background from one reusable strip in PSRAM, at most 45 × 210 pixels in portrait. Its markers use short leaders when readings coincide.
+
+## Wire Inspector
+
+Touch a populated Wire row, slide to adjust the highlight and lift to open it. Lift outside the rows to cancel. A press that starts while the list is redrawing is ignored until release, so a moving row cannot select the wrong packet or trigger a control. The selected packet stays pinned through rotation. LIST or a short press on key 3 returns to the same filter. LIVE catches up with new arrivals and HOLD keeps the original list. The other keys and the long press for brightness work as usual.
+
+The strip shows one cell per received byte. BYTES uses the same colors for the header, optional transport codes, path descriptor, path and payload. Each page holds 128 bytes with hexadecimal offsets. MORE opens the second page, if present. SUMMARY returns to the readings.
+
+PATH SEEN shows the hashes accumulated by a flood. PATH LEFT shows the remaining direct route. Direct TRACE packets carry per-hop SNR samples instead. An ellipsis means additional entries are visible in BYTES. Hashes can collide and advertised names are unverified. Encrypted data remains encrypted. FWD records a forwarding decision and does not establish delivery.
+
+The inspector captures parsed frames before routing modifies them. Two 14-entry buffers use 7 KiB of PSRAM, allocated once at startup. The live list keeps receiving while the displayed snapshot is pinned. Refresh copies only new frames, up to one full ring. A routing update changes just the row metadata. No packet bytes are written to flash by the inspector. If allocation fails, Wire Monitor still works and the serial log reports that inspection is unavailable.
+
+Switching between the list and inspector keeps the key row in place. Only the fourth lamp needs a separate update if its state changes. Rotation still redraws the whole panel.
 
 ## Measurement
 
@@ -103,10 +115,10 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
 Run from the repository root.
 
 ```sh
-pio test -e native -f test_observer_tft480 -f test_observer_dashboard -f test_mqtt_prefs_serializer
+pio test -e native -f test_observer_tft480 -f test_observer_dashboard -f test_mqtt_prefs_serializer -f test_utils
 pio run -e heltec_v4_tft480_repeater_observer_mqtt -e heltec_v4_tft480_st7796_repeater_observer_mqtt
 ```
 
-Before deployment, compare the `TFT480_UI_DEBUG` peak loop duration and transfer counts against the base on each physical panel. Check rotation and touch alignment in each orientation, text contrast, dim and wake, drag and release across the plot midpoint, held traffic, and the fourth lamp during a fault.
+Before deployment, compare the `TFT480_UI_DEBUG` peak loop duration and transfer counts against the base on each physical panel. Check rotation and touch alignment in each orientation, text contrast, dim and wake, drag and release across the plot midpoint, held traffic, selecting a filtered packet during live traffic, rotating mid-inspection, paging through a long packet, and the fourth lamp during a fault.
 
 `PixelFont.h` contains the 95 printable ASCII glyphs of Study Grid at 8 × 16 pixels, derived from UnifontExMono. See [the font license](UNIFONTEXMONO-OFL.txt).

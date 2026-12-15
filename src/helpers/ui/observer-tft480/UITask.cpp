@@ -1,20 +1,30 @@
 #include "UITask.h"
+#include "WireInspector.h"
 #include "target.h"
 #include <WiFi.h>
+#include <new>
 #include <helpers/bridges/MQTTBridge.h>
 
-void UITask::received(const void* key, uint8_t type, uint8_t hops, int8_t snr, int16_t rssi) {
+void UITask::received(const mesh::Packet& packet, int16_t rssi) {
   ++totals.rx;
-  history.received(type);
+  history.received(packet.getPayloadType());
   uint32_t seconds = esp_timer_get_time()/1000000;
-  packets.push({key, localBase + seconds, localBase != 0, type, hops, snr, rssi, tft480::Action::Received});
+  monitor.receive(packet, localBase + seconds, localBase != 0, rssi);
 }
 
-void UITask::onBegin() { display.running = true; }
+void UITask::onBegin() {
+  display.running = true;
+  // Preserve normal monitoring even if there is no room for packet bytes.
+  if (monitor.archive) return;
+  void* storage = ps_malloc(sizeof(tft480::WireArchive));
+  if (storage) monitor.archive = new (storage) tft480::WireArchive{};
+  else Serial.println("TFT480: no PSRAM for Wire Inspector");
+}
 
 void UITask::onOrientationChanged(uint8_t q) {
   controls.pressedKey = -1;
   controls.inspectX = -1;
+  monitor.cancel();
   retry = false;
   display.canvas.orient(tft480::Metrics::forRotation(q));
 }
@@ -36,20 +46,19 @@ void UITask::renderHome() {
     return;
   }
   retry = false;
-  auto& canvas = display.canvas.start(controls.tab);
+  auto& canvas = display.canvas.start(controls.screen());
   if (!lastHealth) sampleHealth();
   blinkOn = millis()/500 % 2 == 0;
   tft480::frame(canvas, controls, health, blinkOn);
   if (controls.tab < 2) {
     tft480::graph(canvas, controls, history, esp_timer_get_time()/1000000, _node_prefs->node_name);
   }
-  if (controls.tab == 2) {
-    if (!controls.hold) {
-      visible = packets;
-      packets.dirty = false;
-    }
+  if (controls.inspecting()) {
+    tft480::wireInspector(canvas, controls, monitor);
+  } else if (controls.tab == 2) {
+    monitor.refresh(controls);
     lastWire = millis();
-    tft480::wire(canvas, visible, controls.filter, controls.hold);
+    tft480::wire(canvas, monitor.visible, controls.filter, controls.hold, monitor.highlight);
   }
   if (controls.tab == 3) drawStatus(canvas);
 }
@@ -95,6 +104,7 @@ void UITask::drawStatus(tft480::Canvas& canvas) {
 }
 
 void UITask::onButtonClick() {
+  monitor.cancel();
   if (!display.isOn()) controls.show(tft480::Controls::Bright, millis());
   else if (display.dashboard) controls.cycle();
   ObserverUITask::onButtonClick();
@@ -109,7 +119,7 @@ void UITask::pollInput(unsigned long now) {
   }
   bool phase = now/500 % 2 == 0;
   if (display.isOn() && display.dashboard && phase != blinkOn &&
-      health == tft480::Health::Fault && display.canvas.showBlink(controls.tab, phase))
+      health == tft480::Health::Fault && display.canvas.showBlink(controls.screen(), phase))
     blinkOn = phase;
   if (retry && display.dashboard && !display.canvas.busy()) invalidateFrame();
   if (dispatcher && (!history.size() || now - lastSample >= 15000)) {
@@ -125,19 +135,32 @@ void UITask::pollInput(unsigned long now) {
     history.sample(now, totals);
     if (display.dashboard && controls.tab < 2) invalidateFrame();
   }
-  if (display.isOn() && display.dashboard && controls.tab == 2 && !controls.hold &&
-      packets.dirty && now - lastWire >= 500 && !display.canvas.busy()) invalidateFrame();
+  if (display.isOn() && display.dashboard && controls.tab == 2 && monitor.followsLive(controls) &&
+      monitor.live.dirty && now - lastWire >= 500 && !display.canvas.busy()) invalidateFrame();
   if (now - lastPoll < 30 || !display.releaseBus()) return;
   lastPoll = now;
   int x = 0, y = 0;
   using Controls = tft480::Controls;
   bool down = display.sample(x, y);
-  if (taps.update(now, down)) {
+  bool tap = taps.update(now, down);
+  const auto& m = display.canvas.metrics;
+  bool active = display.isOn() && display.dashboard && controls.hint != Controls::Sleep;
+  if (!active) {
+    monitor.cancel();
+    controls.pressedKey = -1;
+  } else if (monitor.touch(controls, m, x, y, down, tap, taps.isTouched(),
+                           !retry && !display.canvas.busy())) {
     extendAutoOff();
-    if (!display.isOn() || display.dashboard) {
-      auto result = controls.tap(x, y, display.isOn(), display.canvas.metrics, now);
-      if (result == tft480::Controls::Wake) wakeDisplay();
-      if (result != tft480::Controls::Ignore) invalidateFrame();
+    invalidateFrame();
+  }
+  if (tap) {
+    extendAutoOff();
+    // Once a row owns a gesture, sliding to a header or key cancels the
+    // selection without triggering that control.
+    if (!display.isOn() || (display.dashboard && !monitor.ownsTouch())) {
+      auto result = controls.tap(x, y, display.isOn(), m, now);
+      if (result == Controls::Wake) wakeDisplay();
+      if (result != Controls::Ignore) invalidateFrame();
     }
   }
   // Debounce release too, so brief touch noise cannot end an inspection.
@@ -145,8 +168,10 @@ void UITask::pollInput(unsigned long now) {
     if (controls.drag(down && display.isOn() && display.dashboard, x, display.canvas.metrics))
       invalidateFrame();
   }
-  if (display.isOn() && display.dashboard &&
-      controls.held(now, down, x, y, display.canvas.metrics)) {
+  if (active && down && controls.held(now, true, x, y, m)) {
+    extendAutoOff();
+    invalidateFrame();
+  } else if (active && !taps.isTouched() && controls.releaseKey()) {
     extendAutoOff();
     invalidateFrame();
   }

@@ -14,7 +14,7 @@ class UITask : public ObserverUITask {
   mesh::Dispatcher* dispatcher = nullptr;
   tft480::History history;
   tft480::Totals totals;
-  tft480::WireLog packets, visible;
+  tft480::WireMonitor monitor;
   uint32_t lastWire = 0;
   uint32_t localBase = 0;
   const char* version = "";
@@ -43,10 +43,10 @@ public:
     version = firmware;
     neighborCount = count;
   }
-  void received(const void* key, uint8_t type, uint8_t hops, int8_t snr, int16_t rssi);
+  void received(const mesh::Packet& packet, int16_t rssi);
   void routed(const void* key, bool forwarded, bool duplicate) {
-    packets.resolve(key, forwarded ? tft480::Action::Forward :
-                         duplicate ? tft480::Action::Duplicate : tft480::Action::Received);
+    monitor.live.resolve(key, forwarded ? tft480::Action::Forward :
+                              duplicate ? tft480::Action::Duplicate : tft480::Action::Received);
     if (forwarded) ++totals.fwd;
     else if (duplicate) ++totals.drop;
   }
