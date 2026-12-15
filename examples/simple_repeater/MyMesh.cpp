@@ -669,8 +669,7 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 #ifdef OBSERVER_TFT480
-  ui_task.received(pkt, pkt->getPayloadType(), pkt->getPathHashCount(),
-                   (int8_t)(pkt->getSNR()*4), (int16_t)_radio->getLastRSSI());
+  ui_task.received(*pkt, (int16_t)_radio->getLastRSSI());
 #endif
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
   // Valid parsed RF packet: the only event the dashboard's window counts.

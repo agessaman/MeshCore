@@ -2,6 +2,8 @@
 #include <helpers/ui/observer-tft480/RenderPlan.h>
 #include <helpers/ui/observer-tft480/Status.h>
 #include <helpers/ui/observer-tft480/Wire.h>
+#include <helpers/ui/observer-tft480/WireInspector.h>
+#include <helpers/ui/observer-dashboard/TouchTapDetector.h>
 #include <vector>
 #include <string>
 
@@ -1302,6 +1304,371 @@ TEST(TFT480, CompactFullWidthFooterUsesSharedInterval) {
   EXPECT_EQ(out.labels[0].value, "LAST 15s");
   EXPECT_EQ(out.labels[1].value, "RX 4294967295");
   EXPECT_EQ(out.labels[2].value, "CRC 4294967295");
+}
+
+TEST(TFT480, WirePinsReceivedBytesAcrossReuseAndRotation) {
+  WireArchive archive = {};
+  WireMonitor monitor;
+  monitor.archive = &archive;
+  Controls s;
+  s.tab = 2;
+  s.filter = Request;
+  auto m = Metrics::portrait();
+  mesh::Packet pkt;
+  const uint8_t bytes[] = {3, 0x90, 0x48, 0, 0, 0x42, 7, 44, 248, 137, 15, 226};
+  ASSERT_TRUE(pkt.readFrom(bytes, sizeof(bytes)));
+  pkt._snr = -19;
+  monitor.receive(pkt, 12, true, -111);
+  monitor.live.resolve(&pkt, Action::Forward);
+  pkt.header = (PAYLOAD_TYPE_ADVERT << 2) | ROUTE_TYPE_FLOOD;
+  pkt.path_len = 0;
+  pkt.payload[0] = 99;
+  for (int i = 0; i < 13; ++i) monitor.receive(pkt, i+13, true, -100);
+  monitor.refresh(s);
+  int y = m.wireTop()+12;
+  auto press = [&](bool accepted) { monitor.touch(s, m, 30, y, true, accepted, accepted, true); };
+  press(false);
+  for (int i = 0; i < 17; ++i) monitor.receive(pkt, i+30, true, -101);
+  monitor.refresh(s);  // a health refresh during debounce
+  press(true);
+  EXPECT_FALSE(s.inspecting());
+  monitor.touch(s, m, 0, 0, false, false, true, false); // intermittent missed sample
+  ASSERT_TRUE(monitor.touch(s, m, 0, 0, false, false, false, false));
+  ASSERT_TRUE(s.inspecting());
+  monitor.refresh(s);
+  auto& raw = archive.visible[s.wireSlot];
+  ASSERT_EQ(raw.size, sizeof(bytes));
+  EXPECT_EQ(memcmp(raw.bytes, bytes, raw.size), 0);
+  EXPECT_EQ(monitor.visible.rows[s.wireSlot].action, Action::Forward);
+  EXPECT_EQ(monitor.visible.rows[s.wireSlot].snrQ4, -19);
+  m = Metrics::wide();
+  s.tap(m.selector().x, 12, true, m);
+  EXPECT_EQ(s.wirePage, 1);
+  s.tap(m.selector().x, 12, true, m);
+  EXPECT_EQ(s.wirePage, 0);
+  s.tap(m.action().x, 12, true, m);
+  EXPECT_FALSE(s.inspecting());
+  EXPECT_EQ(s.filter, Request);
+  EXPECT_FALSE(s.hold);
+  monitor.refresh(s);
+  EXPECT_EQ(monitor.visible.rows[monitor.visible.head].seconds, 46u);
+}
+
+TEST(TFT480, WireSnapshotCopiesOnlyNewFramesThroughWrap) {
+  WireArchive archive = {};
+  WireMonitor monitor;
+  monitor.archive = &archive;
+  Controls s;
+  s.tab = 2;
+  mesh::Packet pkt;
+  pkt.header = ROUTE_TYPE_FLOOD;
+  pkt._snr = 0;
+  pkt.payload_len = 1;
+  auto receive = [&](int id) {
+    pkt.payload[0] = id;
+    monitor.receive(pkt, id, true, -90);
+    monitor.refresh(s);
+  };
+  // Sentinels outside a short frame and in an unchanged live slot detect
+  // fixed-size copies and unnecessary re-copying on routing decisions.
+  memset(archive.visible, 0xaa, sizeof(archive.visible));
+  receive(1);
+  int first = monitor.visible.head;
+  EXPECT_EQ(archive.visible[first].bytes[3], 0xaa);
+  archive.live[first].bytes[2] = 0xff;
+  monitor.live.resolve(&pkt, Action::Duplicate);
+  monitor.refresh(s);
+  EXPECT_EQ(monitor.visible.rows[first].action, Action::Duplicate);
+  EXPECT_EQ(archive.visible[first].bytes[2], 1);
+  receive(2);
+  EXPECT_EQ(archive.visible[first].bytes[2], 1);
+  s.hold = true;
+  for (int i = 3; i <= 40; ++i) receive(i);
+  EXPECT_EQ(archive.visible[first].bytes[2], 1);
+  s.hold = false;
+  monitor.refresh(s);
+  for (int age = 0; age < WireLog::capacity; ++age) {
+    int slot = monitor.visible.index(age);
+    EXPECT_EQ(archive.visible[slot].size, 3);
+    EXPECT_EQ(archive.visible[slot].bytes[2], 40-age);
+    EXPECT_EQ(monitor.visible.rows[slot].seconds, 40-age);
+  }
+}
+
+TEST(TFT480, WireSlidePinsFilteredHeldRowAndPages) {
+  for (auto m : {Metrics::wide(), Metrics::portrait()}) {
+    WireArchive archive = {};
+    WireMonitor monitor;
+    monitor.archive = &archive;
+    Controls s;
+    s.tab = 2;
+    s.filter = Request;
+    mesh::Packet pkt;
+    pkt._snr = 12;
+    pkt.payload_len = 144;
+    memset(pkt.payload, 0, pkt.payload_len);
+    for (int i = 0; i < 4; ++i) {
+      pkt.header = ((i % 2 ? PAYLOAD_TYPE_ADVERT : PAYLOAD_TYPE_REQ) << 2) | ROUTE_TYPE_DIRECT;
+      monitor.receive(pkt, 10+i, true, -81);
+    }
+    monitor.refresh(s);
+    s.tap(m.action().x, 12, true, m);
+    ASSERT_TRUE(s.hold);
+    int y = m.wireTop()+1;
+    monitor.touch(s, m, 20, y, true, false, false, true);
+    ASSERT_TRUE(monitor.touch(s, m, 20, y, true, true, true, true));
+    EXPECT_EQ(monitor.highlight, monitor.visible.index(1));
+    ASSERT_TRUE(monitor.touch(s, m, 20, y+m.wireRow(), true, false, true, false));
+    EXPECT_EQ(monitor.highlight, monitor.visible.index(3));
+    monitor.receive(pkt, 14, true, -82);
+    ASSERT_TRUE(monitor.touch(s, m, 0, 0, false, false, false, false));
+    ASSERT_TRUE(s.inspecting());
+    EXPECT_EQ(monitor.visible.rows[s.wireSlot].seconds, 10u);
+    for (int page : {1, 2, 0}) {
+      s.tap(m.selector().x, 12, true, m);
+      EXPECT_EQ(s.wirePage, page);
+    }
+    s.tap(2*m.keyWidth()+10, m.keyTop()+10, true, m);
+    EXPECT_TRUE(s.inspecting());
+    EXPECT_TRUE(s.releaseKey());
+    EXPECT_FALSE(s.inspecting());
+    EXPECT_EQ(s.filter, Request);
+    EXPECT_TRUE(s.hold);
+    monitor.refresh(s);
+    EXPECT_EQ(monitor.visible.count, 4);
+  }
+}
+
+TEST(TFT480, WireIgnoresEmptyRowsCancelledGesturesAndRapidSecondTap) {
+  auto m = Metrics::wide();
+  Controls s;
+  s.tab = 2;
+  WireArchive archive = {};
+  WireMonitor monitor;
+  monitor.archive = &archive;
+  monitor.visible.push({nullptr, 5, true, 4, 0, 0, -100, Action::Received});
+  int y = m.wireTop();
+  for (int outside : {y-1, y+m.wireRow(), m.keyTop()}) {
+    monitor.touch(s, m, 20, outside, true, false, false, true);
+    EXPECT_FALSE(monitor.tracking());
+    monitor.touch(s, m, 0, 0, false, false, false, true);
+  }
+  monitor.touch(s, m, 20, y, true, false, false, false);  // list transfer
+  monitor.touch(s, m, 20, y, true, false, false, true);
+  EXPECT_FALSE(monitor.tracking());
+  monitor.touch(s, m, 0, 0, false, false, false, true);
+  TouchTapDetector taps;
+  auto poll = [&](uint32_t now, int rowY) {
+    bool down = rowY >= 0;
+    bool tap = taps.update(now, down);
+    return monitor.touch(s, m, 20, rowY, down, tap, taps.isTouched(), true);
+  };
+  poll(0, y);
+  EXPECT_TRUE(poll(90, y));
+  EXPECT_FALSE(poll(120, -1));  // one missed sample
+  EXPECT_GE(monitor.highlight, 0);
+  EXPECT_TRUE(poll(150, y-1));   // slide off
+  poll(180, -1);
+  poll(270, -1);
+  EXPECT_FALSE(s.inspecting());
+  poll(300, y);
+  EXPECT_FALSE(poll(390, y));   // stable but suppressed by the 400 ms guard
+  ASSERT_TRUE(taps.isTouched());
+  poll(420, -1);
+  poll(510, -1);
+  EXPECT_FALSE(s.inspecting());
+  EXPECT_TRUE(monitor.followsLive(s));
+  poll(600, y);
+  EXPECT_TRUE(poll(690, y));
+  monitor.cancel();             // rotation while pressed
+  poll(720, -1);
+  poll(810, -1);
+  EXPECT_FALSE(s.inspecting());
+  EXPECT_TRUE(monitor.followsLive(s));
+}
+
+TEST(TFT480, BusyRowPressCannotActivateHeaderOrKeys) {
+  for (auto m : {Metrics::wide(), Metrics::portrait()}) {
+    for (Rect target : {m.action(), m.selector(), Rect{0, m.keyTop(), m.keyWidth(), m.keys}}) {
+      WireArchive archive = {};
+      WireMonitor monitor;
+      monitor.archive = &archive;
+      monitor.visible.push({nullptr, 5, true, 4, 0, 0, -100, Action::Received});
+      Controls s;
+      s.tab = 2;
+      TouchTapDetector taps;
+      auto poll = [&](int now, int y, bool ready = true) {
+        int x = target.x+10;
+        bool down = y >= 0;
+        bool tap = taps.update(now, down);
+        monitor.touch(s, m, x, y, down, tap, taps.isTouched(), ready);
+        if (tap && !monitor.ownsTouch()) s.tap(x, y, true, m, now);
+      };
+      // DMA can still show the old row after it leaves the filtered window.
+      for (int time : {0, 600}) {
+        s.filter = time ? Request : All;
+        poll(time, m.wireTop()+5, false);
+        EXPECT_TRUE(monitor.followsLive(s));
+        poll(time+90, target.y+10);
+        poll(time+120, -1);
+        poll(time+210, -1);
+        EXPECT_EQ(s.tab, 2);
+        EXPECT_EQ(s.filter, time ? Request : All);
+        EXPECT_FALSE(s.hold);
+        EXPECT_FALSE(s.inspecting());
+      }
+      poll(1200, target.y+10);
+      poll(1290, target.y+10);
+      EXPECT_EQ(s.hold, target.x == m.action().x);
+      EXPECT_EQ(s.tab, target.y == m.keyTop() ? 0 : 2);
+      EXPECT_EQ(s.filter != Request, target.x == m.selector().x);
+    }
+  }
+}
+
+TEST(TFT480, WirePowerGesturesAndTabExit) {
+  auto m = Metrics::portrait();
+  Controls s;
+  s.tab = 2;
+  s.wireSlot = 4;
+  int x = m.keyWidth()*2+10, y = m.keyTop()+10;
+  for (auto hint : {Controls::Dim, Controls::Sleep}) {
+    uint32_t now = hint == Controls::Dim ? 100 : 2000;
+    s.tap(x, y, true, m, now);
+    EXPECT_TRUE(s.held(now+800, true, x, y, m));
+    EXPECT_EQ(s.hint, hint);
+    EXPECT_FALSE(s.releaseKey());
+    EXPECT_TRUE(s.inspecting());
+  }
+  EXPECT_EQ(s.tap(m.action().x, 12, false, m, 4000), Controls::Wake);
+  EXPECT_TRUE(s.inspecting());
+  s.tap(10, y, true, m, 4500);
+  EXPECT_EQ(s.tab, 0);
+  s.tap(x, y, true, m, 5000);
+  EXPECT_FALSE(s.inspecting());
+}
+
+TEST(TFT480, WireNamesAreBoundedAndOpaquePayloadsStayOpaque) {
+  uint8_t data[MAX_PACKET_PAYLOAD] = {0x0f, 0xe2, 0x10, 0xfa};
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_REQ, data, 20).text, "SRC #E2  >  DST #0F");
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_ACK, data, 4).text, "ACK  0FE210FA");
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_GRP_TXT, data, 19).text, "CHANNEL #0F");
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_ANON_REQ, data, 51).text, "ANON  >  DST #0F");
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_ACK, data, 0).text, "NO PAYLOAD");
+  data[100] = 0xf2;  // name after location and both optional feature fields
+  memcpy(data+113, "Oak\nHill", 8);
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_ADVERT, data, 121).text, "REPEATER  /  Oak?Hill");
+  memcpy(data+113, "A\0B\xc3\xa9", 5);
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_ADVERT, data, 118).text, "REPEATER  /  A?B?");
+  for (uint8_t type : {PAYLOAD_TYPE_ACK, PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_ADVERT, PAYLOAD_TYPE_TRACE})
+    EXPECT_STREQ(wirePayload(type, data, 3).text, "RAW  /  SEE BYTES");
+  EXPECT_STREQ(wirePayload(PAYLOAD_TYPE_ADVERT, data, 112).text, "RAW  /  SEE BYTES");
+}
+
+TEST(TFT480, WirePathsDistinguishTraceFromRemainingHops) {
+  WireFrame raw = {6, {uint8_t(PAYLOAD_TYPE_TRACE << 2 | ROUTE_TYPE_DIRECT), 2, 0xf3, 7}};
+  auto path = [&] {
+    Bounds b;
+    wirePath(b, WireLayout(raw), 158, 33);
+    return b.labels.back().value;
+  };
+  EXPECT_EQ(path(), "-3.25 > +1.75");
+  raw.bytes[1] = 0x42;
+  EXPECT_EQ(path(), "SEE BYTES");
+  raw.bytes[0] = ROUTE_TYPE_DIRECT;
+  EXPECT_EQ(path(), "F307 > 0000");
+  raw.bytes[1] = 0;
+  EXPECT_EQ(path(), "NO HOPS LEFT");
+  raw.bytes[0] = ROUTE_TYPE_FLOOD;
+  EXPECT_EQ(path(), "NO RELAYS RECORDED");
+}
+
+TEST(TFT480, InspectorFitsFullFrameAndRepaintsOnlyChangedRegions) {
+  for (auto m : {Metrics::wide(), Metrics::portrait()}) {
+    WireArchive archive = {};
+    WireMonitor monitor;
+    monitor.archive = &archive;
+    Controls s;
+    s.tab = 2;
+    mesh::Packet pkt;
+    pkt._snr = -128;
+    pkt.header = (PAYLOAD_TYPE_MULTIPART << 2) | ROUTE_TYPE_TRANSPORT_DIRECT;
+    pkt.setPathHashSizeAndCount(2, 32);
+    pkt.payload_len = MAX_PACKET_PAYLOAD;
+    memset(pkt.transport_codes, 0x11, sizeof(pkt.transport_codes));
+    memset(pkt.path, 0x22, sizeof(pkt.path));
+    memset(pkt.payload, 0x33, sizeof(pkt.payload));
+    monitor.receive(pkt, 9999u*3600, false, -130);
+    monitor.refresh(s);
+    const WireLayout layout(archive.visible[monitor.visible.head]);
+    EXPECT_EQ(layout.raw.size, 254);
+    EXPECT_EQ(layout.byteColor(0), salmon);
+    EXPECT_EQ(layout.byteColor(4), rgb(0xbbabff));
+    EXPECT_EQ(layout.byteColor(5), green);
+    EXPECT_EQ(layout.byteColor(6), amber);
+    EXPECT_EQ(layout.byteColor(69), amber);
+    EXPECT_EQ(layout.byteColor(70), blue);
+    EXPECT_EQ(layout.byteColor(253), blue);
+
+    RenderPlan plan;
+    plan.metrics = m;
+    Display out(m);
+    Health health = Health::Healthy;
+    auto paint = [&](Canvas& c) {
+      frame(c, s, health);
+      if (s.inspecting()) wireInspector(c, s, monitor);
+      else wire(c, monitor.visible, s.filter, s.hold, monitor.highlight);
+    };
+    auto check = [&](int expectedHeight = 0, bool lamp = false) {
+      Bounds bounds;
+      bounds.metrics = m;
+      paint(bounds);
+      plan.start(s.screen());
+      paint(plan);
+      ASSERT_TRUE(plan.valid());
+      if (expectedHeight) {
+        ASSERT_EQ(plan.regions(), lamp ? 2 : 1);
+        EXPECT_EQ(plan.region(0).h, expectedHeight);
+        if (lamp) {
+          EXPECT_EQ(plan.region(1).w, 15);
+          EXPECT_EQ(plan.region(1).h, 15);
+        }
+      }
+      auto before = out.buffer;
+      while (plan.pending()) plan.replayOne(out);
+      for (int i = 0; i < plan.regions(); ++i) {
+        Rect r = plan.region(i);
+        for (int j = r.y; j < r.y+r.h; ++j)
+          memcpy(&before[j*m.width+r.x], &out.buffer[j*m.width+r.x], r.w*sizeof(Color));
+      }
+      Display fresh(m);
+      paint(fresh);
+      EXPECT_TRUE(before == fresh.buffer);
+      plan.start(s.screen());
+      paint(plan);
+      EXPECT_FALSE(plan.pending());
+      EXPECT_EQ(plan.regions(), 0);
+    };
+    check(m.height);
+    monitor.touch(s, m, 20, m.wireTop(), true, false, false, true);
+    monitor.touch(s, m, 20, m.wireTop(), true, true, true, true);
+    check();
+    monitor.touch(s, m, 0, 0, false, false, false, true);
+    ASSERT_TRUE(s.inspecting());
+    check(m.keyTop());
+    for (int page : {1, 2, 0}) {
+      s.tap(m.selector().x, 12, true, m);
+      ASSERT_EQ(s.wirePage, page);
+      check();
+    }
+    m = m.vertical() ? Metrics::wide() : Metrics::portrait();
+    plan.orient(m);
+    out.metrics = m;
+    check(m.height);
+    s.tap(m.action().x, 12, true, m);
+    health = Health::Fault;
+    check(m.keyTop(), true);
+  }
 }
 
 int main(int argc, char** argv) {

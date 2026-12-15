@@ -33,6 +33,19 @@ inline Color blend(Color a, Color b, uint8_t coverage) {
   return Color(pair | (pair >> 16));
 }
 
+// Write up to 'cells' glyphs and a terminator. Packet names have a byte
+// count and may contain NUL. Ordinary strings mark clipped fields with '~'.
+inline int copyCells(char* out, int cells, const char* text, int bytes = -1) {
+  int n = 0, i = 0;
+  while (n < cells && (bytes < 0 ? text[i] != 0 : i < bytes)) {
+    uint8_t ch = text[i++];
+    if ((ch & 0xc0) != 0x80) out[n++] = ch >= 32 && ch <= 126 ? ch : '?';
+  }
+  if (bytes < 0 && n && text[i]) out[n-1] = '~';
+  out[n] = 0;
+  return n;
+}
+
 inline uint32_t fieldSignature(const char* text, uint32_t style) {
   return (DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, text) ^ style)*16777619u;
 }
@@ -42,7 +55,7 @@ struct Cursor {
 };
 
 struct Canvas {
-  bool chrome = true;
+  bool chrome = true, redrawKeys = true;
   // Called in stable layout order for each dynamic rectangle on a tab.
   virtual bool changed(Rect, uint32_t) { return true; }
   // One guide column, an 18px RX ring and two 12px rings with leaders.
@@ -106,13 +119,7 @@ struct Canvas {
   // their own column, including UTF-8 names and embedded control characters.
   void field(int x, int y, int cells, Color color, const char* value, bool right = false, int scale = 1, bool track = true, Color bg = black) {
     char buf[61];
-    int n = 0;
-    while (*value && n < cells && n < 60) {
-      unsigned char ch = *value++;
-      if ((ch & 0xC0) != 0x80) buf[n++] = ch >= 32 && ch <= 126 ? ch : '?';
-    }
-    if (*value && n) buf[n-1] = '~';
-    buf[n] = 0;
+    int n = copyCells(buf, cells < 60 ? cells : 60, value);
     Rect bounds = {x, y, cells*8*scale, 16*scale};
     if (track && !changed(bounds, fieldSignature(buf, color))) return;
     if (track && !chrome) box(x, y, bounds.w, bounds.h, bg);
@@ -135,6 +142,13 @@ struct Controls {
   }
   Bucket filter = All;
   bool hold = false;
+  // Keep key 3 selected. The list and inspector have different static chrome.
+  int wireSlot = -1;
+  int wirePage = 0, wirePages = 0;
+  bool inspecting() const { return tab == 2 && wireSlot >= 0; }
+  static constexpr int inspector = 4;
+  int screen() const { return inspecting() ? inspector : tab; }
+  static int keyForScreen(int screen) { return screen == inspector ? 2 : screen; }
   bool dim = false;
   enum Hint { None, Bright, Dim, Sleep } hint = None;
   uint32_t hintAt = 0, pressedAt = 0;
@@ -163,14 +177,17 @@ struct Controls {
         pressedAt = now;
       }
       tab = x / m.keyWidth();
+      if (tab != 2) wireSlot = -1;
     } else if (tracing() && x < m.selector().x-6 && y < m.header) {
       detail = !detail;
     } else if (Metrics::hit(m.selector(), x, y)) {
       if (tab == 0) mix = !mix;
+      else if (inspecting()) wirePage = wirePage < wirePages ? wirePage+1 : 0;
       else if (tab == 2) filter = Bucket((filter+1) % (All+1));
       else return Ignore;
     } else if (tab != 3 && Metrics::hit(m.action(), x, y)) {
-      if (tab == 2) hold = !hold;
+      if (inspecting()) wireSlot = -1;
+      else if (tab == 2) hold = !hold;
       else minutes = minutes == 20 ? 60 : 20;
     } else if (tracing() && y >= m.header && y < m.legend()) {
       inspectX = x;
@@ -187,7 +204,15 @@ struct Controls {
     return true;
   }
 
-  void cycle() { inspectX = -1; pressedKey = -1; tab = (tab + 1) % 4; }
+  // A long press already cleared pressedKey when it showed DIM or SLEEP.
+  bool releaseKey() {
+    bool back = inspecting() && pressedKey == 2;
+    pressedKey = -1;
+    if (back) wireSlot = -1;
+    return back;
+  }
+
+  void cycle() { inspectX = -1; pressedKey = -1; wireSlot = -1; tab = (tab + 1) % 4; }
 };
 
 inline void button(Canvas& c, Rect r, const char* label, bool active = false) {
@@ -226,6 +251,8 @@ inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy,
     c.box(2, 2, m.width-4, m.keyTop()-4, black);
     c.box(3, 3, m.width-6, m.header-3, headerBg);
     c.box(3, 3, m.width-6, 1, rgb(0x272428));
+  }
+  if (c.chrome && c.redrawKeys) {
     for (int i = 0; i < 4; ++i) {
       int x = m.keyWidth()*i;
       c.keyBand(x, 0, m.keys);
@@ -240,6 +267,10 @@ inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy,
   const char* title = titles[s.tab];
   if (s.tab == 0 && s.mix) title = m.vertical() ? "MIX" : "PACKET MIX";
   if (s.tab == 2 && m.vertical()) title = "WIRE";
+  if (s.inspecting()) {
+    if (s.wirePage) title = m.vertical() ? "BYTES" : "FRAME BYTES";
+    else title = m.vertical() ? "PACKET" : "WIRE INSPECT";
+  }
   if (s.hint) title = hints[s.hint];
   // Redrawing a title only clears its cell below the top bezel.
   int clearTop = m.small() ? m.titleTop() : 4;
@@ -250,8 +281,14 @@ inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy,
     c.text(caption.x, m.titleTop(), white, title, m.dataScale);
   }
   if (s.tab == 0) button(c, m.selector(), s.mix ? "MIX" : "RATE", s.mix);
-  if (s.tab == 2) button(c, m.selector(), abbreviation(s.filter), s.filter != All);
+  if (s.inspecting()) {
+    const char* next = !s.wirePage ? "BYTES" : s.wirePage < s.wirePages ? "MORE >" : "SUMMARY";
+    button(c, m.selector(), next, s.wirePage != 0);
+    button(c, m.action(), "< LIST");
+  } else if (s.tab == 2) {
+    button(c, m.selector(), abbreviation(s.filter), s.filter != All);
+    button(c, m.action(), s.hold ? "RESUME" : "HOLD", s.hold);
+  }
   if (s.tab < 2) button(c, m.action(), s.minutes == 20 ? "20 MIN" : "60 MIN");
-  if (s.tab == 2) button(c, m.action(), s.hold ? "RESUME" : "HOLD", s.hold);
 }
 }  // namespace tft480

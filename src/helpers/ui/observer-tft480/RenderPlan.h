@@ -37,20 +37,24 @@ public:
   }
   void start(int screen) {
     chrome = tab != screen || overflow;
+    // Wire list and inspector share the same physical keys.
+    redrawKeys = overflow || Controls::keyForScreen(tab) != Controls::keyForScreen(screen);
     tab = screen;
     overflow = false;
     slot = used = written = next = count = 0;
     if (chrome) {
       previousCursor = {};
-      dirty[count++] = {0, 0, metrics.width, metrics.height};
+      dirty[count++] = {0, 0, metrics.width, redrawKeys ? metrics.height : metrics.keyTop()};
     }
   }
   bool changed(Rect bounds, uint32_t signature) override {
     if (slot == maxRegions || count == maxRegions) { overflow = true; return false; }
     uint32_t& previous = signatures[slot++];
-    if (!chrome && previous == signature) return false;
+    // The fourth lamp can change even when the rest of the keys stay put.
+    bool covered = chrome && (redrawKeys || bounds.y < metrics.keyTop());
+    if (!covered && previous == signature) return false;
     previous = signature;
-    if (!chrome) dirty[count++] = bounds;
+    if (!covered) dirty[count++] = bounds;
     return true;
   }
   bool showing(int screen) const { return tab == screen && !overflow; }
