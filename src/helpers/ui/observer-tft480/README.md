@@ -25,6 +25,79 @@ Rotation clears the cursor and redraws the dashboard without reallocating the fr
 
 Compact Traffic and Mix report long uptimes in days. If the RX or CRC value outgrows its field, the footer shows the shared interval once and gives both counters room for every digit. Exact uptime remains on Status.
 
+## Owner header spec (pre-#134)
+
+At `33dc2fdf6`, titles used muted `AsciiFont8x16` at 1×, starting at the left margin with a 10 px advance (2 px extra space). The title and all button labels shared a vertical centerline within 1 px. Buttons were centered vertically in the header. The table gives pixel coordinates from the top left, with text y at the cell origin.
+
+| Profile | Title x | Header height | Title y | Button y | Button height | Label y |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 480 × 320 | 16 | 56 | 21 | 8 | 40 | 21 |
+| 320 × 480 | 12 | 56 | 21 | 8 | 40 | 21 |
+| 320 × 240 compact | 8 | 42 | 14 | 6 | 30 | 14 |
+| 240 × 320 compact | 8 | 42 | 14 | 6 | 30 | 14 |
+
+Hit areas extended 6 px on every side, with at least 12 px between drawn buttons. Horizontally centered labels had at least 4 px of padding per side (3 px compact). Each keycap centered its number and LED as a pair at `keyCenter(m, i) ± keyPairOffset(m)`, with the number left and LED right by `m.keyWidth()/6`.
+
+Local comparison from the repository root — `.scratch-tft480/compare/header_480x320.png`.
+
+### How to restore
+
+Consult `009781234` (alignment), `84039026d` (larger controls, bitmap titles and long-press brightness), `0875c047c` (portrait) and `33dc2fdf6` (key pairing). Use the last revision of `Metrics.h`, `Canvas.h` and `SpriteCanvas.h` at `33dc2fdf6` for geometry, drawing and font selection. Reflow the #134 subtitles before centering the title. Restore the matching `Bounds` helper and test from `test/test_observer_tft480/test_observer_tft480.cpp`.
+
+```cpp
+TEST(TFT480, HeaderAndKeycapAlignment) {
+  for (auto m : profiles) {
+    for (int tab = 0; tab < 4; ++tab) for (bool active : {false, true}) {
+      Controls s;
+      s.tab = tab;
+      s.dim = s.mix = s.hold = active;
+      s.minutes = active ? 60 : 20;
+      s.filter = active ? Request : All;
+      Bounds c;
+      c.metrics = m;
+      frame(c, s);
+      auto title = c.labels.at(4);
+      EXPECT_NEAR(title.y + title.h/2.0, m.header/2, 1);
+      size_t letters = tab == 2 ? (m.vertical() ? 4 : 12) : tab == 3 ? 6 : 7;
+      ASSERT_EQ(c.buttons.size()+letters+4, c.labels.size());
+      for (size_t i = 0; i < letters; ++i) {
+        EXPECT_EQ(c.labels[4+i].x, int(m.margin+10*i));
+        EXPECT_EQ(c.labels[4+i].h, 16);
+        EXPECT_EQ(c.labels[4+i].y, title.y);
+      }
+      if (!c.buttons.empty()) EXPECT_LE(c.labels[4+letters-1].x+8, c.buttons.front().x-6);
+      for (size_t i = 0; i < c.buttons.size(); ++i) {
+        auto r = c.buttons[i];
+        auto l = c.labels[4+i+letters];
+        EXPECT_EQ(r.h, m.small() ? 30 : 40);
+        EXPECT_TRUE(Metrics::hit(r, r.x-6, r.y-6));
+        EXPECT_TRUE(Metrics::hit(r, r.x+r.w+5, r.y+r.h+5));
+        if (i) EXPECT_GE(r.x, c.buttons[i-1].x+c.buttons[i-1].w+12);
+        int pad = m.small() ? 3 : 4;
+        EXPECT_GE(l.x-r.x, pad) << l.value;
+        EXPECT_GE(r.x+r.w-l.x-l.w, pad) << l.value;
+        EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/2.0, 1);
+        EXPECT_NEAR(l.y+7, title.y+title.h/2.0, 1);
+        EXPECT_NEAR(l.y+7, r.y+r.h/2.0, 1);
+        EXPECT_GE(l.y, r.y);
+        EXPECT_LE(l.y+l.h, r.y+r.h);
+      }
+      ASSERT_EQ(c.keys.size(), 4u);
+      for (int i = 0; i < 4; ++i) {
+        auto r = c.keys[i];
+        auto l = c.labels[i];
+        EXPECT_NEAR(l.x+l.w/2.0, keyCenter(m, i)-keyPairOffset(m), 1);
+        EXPECT_NEAR(l.y+7*m.dataScale, r.y+r.h/2.0, 1);
+        EXPECT_GE(l.y, r.y);
+        EXPECT_LE(l.y+l.h, r.y+r.h);
+        EXPECT_GE(l.x, r.x+4);
+        EXPECT_LE(l.x+l.w, r.x+r.w/2-4);
+      }
+    }
+  }
+}
+```
+
 ## Validation
 
 Run from the repository root.
