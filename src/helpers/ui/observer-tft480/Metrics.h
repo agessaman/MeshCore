@@ -27,7 +27,7 @@ struct Metrics {
     return x >= r.x-6 && x < r.x+r.w+6 && y >= r.y-6 && y < r.y+r.h+6;
   }
   int wireTop() const { return header + (small() ? 18 : 31); }
-  int wireRow() const { return (keyTop()-wireTop()-2*inset())/7; }
+  int wireRow() const { return (keyTop()-wireTop()-2*inset())/8; }
   int footer() const { return keyTop() - (small() ? 22 : 29); }
   int legend() const { return footer() - (small() ? 21 : 41); }
   int mixLegend() const { return small() ? footer()-52 : legend(); }

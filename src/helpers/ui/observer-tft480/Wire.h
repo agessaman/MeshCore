@@ -52,7 +52,7 @@ inline void wire(Canvas& c, const WireLog& log, Bucket filter = All) {
   const int left = m.margin, right = m.width-m.margin;
   const int act = left + (m.small() ? 80 : 100), type = act + (m.small() ? 36 : 56);
   const int hop = right - (m.small() ? 16 : 32);
-  const int rssi = hop - (m.small() ? 36 : 64), snr = rssi - (m.small() ? 44 : 56);
+  const int rssi = hop - (m.small() ? 36 : 64), snr = rssi - (m.small() ? 48 : 56);
   int y = m.header + m.inset();
   if (c.chrome) {
     c.text(left, y, muted, "TIME");
@@ -64,27 +64,34 @@ inline void wire(Canvas& c, const WireLog& log, Bucket filter = All) {
     c.box(left, m.wireTop()-1, m.bodyWidth(), 1, edge);
   }
   int age = 0;
-  bool empty = true;
-  for (int i = 0; i < WireLog::capacity; ++i) {
+  int matches = 0;
+  for (int i = 0; i <= WireLog::capacity; ++i) {
     int row = m.wireTop()+i*m.wireRow();
     y = row + (m.wireRow()-16)/2;
     while (age < log.count && filter != All && bucket(log.rows[log.index(age)].type) != filter) ++age;
     bool found = age < log.count;
     const PacketRow& r = log.rows[log.index(age)];
     uint32_t sig = found ? r.seconds : 0;
+    char buf[32] = {};
     if (found) {
-      empty = false;
+      ++matches;
       ++age;
       sig = (sig ^ (r.local<<24 | r.type<<16 | r.hops<<8 | uint8_t(r.snrQ4))) * 16777619u;
       sig = (sig ^ uint16_t(r.rssi)) * 16777619u + uint32_t(r.action) + 2;
-    } else if (empty && i == 3) sig = 1;
+    } else if (filter != All && i == matches + (matches < WireLog::capacity ? 1 : 0)) {
+      if (matches) snprintf(buf, sizeof(buf), "%d %s IN LAST %d", matches, abbreviation(filter), log.count);
+      else snprintf(buf, sizeof(buf), "NO %s IN LAST %d", abbreviation(filter), log.count);
+      sig = DisplayFrameSignature::append(muted, buf);
+    } else if (filter == All && !matches && i == 3) {
+      strcpy(buf, "WAITING FOR PACKETS");
+      sig = 1;
+    }
     if (!c.changed({left, row, m.bodyWidth(), m.wireRow()}, sig)) continue;
-    c.box(left, row, m.bodyWidth(), m.wireRow(), i%2 ? bezel : black);
+    c.box(left, row, m.bodyWidth(), m.wireRow(), found && i%2 ? bezel : black);
     if (!found) {
-      if (empty && i == 3) c.text(m.width/2-76, y, muted, "WAITING FOR PACKETS");
+      if (*buf) c.text(m.width/2-4*int(strlen(buf)), y, muted, buf);
       continue;
     }
-    char buf[24];
     uint32_t t = r.seconds;
     snprintf(buf, sizeof(buf), "%s%02lu:%02lu:%02lu", r.local ? "" : "+",
              (unsigned long)(r.local ? t/3600%24 : t/3600),

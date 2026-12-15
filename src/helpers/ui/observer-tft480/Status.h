@@ -46,8 +46,10 @@ inline void status(Canvas& c, const Status& s) {
   char buf[96], up[20];
   if (c.chrome) c.text(left, y, muted, small ? "RF" : "RADIO");
   c.field(data, y, 5, s.fault ? salmon : green, s.fault ? "FAULT" : "OK");
-  snprintf(buf, sizeof(buf), small ? "%ddBm %.3f BW%.2f SF%d" : "%d dBm   %.3f MHz   BW %.2f   SF%d",
-           s.floor, s.freq, s.bw, s.sf);
+  char bandwidth[16];
+  snprintf(bandwidth, sizeof(bandwidth), small && s.bw == int(s.bw) ? "%.0f" : "%.2f", s.bw);
+  snprintf(buf, sizeof(buf), small ? "%ddBm %.3f BW%s SF%d" : "%d dBm   %.3f MHz   BW %s   SF%d",
+           s.floor, s.freq, bandwidth, s.sf);
   int radioCells = (right-data-44)/8;
   c.field(right-radioCells*8, y, radioCells, white, buf, true);
   y += m.row;
@@ -71,9 +73,10 @@ inline void status(Canvas& c, const Status& s) {
     c.field(left, y, ((small ? state : name)-left)/8, muted, b ? buf : small && !row ? "NO BROKERS" : "");
     if (!small) c.field(name, y, (state-name)/8-1, white, b ? b->name : row == 0 ? "NO BROKERS" : "");
     const char* label = b ? b->state : "";
-    Color color = !strcmp(label, "UP") ? green : !strcmp(label, "BACKOFF") ? amber : salmon;
+    bool connected = !strcmp(label, "UP");
+    Color color = connected ? green : !strcmp(label, "BACKOFF") ? amber : salmon;
     c.field(state, y, 7, color, label);
-    if (b && color == green)
+    if (b && connected)
       snprintf(buf, sizeof(buf), small ? "P%lu" : "PUB %lu", (unsigned long)b->published);
     else if (b && b->outageKnown) outage(buf, sizeof(buf), b->outageSeconds);
     else strcpy(buf, "--");
@@ -84,7 +87,7 @@ inline void status(Canvas& c, const Status& s) {
   if (c.chrome) c.box(left, y-1, m.bodyWidth(), 1, divider);
   if (c.chrome) c.text(left, y, muted, "NTP");
   c.field(left+32, y, 4, s.synced ? green : amber, s.synced ? "SYNC" : "WAIT");
-  snprintf(buf, sizeof(buf), small ? "HEAP %luK  PSRAM %luK  N%d" : "HEAP %luK  PSRAM %luK  NEIGHBORS %d",
+  snprintf(buf, sizeof(buf), small ? "HEAP %luK PSRAM %luK NBR %d" : "HEAP %luK  PSRAM %luK  NEIGHBORS %d",
            (unsigned long)s.heapKB, (unsigned long)s.psramKB, s.neighbors);
   c.field(left+72, y, (m.bodyWidth()-72)/8, white, buf, true);
   y = small ? m.header/2-7 : y+m.row;

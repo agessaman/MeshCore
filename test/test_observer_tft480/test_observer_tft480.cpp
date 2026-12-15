@@ -142,10 +142,50 @@ TEST(TFT480, SelectorAndWireFilterCycle) {
       c.metrics = m;
       wire(c, log, s.filter);
       int rows = j == All ? 4 : j == Request ? 3 : j == Advert ? 1 : 0;
-      EXPECT_EQ(c.labels.size(), 6u + (rows ? 6*rows : 1));
-      if (j == Request) EXPECT_EQ(c.labels.at(8).value, "ANON_REQ");
+      EXPECT_EQ(c.labels.size(), 6u + 6*rows + (j != All));
+      if (j == Request) {
+        EXPECT_EQ(c.labels.at(8).value, "ANON_REQ");
+        EXPECT_EQ(c.labels.back().value, "3 REQ IN LAST 4");
+      }
+      if (j == Group) EXPECT_EQ(c.labels.back().value, "NO GRP IN LAST 4");
     }
   }
+}
+
+TEST(TFT480, FullFilteredLogLeavesRoomForSummary) {
+  WireLog log;
+  for (int i = 0; i < WireLog::capacity; ++i)
+    log.push({nullptr, 1234, true, 0, 4, 8, -100, Action::Received});
+  for (auto m : {Metrics::compact(), Metrics::wide()}) {
+    Bounds c;
+    c.metrics = m;
+    wire(c, log, Request);
+    ASSERT_EQ(c.labels.back().value, "7 REQ IN LAST 7");
+    auto snr = c.labels.at(9);
+    auto rssi = c.labels.at(10);
+    EXPECT_GE(rssi.x-snr.x-snr.w, 8);
+  }
+}
+
+TEST(TFT480, CompactStatusKeepsUnitsAndCounts) {
+  Bounds c;
+  c.metrics = Metrics::compact();
+  Status s;
+  s.floor = -118;
+  s.sf = 12;
+  s.bw = 500;
+  s.freq = 910.525;
+  s.heapKB = 320;
+  s.psramKB = 8192;
+  s.neighbors = 31;
+  s.slots[4] = {"broker.example.org", "DOWN", 0, 252, true};
+  status(c, s);
+  std::string text;
+  for (const auto& label : c.labels) text += label.value + " ";
+  EXPECT_EQ(text.find('~'), std::string::npos);
+  EXPECT_NE(text.find("-118dBm"), std::string::npos);
+  EXPECT_NE(text.find("MQ5 DOWN 4m12"), std::string::npos);
+  EXPECT_NE(text.find("PSRAM 8192K NBR 31"), std::string::npos);
 }
 
 TEST(TFT480, MixLegendAndPartialRedraw) {
