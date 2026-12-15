@@ -9,7 +9,7 @@ The dashboard renders to the existing RGB565 sprite. The two panel drivers keep 
 | 3 | Wire Monitor | Tap the filter to cycle payload groups. HOLD freezes the snapshot while reception continues. RESUME returns to live data. |
 | 4 | Status | Radio, Wi-Fi, time sync, memory, neighbors and six MQTT slots. Amber indicates degraded service. A blinking red lamp indicates a fault. |
 
-Drag on Traffic or Airtime to inspect a sample. Release to return to the newest reading. The cursor restores the old background from one reusable strip in PSRAM, at most 45 × 246 pixels in portrait Airtime. Its markers use short leaders when readings coincide.
+Drag on Traffic or Airtime to inspect a sample. Release to return to the newest reading. The cursor restores the old background from one reusable strip in PSRAM, at most 45 × 210 pixels in portrait. Its markers use short leaders when readings coincide.
 
 ## Measurement
 
@@ -21,7 +21,7 @@ RX counts received packets. FWD counts forwards. DUP counts duplicates that were
 
 `Metrics.h` owns the content edges, plot clearance, legend groups, key faces and table columns. The panel uses 16-pixel side margins at 480 × 320 and 12 at 320 × 480. The compact 320 × 240 and 240 × 320 test profiles use 8. Center the plot in the display and reserve equal space on either side for cursor rings. The capital letters and numerals occupy rows 4–13 of the bitmap, so their optical center is 9 pixels from the cell origin at 1× and 18 at 2×.
 
-Rotation clears the cursor and redraws the dashboard without reallocating the framebuffer. Portrait stacks the trace readings and uses a two-column mix legend. Wire shows the latest seven rows in landscape, 14 in portrait, or 10 in compact portrait. Filtering searches the visible window.
+Rotation clears the cursor and redraws the dashboard without reallocating the framebuffer. All portrait chart modes share the same plot, baseline and legend area. Traffic and Airtime use three fixed rows. WINDOW shows the measured duration of the Airtime reading, including during inspection. Mix uses four rows of two categories with separate count and share columns. Wire shows the latest seven rows in landscape, 14 in portrait, or 10 in compact portrait. Filtering searches the visible window.
 
 Compact Traffic and Mix report long uptimes in days. If the RX or CRC value outgrows its field, the footer shows the shared interval once and gives both counters room for every digit. Exact uptime remains on Status.
 

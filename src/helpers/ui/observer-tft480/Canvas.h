@@ -37,8 +37,8 @@ struct Canvas {
   bool chrome = true;
   // Called in stable layout order for each dynamic rectangle on a tab.
   virtual bool changed(Rect, uint32_t) { return true; }
-  // The guide, leaders and rings occupy at most 45 x 246 pixels (portrait Airtime).
-  static constexpr int stripPixels = 45*246;
+  // The guide, leaders and rings occupy at most 45 x 210 pixels (portrait plot).
+  static constexpr int stripPixels = 45*210;
   virtual bool cursor(Rect, bool, int) { return true; }
   virtual void backdrop(Rect, bool) {}
   // Q4 coordinates retain fractions between tightly spaced samples.
@@ -159,7 +159,7 @@ struct Controls {
     } else if (tab != 3 && Metrics::hit(m.action(), x, y)) {
       if (tab == 2) hold = !hold;
       else minutes = minutes == 20 ? 60 : 20;
-    } else if (tracing() && y >= m.header && y < m.legend(tab == 1)) {
+    } else if (tracing() && y >= m.header && y < m.legend()) {
       inspectX = x;
       drag(true, x, m);
     } else return Ignore;

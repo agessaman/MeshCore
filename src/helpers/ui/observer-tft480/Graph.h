@@ -25,10 +25,11 @@ inline void mixLegend(Canvas& c, const PacketMix& window) {
     if (count && 100*count < window.total) strcpy(percent, "<1%");
     else snprintf(percent, sizeof(percent), "%lu%%", window.total ? (100*count+window.total/2)/window.total : 0ul);
     int x = groups.start(j%m.mixColumns());
-    int y = m.mixLegend() + (j/m.mixColumns())*m.row;
+    int y = m.mixTop(j/m.mixColumns());
     const int end = x + groups.span;
-    if (!m.small()) c.box(x, y+4, 5, 10, mixColors[type]);
-    c.text(x+(m.small() ? 0 : 10), y, mixColors[type], abbreviation(type));
+    const int offset = m.vertical() ? m.legendLabelOffset() : m.small() ? 0 : 10;
+    if (offset) c.box(x, y+4, m.vertical() ? m.legendSwatchWidth()-2 : 5, 10, mixColors[type]);
+    c.text(x+offset, y, mixColors[type], abbreviation(type));
     c.plainField(end-68, y, 4, white, number, true);
     c.plainField(end-32, y, 4, muted, percent, true);
   }
@@ -82,7 +83,7 @@ struct Plot {
     return m.right()*16 - (i*(m.right()-m.left())*16+(capacity-1)/2)/(capacity-1);
   }
   int y16(uint32_t value) const {
-    return m.bottom(mix, air)*16 - int((uint64_t(value)*(m.bottom(mix, air)-m.top())*16+peak/2)/peak);
+    return m.bottom(mix)*16 - int((uint64_t(value)*(m.bottom(mix)-m.top())*16+peak/2)/peak);
   }
   int index(int x) const {
     if (x < 0 || x >= m.right() || !count || mix) return 0;
@@ -135,7 +136,7 @@ struct Plot {
   }
 
   void draw(Canvas& c, const History& h) const {
-    int bottom = m.bottom(mix, air);
+    int bottom = m.bottom(mix);
     c.line(m.left(), bottom, m.right(), bottom, rgb(0x215148));
     for (int i = 0; i <= 4; ++i) {
       int x = m.left()+(i*(m.right()-m.left())+2)/4;
@@ -153,9 +154,9 @@ struct Plot {
     }
     int x = (x16(at)+8)/16;
     int dir = x > m.width/2 ? -1 : 1;
-    Rect strip = {x-(dir < 0 ? 36 : 9), m.header, 45, m.plot(false, air).h};
+    Rect strip = {x-(dir < 0 ? 36 : 9), m.header, 45, m.plot().h};
     if (!c.cursor(strip, repaint, at)) return;
-    for (int y = m.top()-4; y < m.bottom(false, air); y += 8)
+    for (int y = m.top()-4; y < m.bottom(false); y += 8)
       c.box(x, y, 1, 3, rgb(0x94868d));
     int xx[3], yy[3];
     for (int j = 0; j < channels(); ++j) {
@@ -176,6 +177,8 @@ struct Plot {
   }
 };
 
+inline uint32_t windowTenths(const Window& current) { return (current.elapsedMs+50)/100; }
+
 inline void traceLegend(Canvas& c, const Plot& p, const Window& current) {
   auto& m = c.metrics;
   const char* names[] = {"RX", p.air ? "TX" : "FWD", "DUP"};
@@ -183,10 +186,10 @@ inline void traceLegend(Canvas& c, const Plot& p, const Window& current) {
   for (int j = 0; j < p.channels(); ++j) {
     int x = m.vertical() ? m.margin : groups.start(j);
     // Capitals and digits occupy bitmap rows 4..13 at either scale.
-    int mid = m.legend(p.air) + 9*m.dataScale + (m.vertical() ? j*m.row*m.dataScale : 0);
+    int mid = m.traceMid(j);
     if (j && !m.vertical()) c.box((groups.end(j-1)+x)/2, mid-5*m.dataScale, 1, 10*m.dataScale, divider);
-    int label = x + (m.small() ? 16 : 28);
-    c.trace((x+m.dataScale)*16, mid*16, (label-(m.small() ? 6 : 8))*16, mid*16,
+    int label = x + m.legendLabelOffset();
+    c.trace((x+m.dataScale)*16, mid*16, (x+m.legendSwatchWidth())*16, mid*16,
             pens[j], NewPath | (m.small() ? 48 : 16) | j);
     c.text(label, mid-9, pens[j], names[j]);
     char value[20];
@@ -194,12 +197,24 @@ inline void traceLegend(Canvas& c, const Plot& p, const Window& current) {
     if (!p.count) strcpy(value, "--");
     else if (p.air) snprintf(value, sizeof(value), "%lu.%lu%%", (unsigned long)n/10, (unsigned long)n%10);
     else snprintf(value, sizeof(value), "%lu", (unsigned long)n);
-    int scale = !m.small() && (p.air || strlen(value) <= 4) ? 2 : 1;
+    int scale = !m.small() && (m.vertical() || p.air || strlen(value) <= 4) ? 2 : 1;
     int start = label+32;
     int right = m.vertical() ? m.bodyRight() : groups.end(j);
     if (int(strlen(value))*8*scale > right-start) scale = 1;
     int cells = (right-start)/(8*scale);
     c.field(right-cells*8*scale, mid-9*scale, cells, white, value, true, scale, false);
+  }
+  // Airtime is calculated over the measured interval. Show that interval
+  // in the third reading slot, including short windows during warm-up.
+  if (m.vertical() && p.air) {
+    const int mid = m.traceMid(2);
+    char duration[16] = "--";
+    if (p.count) {
+      const unsigned long tenths = windowTenths(current);
+      snprintf(duration, sizeof(duration), "%lu.%lus", tenths/10, tenths%10);
+    }
+    c.text(m.margin+m.legendLabelOffset(), mid-9, muted, "WINDOW");
+    c.plainField(m.bodyRight()-8*8, mid-9, 8, muted, duration, true);
   }
 }
 
@@ -287,31 +302,33 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   else if (partial)
     snprintf(scale, sizeof(scale), "0-%lu PKT", (unsigned long)p.peak);
   else
-    snprintf(scale, sizeof(scale), "0-%lu%s", (unsigned long)p.peak, m.small() ? "/MIN" : " PKT/MIN");
+    snprintf(scale, sizeof(scale), "0-%lu%s", (unsigned long)p.peak, m.small() || m.vertical() ? "/MIN" : " PKT/MIN");
 
   // A 15-second step still reports a rolling minute. Keep the cadence
   // separate from the unit, including in the compact header.
-  if (partial) snprintf(step, sizeof(step), m.small() ? "%luS" : "%lu S OBSERVED", seen);
-  else strcpy(step, p.stride == 1 ? (m.small() ? "15S" : "15 S STEPS") : (m.small() ? "1M" : "1 MIN BINS"));
-  if (m.small() && !p.air && !partial && p.stride != 1)
-    snprintf(buf, sizeof(buf), "0-%lu PKT/MIN", (unsigned long)p.peak);
-  else
-    snprintf(buf, sizeof(buf), m.small() ? "%s  %s" : "%s  /  %s", scale, step);
-  if (strlen(buf) > size_t(cells)) {
-    if (partial) snprintf(step, sizeof(step), "%luS", seen);
-    snprintf(buf, sizeof(buf), "%s %s", scale, step);
-  }
   if (m.vertical()) {
-    // Keep the rate unit and the step explicit even in the narrow header.
-    if (!p.air) snprintf(scale, sizeof(scale), "0-%lu%s", (unsigned long)p.peak, partial ? "PKT" : "/M");
-    if (partial) snprintf(step, sizeof(step), "%luS", seen);
-    else strcpy(step, p.stride == 1 ? "15S" : "1M");
-    const char* start = strlen(scale)+strlen(step)+1 > size_t(cells) ? scale+2 : scale;
-    snprintf(buf, sizeof(buf), "%s %s", start, step);
+    // The dedicated Airtime row shows the measurement window.
+    if (partial && !p.air) snprintf(step, sizeof(step), " %luS", seen);
+    else strcpy(step, p.stride == 1 ? " 15S" : "");
+    if (strlen(scale)+strlen(step) > size_t(cells)+2 && !p.air)
+      snprintf(scale, sizeof(scale), "0-%lu%s", (unsigned long)p.peak, partial ? "P" : "/M");
+    const char* start = strlen(scale)+strlen(step) > size_t(cells) ? scale+2 : scale;
+    snprintf(buf, sizeof(buf), "%s%s", start, step);
+  } else {
+    if (partial) snprintf(step, sizeof(step), m.small() ? "%luS" : "%lu S OBSERVED", seen);
+    else strcpy(step, p.stride == 1 ? (m.small() ? "15S" : "15 S STEPS") : (m.small() ? "1M" : "1 MIN BINS"));
+    if (m.small() && !p.air && !partial && p.stride != 1)
+      snprintf(buf, sizeof(buf), "0-%lu PKT/MIN", (unsigned long)p.peak);
+    else
+      snprintf(buf, sizeof(buf), m.small() ? "%s  %s" : "%s  /  %s", scale, step);
+    if (strlen(buf) > size_t(cells)) {
+      if (partial) snprintf(step, sizeof(step), "%luS", seen);
+      snprintf(buf, sizeof(buf), "%s %s", scale, step);
+    }
   }
   c.field(m.margin, m.subtitle(), cells, muted, buf, false, 1, true, headerBg);
 
-  const Rect plot = m.plot(p.mix, p.air);
+  const Rect plot = m.plot(p.mix);
   bool repaint = c.changed(plot, p.signature);
   if (repaint) {
     if (!c.chrome) c.box(plot.x, plot.y, plot.w, plot.h, black);
@@ -322,6 +339,7 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   uint32_t sig = p.mix ? 1 : p.count ? 2 : 0;
   if (p.mix) for (auto count : p.totals.counts) sig = (sig ^ count)*16777619u;
   else for (int j = 0; j < p.channels(); ++j) sig = (sig ^ p.reading(current, j))*16777619u;
+  if (m.vertical() && p.air) sig = (sig ^ windowTenths(current))*16777619u;
   Rect legend = {plot.x, plot.y+plot.h, plot.w, 0};
   legend.h = m.footer()-m.inset()-legend.y;
   if (c.changed(legend, sig)) {

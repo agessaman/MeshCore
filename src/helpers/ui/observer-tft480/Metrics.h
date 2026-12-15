@@ -47,10 +47,21 @@ struct Metrics {
     return vertical() ? (keyTop()-wireTop()-2*inset())/wireRows() : small() ? 19 : 24;
   }
   int footer() const { return vertical() ? keyTop()-2*row-8 : small() ? 178 : 233; }
-  int legend(bool air = false) const {
-    return vertical() ? footer()-(air ? 2 : 3)*row*dataScale-6 : small() ? 156 : 195;
+  // Portrait has one plot and one legend well. Divide the same space into
+  // three full-width readings or four rows of two categories each.
+  int portraitLegendHeight() const { return small() ? 4*row : 3*row*dataScale; }
+  int legend() const { return vertical() ? footer()-portraitLegendHeight()-6 : small() ? 156 : 195; }
+  int mixLegend() const { return vertical() ? legend() : small() ? 126 : 191; }
+  int traceMid(int i) const {
+    if (!vertical()) return legend()+9*dataScale;
+    return legend()+((2*i+1)*portraitLegendHeight()+3)/6;
   }
-  int mixLegend() const { return vertical() ? footer()-4*row-5 : small() ? 126 : 191; }
+  int mixTop(int i) const {
+    if (!vertical()) return mixLegend()+i*row;
+    return legend()+i*portraitLegendHeight()/4+(portraitLegendHeight()/4-16)/2;
+  }
+  int legendLabelOffset() const { return small() ? (vertical() ? 12 : 16) : 28; }
+  int legendSwatchWidth() const { return small() ? (vertical() ? 8 : 10) : 20; }
   // An equal gutter on either side of the plot accommodates the end rings.
   int left() const { return margin + (small() ? 6 : 8); }
   int right() const { return width - left(); }
@@ -71,12 +82,12 @@ struct Metrics {
   Columns mixGroups() const { return columns(mixColumns(), 8); }
   int statusColumn() const { return small() ? 120 : 184; }
   int top() const { return header + (small() ? 6 : 10); }
-  int bottom(bool mix, bool air = false) const {
-    if (vertical()) return (mix ? mixLegend() : legend(air))-(small() ? 7 : 9);
+  int bottom(bool mix) const {
+    if (vertical()) return legend()-(small() ? 7 : 9);
     return small() ? (mix ? 120 : 149) : 186;
   }
-  Rect plot(bool mix = false, bool air = false) const {
-    return {margin/2, header, width-margin, (mix ? mixLegend() : legend(air))-header};
+  Rect plot(bool mix = false) const {
+    return {margin/2, header, width-margin, (mix ? mixLegend() : legend())-header};
   }
   Rect keyFace() const {
     int side = vertical() ? (small() ? 8 : 10) : (small() ? 10 : 18);
