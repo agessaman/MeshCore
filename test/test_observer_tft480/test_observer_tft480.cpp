@@ -7,6 +7,8 @@
 
 using namespace tft480;
 
+const Metrics profiles[] = {Metrics::wide(), Metrics::compact(), Metrics::portrait(), Metrics::compactPortrait()};
+
 struct Bounds : Canvas {
   struct Label { int x, y, w, h; std::string value; };
   std::vector<Label> labels;
@@ -70,7 +72,7 @@ TEST(TFT480, TouchAndButton) {
 }
 
 TEST(TFT480, HeaderAndKeycapAlignment) {
-  for (auto m : {Metrics::wide(), Metrics::compact()}) {
+  for (auto m : profiles) {
     for (int tab = 0; tab < 4; ++tab) for (bool active : {false, true}) {
       Controls s;
       s.tab = tab;
@@ -82,7 +84,7 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       frame(c, s);
       auto title = c.labels.at(4);
       EXPECT_NEAR(title.y + title.h/2.0, m.header/2, 1);
-      size_t letters = tab == 2 ? 12 : tab == 3 ? 6 : 7;
+      size_t letters = tab == 2 ? (m.vertical() ? 4 : 12) : tab == 3 ? 6 : 7;
       ASSERT_EQ(c.buttons.size()+letters+4, c.labels.size());
       for (size_t i = 0; i < letters; ++i) {
         EXPECT_EQ(c.labels[4+i].x, int(m.margin+10*i));
@@ -122,7 +124,7 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
 }
 
 TEST(TFT480, SelectorAndWireFilterCycle) {
-  for (auto m : {Metrics::compact(), Metrics::wide()}) {
+  for (auto m : profiles) {
     Controls s;
     s.tap(m.selector().x+10, 12, true, m);
     EXPECT_TRUE(s.mix);
@@ -142,9 +144,10 @@ TEST(TFT480, SelectorAndWireFilterCycle) {
       c.metrics = m;
       wire(c, log, s.filter);
       int rows = j == All ? 4 : j == Request ? 3 : j == Advert ? 1 : 0;
-      EXPECT_EQ(c.labels.size(), 6u + 6*rows + (j != All));
+      unsigned columns = m.vertical() ? 4 : 6;
+      EXPECT_EQ(c.labels.size(), columns*(1+rows) + (j != All));
       if (j == Request) {
-        EXPECT_EQ(c.labels.at(8).value, "ANON_REQ");
+        EXPECT_EQ(c.labels.at(columns+2).value, "ANON_REQ");
         EXPECT_EQ(c.labels.back().value, "3 REQ IN LAST 4");
       }
       if (j == Group) EXPECT_EQ(c.labels.back().value, "NO GRP IN LAST 4");
@@ -156,11 +159,13 @@ TEST(TFT480, FullFilteredLogLeavesRoomForSummary) {
   WireLog log;
   for (int i = 0; i < WireLog::capacity; ++i)
     log.push({nullptr, 1234, true, 0, 4, 8, -100, Action::Received});
-  for (auto m : {Metrics::compact(), Metrics::wide()}) {
+  for (auto m : profiles) {
     Bounds c;
     c.metrics = m;
     wire(c, log, Request);
-    ASSERT_EQ(c.labels.back().value, "7 REQ IN LAST 7");
+    auto n = std::to_string(m.wireRows());
+    ASSERT_EQ(c.labels.back().value, n+" REQ IN LAST "+n);
+    if (m.vertical()) continue;
     auto snr = c.labels.at(9);
     auto rssi = c.labels.at(10);
     EXPECT_GE(rssi.x-snr.x-snr.w, 8);
@@ -189,7 +194,7 @@ TEST(TFT480, CompactStatusKeepsUnitsAndCounts) {
 }
 
 TEST(TFT480, MixLegendAndPartialRedraw) {
-  for (auto m : {Metrics::compact(), Metrics::wide()}) {
+  for (auto m : profiles) {
     History h;
     Totals t;
     h.sample(0, t);
@@ -317,12 +322,13 @@ TEST(TFT480, RollingWindowsAcrossMillisWrap) {
 
 TEST(TFT480, WireWrapDelayedDecisionAndHold) {
   WireLog log;
-  int keys[9] = {};
-  for (int i = 0; i < 9; ++i)
+  constexpr int size = WireLog::capacity+2;
+  int keys[size] = {};
+  for (int i = 0; i < size; ++i)
     log.push({keys+i, 123456, false, 10, 63, -128, -130, Action::Received});
-  EXPECT_EQ(log.count, 7);
+  EXPECT_EQ(log.count, WireLog::capacity);
   auto frozen = log;
-  log.resolve(keys+6, Action::Forward);
+  log.resolve(keys+size-3, Action::Forward);
   log.resolve(keys, Action::Duplicate);
   EXPECT_EQ(log.rows[log.index(2)].action, Action::Forward);
   EXPECT_EQ(frozen.rows[frozen.index(2)].action, Action::Received);
@@ -338,45 +344,47 @@ TEST(TFT480, WireWrapDelayedDecisionAndHold) {
 }
 
 TEST(TFT480, AllBrokerSlotsAndLongFields) {
-  Bounds c;
-  Controls controls;
-  controls.tab = 3;
-  controls.dim = true;
-  frame(c, controls);
-  Status s;
-  s.version = s.ssid = "Long strings stay within their respective fields";
-  s.wifi = s.fault = true;
-  s.rssi = -120;
-  s.ip = "255.255.255.255";
-  s.floor = -128;
-  s.sf = 12;
-  s.bw = 500;
-  s.freq = 923.125;
-  s.seconds = UINT32_MAX;
-  s.neighbors = 50;
-  s.heapKB = 320;
-  s.psramKB = 2048;
-  for (auto& b : s.slots) {
-    b.name = s.version;
-    b.state = "BACKOFF";
-    b.published = UINT32_MAX;
+  for (auto m : profiles) {
+    Bounds c;
+    c.metrics = m;
+    Controls controls;
+    controls.tab = 3;
+    controls.dim = true;
+    frame(c, controls);
+    Status s;
+    s.version = s.ssid = "Long strings stay within their respective fields";
+    s.wifi = s.fault = true;
+    s.rssi = -120;
+    s.ip = "255.255.255.255";
+    s.floor = -128;
+    s.sf = 12;
+    s.bw = 500;
+    s.freq = 923.125;
+    s.seconds = UINT32_MAX;
+    s.neighbors = 50;
+    s.heapKB = 320;
+    s.psramKB = 2048;
+    for (auto& b : s.slots) {
+      b.name = s.version;
+      b.state = "BACKOFF";
+      b.published = UINT32_MAX;
+    }
+    status(c, s);
   }
-  status(c, s);
 }
 
 TEST(TFT480, CompactLayoutAndHitTargets) {
   Controls controls;
-  auto m = Metrics::compact();
-  for (int i = 0; i < 4; ++i) {
+  for (auto m : profiles) for (int i = 0; i < 4; ++i) {
     Bounds c;
     c.metrics = m;
-    controls.tap(i*m.keyWidth()+40, m.keyTop()+12, true, m);
+    controls.tap(i*m.keyWidth()+m.keyWidth()/2, m.keyTop()+12, true, m);
     ASSERT_EQ(controls.tab, i);
     frame(c, controls);
     if (i < 2) graph(c, controls, History{}, UINT32_MAX, "A long station name fits");
     if (i == 2) {
       WireLog log;
-      for (int j = 0; j < 7; ++j) log.push({nullptr, 0, false, 10, 63, -128, -130, Action::Duplicate});
+      for (int j = 0; j < m.wireRows(); ++j) log.push({nullptr, 0, false, 10, 63, -128, -130, Action::Duplicate});
       wire(c, log);
     }
     if (i == 3) {
@@ -454,7 +462,7 @@ TEST(TFT480, FullHistoryFitsAndPlotCanChangeAlone) {
 }
 
 TEST(TFT480, RowChangesAndTileCoverage) {
-  for (auto metrics : {Metrics::wide(), Metrics::compact()}) {
+  for (auto metrics : profiles) {
     RenderPlan plan;
     plan.metrics = metrics;
     Controls controls;
@@ -542,6 +550,93 @@ TEST(TFT480, OutageUnits) {
   EXPECT_STREQ(buf, "2h05");
   outage(buf, sizeof(buf), 259200);
   EXPECT_STREQ(buf, "3d");
+}
+
+TEST(TFT480, PortraitFullHistoryWithHintFitsRenderPlan) {
+  History h;
+  Totals t;
+  for (int i = 0; i <= 240; ++i) {
+    t.rx += 10;
+    t.fwd += 3;
+    t.drop += 2;
+    h.sample(i*15000, t);
+  }
+  Controls controls;
+  controls.minutes = 60;
+  controls.show(Controls::Bright, 0);
+  for (auto m : {Metrics::portrait(), Metrics::compactPortrait()}) {
+    RenderPlan plan;
+    plan.orient(m);
+    plan.start(0);
+    frame(plan, controls);
+    graph(plan, controls, h, 3600, "Test");
+    ASSERT_TRUE(plan.valid());
+    Bounds c;
+    c.metrics = m;
+    while (plan.pending()) plan.replayOne(c);
+    for (const auto& label : c.labels) EXPECT_EQ(label.value.find('~'), std::string::npos);
+  }
+}
+
+TEST(TFT480, RotationForcesFullFrameAndRebuildsSignatures) {
+  struct Repaint : Bounds {
+    int cleared = 0;
+    void box(int x, int y, int w, int h, Color color, int radius) override {
+      if (x == 0 && y == cleared && w == metrics.width && color == bezel && !radius)
+        cleared += h;
+      Bounds::box(x, y, w, h, color, radius);
+    }
+  };
+  RenderPlan plan;
+  Controls controls;
+  for (int q : {0, 1, 3, 2, 0}) {
+    auto m = Metrics::forRotation(q);
+    plan.orient(m);
+    for (bool fresh : {true, false}) {
+      plan.start(0);
+      frame(plan, controls);
+      graph(plan, controls, History{}, 0, "");
+      ASSERT_TRUE(plan.valid());
+      EXPECT_EQ(plan.chrome, fresh);
+      ASSERT_EQ(plan.regions(), fresh ? 1 : 0);
+      if (!fresh) continue;
+      EXPECT_EQ(plan.region(0).w, q & 1 ? 320 : 480);
+      EXPECT_EQ(plan.region(0).h, q & 1 ? 480 : 320);
+      Repaint c;
+      c.metrics = m;
+      while (plan.pending()) plan.replayOne(c);
+      EXPECT_EQ(c.cleared, m.height);
+    }
+  }
+}
+
+TEST(TFT480, CalibratedTouchCornersAcrossQuarterTurns) {
+  // Model LovyanGFX Panel_Device::setCalibrate and convertRawXY at the
+  // calibration endpoints. Odd touch offsets swap the affine extents.
+  for (int base : {1, 3, 5, 7}) for (int offset = 0; offset < 8; ++offset) {
+    for (int rawX : {200, 3900}) for (int rawY : {200, 3900}) {
+      int expectedX = 0, expectedY = 0;
+      for (int q = 0; q < 4; ++q) {
+        int panel = Metrics::panelRotation(base, q);
+        EXPECT_EQ(panel & 4, base & 4);
+        EXPECT_EQ(panel & 3, (base+q)%4);
+        int r = ((panel+offset)&3) | ((panel^offset)&4);
+        auto m = Metrics::forRotation(q);
+        int x = (rawX-200)*(offset&1 ? 479 : 319)/3700;
+        int y = (rawY-200)*(offset&1 ? 319 : 479)/3700;
+        if (r&1) std::swap(x, y);
+        if (r&2) x = m.width-1-x;
+        if (0x96 & (1<<r)) y = m.height-1-y;
+        if (q) {
+          EXPECT_EQ(x, expectedX);
+          EXPECT_EQ(y, expectedY);
+        }
+        bool mirrored = (base^offset)&4;
+        expectedX = mirrored ? m.height-1-y : y;
+        expectedY = mirrored ? x : m.width-1-x;
+      }
+    }
+  }
 }
 
 int main(int argc, char** argv) {
