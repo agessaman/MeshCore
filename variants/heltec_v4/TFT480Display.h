@@ -18,6 +18,7 @@ public:
     // RadioLib uses the default SPIClass (HSPI = SPI3 on Arduino ESP32-S3).
     auto b = bus.config();
     b.spi_host = SPI2_HOST;
+    b.dma_channel = SPI_DMA_CH_AUTO;
     b.spi_3wire = false;
     b.freq_write = TFT480_SPI_FREQ;
     b.pin_sclk = PIN_TFT480_SCLK;
@@ -66,6 +67,15 @@ class TFT480Display : public LGFXDisplay {
 public:
   tft480::SpriteCanvas canvas;
   bool dashboard = false;
+  bool running = false;
+  int pendingRotation = -1;
+  bool messageStarted = false;
+  ColorVal messageBg = 0;
+  void beginMessage() {
+    if (messageStarted) return;
+    messageStarted = true;
+    LGFXDisplay::startFrame(messageBg);
+  }
 
   explicit TFT480Display(TFT480Device& device) : LGFXDisplay(480, 320, device) {}
 
@@ -77,6 +87,7 @@ public:
       Serial.println("TFT480: panel initialization failed");
       return false;
     }
+    display->setColorDepth(16);
     setFlipped(false);
     buffer.setPsram(true);
     buffer.setColorDepth(16);
@@ -93,13 +104,20 @@ public:
   }
 
   // The shared observer renders boot, setup and power messages at 3x.
-  // Home uses native pixels and drains the sprite from pollInput().
+  // Home uses native pixels. Clear the smaller sprite only for messages.
   void startFrame(ColorVal bg = UIColor::window_bkg) override {
     dashboard = false;
-    LGFXDisplay::startFrame(bg);
+    messageBg = bg;
+    messageStarted = false;
+    if (!running) beginMessage();
+  }
+  void setColor(ColorVal color) override {
+    beginMessage();
+    LGFXDisplay::setColor(color);
   }
   // Center the shared 64-row layouts in the 106-row boot sprite.
   void setCursor(int x, int y) override {
+    beginMessage();
     LGFXDisplay::setCursor(x == 0 ? 4 : x, y + 20);
   }
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override {
@@ -107,11 +125,21 @@ public:
   }
   void endFrame() override {
     if (!dashboard) {
-      canvas.invalidate();
-      LGFXDisplay::endFrame();
+      if (running) canvas.showMessage(buffer);
+      else LGFXDisplay::endFrame();  // before the mesh loop starts
     }
   }
-  void flush() { if (_isOn) canvas.flush(*display); }
+  bool releaseBus() {
+    if (!canvas.finish(*display)) return false;
+    if (pendingRotation >= 0) {
+      display->setRotation(pendingRotation);
+      pendingRotation = -1;
+    }
+    return true;
+  }
+  void service(uint32_t started) {
+    if (_isOn && pendingRotation < 0) canvas.service(*display, started);
+  }
   void dim(bool low) {
     uint8_t value = low ? 40 : 200;
     if (display->getBrightness() != value) display->setBrightness(value);
@@ -133,13 +161,15 @@ public:
 
   void setFlipped(bool flipped) override {
     canvas.invalidate();
-    display->setRotation(TFT480_ROTATION ^ (flipped ? 2 : 0));
+    pendingRotation = TFT480_ROTATION ^ (flipped ? 2 : 0);
+    releaseBus();
   }
   void turnOn() override {
     _isOn = true;
     display->setBrightness(200);
   }
   void turnOff() override {
+    canvas.invalidate();
     _isOn = false;
     display->setBrightness(0);
   }

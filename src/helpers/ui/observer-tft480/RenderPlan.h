@@ -46,11 +46,32 @@ public:
   }
   int regions() const { return count; }
   Rect region(int i) const { return dirty[i]; }
+  // Split only on scanline boundaries. The staging buffer must fit one row.
+  Rect tile(int i, int row, int pixels) const {
+    Rect r = region(i);
+    int h = pixels/r.w;
+    if (h > r.h-row) h = r.h-row;
+    return {r.x, r.y+row, r.w, h};
+  }
   bool valid() const { return !overflow; }
   bool pending() const { return next < used; }
 
   void box(int x, int y, int w, int h, Color col, int radius) override {
-    add(Box, x, y, w, h, col, radius);
+    // Split large PSRAM fills so replay can yield even during a tab change.
+    // For rounded frames, draw the end caps before filling the middle.
+    if (w*h <= 8192) {
+      add(Box, x, y, w, h, col, radius);
+      return;
+    }
+    if (radius) {
+      int cap = 2*radius+1;
+      add(Box, x, y, w, cap, col, radius);
+      add(Box, x, y+h-cap, w, cap, col, radius);
+      y += radius;
+      h -= 2*radius;
+    }
+    int step = 8192/w;
+    for (int i = 0; i < h; i += step) add(Box, x, y+i, w, h-i < step ? h-i : step, col);
   }
   void dot(int x, int y, int r, Color col) override { add(Dot, x, y, r, 0, col); }
   void line(int x, int y, int x2, int y2, Color col) override { add(Line, x, y, x2, y2, col); }

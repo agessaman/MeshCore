@@ -10,11 +10,29 @@ void UITask::received(const void* key, uint8_t type, uint8_t hops, int8_t snr, i
   packets.push({key, localBase + seconds, localBase != 0, type, hops, snr, rssi, tft480::Action::Received});
 }
 
+void UITask::onBegin() { display.running = true; }
+
+void UITask::loop() {
+  uint32_t started = micros();
+  display.releaseBus();
+  ObserverUITask::loop();
+  display.service(started);
+#ifdef TFT480_UI_DEBUG
+  display.canvas.report(micros()-started);
+#endif
+}
+
 void UITask::renderHome() {
   display.dashboard = true;
-  tft480::frame(display.canvas, controls);
+  if (display.canvas.busy()) {
+    retry = true;
+    return;
+  }
+  retry = false;
+  auto& canvas = display.canvas.start(controls.tab);
+  tft480::frame(canvas, controls);
   if (controls.tab < 2) {
-    tft480::graph(display.canvas, controls, history, esp_timer_get_time()/1000000, _node_prefs->node_name);
+    tft480::graph(canvas, controls, history, esp_timer_get_time()/1000000, _node_prefs->node_name);
   }
   if (controls.tab == 2) {
     if (!controls.hold) {
@@ -22,13 +40,12 @@ void UITask::renderHome() {
       packets.dirty = false;
     }
     lastWire = millis();
-    tft480::wire(display.canvas, visible);
+    tft480::wire(canvas, visible);
   }
-  if (controls.tab == 3) drawStatus();
-  display.canvas.queue();
+  if (controls.tab == 3) drawStatus(canvas);
 }
 
-void UITask::drawStatus() {
+void UITask::drawStatus(tft480::Canvas& canvas) {
   tft480::Status s;
   s.fault = radio_driver.hasReceiveFault() || (dispatcher->getErrFlags() &
             (ERR_EVENT_CAD_TIMEOUT | ERR_EVENT_STARTRX_TIMEOUT | ERR_EVENT_RADIO_WATCHDOG));
@@ -55,7 +72,7 @@ void UITask::drawStatus() {
   s.neighbors = neighborCount();
   s.version = version;
   s.seconds = esp_timer_get_time()/1000000;
-  tft480::status(display.canvas, s);
+  tft480::status(canvas, s);
 }
 
 void UITask::onButtonClick() {
@@ -65,7 +82,7 @@ void UITask::onButtonClick() {
 }
 
 void UITask::pollInput(unsigned long now) {
-  display.flush();
+  if (retry && display.dashboard && !display.canvas.busy()) invalidateFrame();
   if (dispatcher && (!history.size() || now - lastSample >= 15000)) {
     lastSample = now;
     uint32_t epoch = rtc_clock.getCurrentTime();
@@ -81,7 +98,7 @@ void UITask::pollInput(unsigned long now) {
   }
   if (display.isOn() && display.dashboard && controls.tab == 2 && !controls.hold &&
       packets.dirty && now - lastWire >= 500 && !display.canvas.busy()) invalidateFrame();
-  if (now - lastPoll < 30) return;
+  if (now - lastPoll < 30 || !display.releaseBus()) return;
   lastPoll = now;
   int x = 0, y = 0;
   if (taps.update(now, display.sample(x, y))) {

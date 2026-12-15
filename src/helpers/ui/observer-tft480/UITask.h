@@ -19,7 +19,9 @@ class UITask : public ObserverUITask {
   uint32_t localBase = 0;
   const char* version = "";
   int (*neighborCount)() = nullptr;
-  void drawStatus();
+  bool retry = false;
+  void onBegin() override;
+  void drawStatus(tft480::Canvas& canvas);
 
   void renderHome() override;
   void pollInput(unsigned long now) override;
@@ -29,6 +31,7 @@ class UITask : public ObserverUITask {
   }
 
 public:
+  void loop() override;
   void attach(mesh::Dispatcher* source, const char* firmware, int (*count)()) {
     dispatcher = source;
     version = firmware;

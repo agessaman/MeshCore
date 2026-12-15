@@ -238,6 +238,48 @@ TEST(TFT480, FullHistoryFitsAndPlotCanChangeAlone) {
   EXPECT_LT(r.w, plan.metrics.width);
 }
 
+TEST(TFT480, RowChangesAndTileCoverage) {
+  for (auto metrics : {Metrics::wide(), Metrics::compact()}) {
+    RenderPlan plan;
+    plan.metrics = metrics;
+    Controls controls;
+    controls.tab = 2;
+    WireLog log;
+    int key = 0;
+    log.push({&key, 5, false, 4, 3, -14, -101, Action::Received});
+    auto draw = [&] {
+      plan.start(controls.tab);
+      frame(plan, controls);
+      wire(plan, log);
+      ASSERT_TRUE(plan.valid());
+    };
+    draw();
+    EXPECT_EQ(plan.region(0).w, metrics.width);
+    draw();
+    EXPECT_FALSE(plan.pending());
+    log.resolve(&key, Action::Forward);
+    draw();
+    ASSERT_EQ(plan.regions(), 1);
+    auto bounds = plan.region(0);
+    EXPECT_EQ(bounds.y, metrics.wireTop());
+    EXPECT_EQ(bounds.h, metrics.wireRow());
+    int row = 0;
+    while (row < bounds.h) {
+      Rect tile = plan.tile(0, row, 1280);
+      ASSERT_GT(tile.h, 0);
+      EXPECT_EQ(tile.y, bounds.y+row);
+      EXPECT_EQ(tile.x, bounds.x);
+      EXPECT_EQ(tile.w, bounds.w);
+      EXPECT_LE(tile.w*tile.h, 1280);
+      row += tile.h;
+    }
+    EXPECT_EQ(row, bounds.h);
+    controls.tab = 3;
+    plan.start(controls.tab);
+    EXPECT_TRUE(plan.chrome);
+  }
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
