@@ -42,7 +42,7 @@ inline void status(Canvas& c, const Status& s) {
     c.field(right-cells*8, y, cells, white, s.wifi ? buf : "", true);
   }
   y += m.row + (small ? 1 : 5);
-  if (c.chrome) c.box(left, y-1, m.bodyWidth(), 1, violet);
+  if (c.chrome) c.box(left, y-1, m.bodyWidth(), 1, divider);
   int first = y;
   int name = data+(small ? 0 : 12), state = right-(small ? 152 : 194);
   int slot = 0;
@@ -60,7 +60,7 @@ inline void status(Canvas& c, const Status& s) {
     c.field(right-cells*8, y, cells, muted, b ? buf : "", true);
   }
   y = first+6*m.row+(small ? 1 : 6);
-  if (c.chrome) c.box(left, y-1, m.bodyWidth(), 1, violet);
+  if (c.chrome) c.box(left, y-1, m.bodyWidth(), 1, divider);
   if (c.chrome) c.text(left, y, muted, "NTP");
   c.field(left+32, y, 4, s.synced ? green : salmon, s.synced ? "SYNC" : "WAIT");
   snprintf(buf, sizeof(buf), small ? "HEAP %luK PSRAM %luK N %d" : "HEAP %luK  PSRAM %luK  NEIGHBORS %d",

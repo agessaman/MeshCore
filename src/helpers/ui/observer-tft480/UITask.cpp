@@ -77,7 +77,8 @@ void UITask::drawStatus(tft480::Canvas& canvas) {
 }
 
 void UITask::onButtonClick() {
-  if (display.isOn() && display.dashboard) controls.cycle();
+  if (!display.isOn()) controls.show(tft480::Controls::Bright, millis());
+  else if (display.dashboard) controls.cycle();
   ObserverUITask::onButtonClick();
   invalidateFrame();
 }
@@ -102,14 +103,26 @@ void UITask::pollInput(unsigned long now) {
   if (now - lastPoll < 30 || !display.releaseBus()) return;
   lastPoll = now;
   int x = 0, y = 0;
-  if (taps.update(now, display.sample(x, y))) {
+  using Controls = tft480::Controls;
+  bool down = display.sample(x, y);
+  if (taps.update(now, down)) {
     extendAutoOff();
     if (!display.isOn() || display.dashboard) {
-      auto result = controls.tap(x, y, display.isOn(), display.canvas.metrics);
+      auto result = controls.tap(x, y, display.isOn(), display.canvas.metrics, now);
       if (result == tft480::Controls::Wake) wakeDisplay();
-      if (result == tft480::Controls::Sleep) display.turnOff();
+
       if (result != tft480::Controls::Ignore) invalidateFrame();
     }
+  }
+  if (display.isOn() && display.dashboard &&
+      controls.held(now, down, x, y, display.canvas.metrics)) {
+    extendAutoOff();
+    invalidateFrame();
+  }
+  if (controls.hint && now-controls.hintAt >= 900) {
+    if (controls.hint == Controls::Sleep) display.turnOff();
+    controls.hint = Controls::None;
+    invalidateFrame();
   }
   if (display.isOn()) {
     unsigned long timeout = displayTimeoutMillis();

@@ -13,7 +13,7 @@ struct Bounds : Canvas {
 
   std::vector<Rect> buttons, keys;
   void box(int x, int y, int w, int h, Color, int radius) override {
-    if (radius == 4 && y == 2*metrics.inset()) buttons.push_back({x,y,w,h});
+    if (radius == 4 && y == metrics.action().y) buttons.push_back({x,y,w,h});
     if (radius == 3 && y > metrics.keyTop()) keys.push_back({x,y,w,h});
     EXPECT_GE(x, 0);
     EXPECT_GE(y, 0);
@@ -26,17 +26,6 @@ struct Bounds : Canvas {
   void line(int x, int y, int x2, int y2, Color col) override {
     dot(x,y,0,col);
     dot(x2,y2,0,col);
-  }
-  void title(int x, int baseline, const char* value, bool small) override {
-    // Advances and capital bounds from LovyanGFX FreeSansBold 9/12 pt.
-    int width = 0;
-    if (!strcmp(value, "TRAFFIC")) width = small ? 79 : 103;
-    if (!strcmp(value, "AIRTIME")) width = small ? 78 : 100;
-    if (!strcmp(value, "STATUS")) width = small ? 74 : 97;
-    if (!strcmp(value, "WIRE") && small) width = 48;
-    if (!strcmp(value, "WIRE MONITOR") && !small) width = 186;
-    EXPECT_GT(width, 0);
-    labels.push_back({x, baseline-(small ? 12 : 17), width, small ? 13 : 18, value});
   }
   void text(int x, int y, Color, const char* value, int scale) override {
     int w = strlen(value)*8*scale, h = 16*scale;
@@ -55,19 +44,28 @@ TEST(TFT480, TouchAndButton) {
   Controls s;
   EXPECT_EQ(s.tap(400, 270, false), Controls::Wake);
   EXPECT_EQ(s.tab, 0);
-  s.tap(245, 10, true);
+  s.tap(400, 10, true);
   EXPECT_EQ(s.minutes, 60);
   s.tap(250, 270, true);
   EXPECT_EQ(s.tab, 2);
-  s.tap(284, 30, true);
+  s.tap(400, 30, true);
   EXPECT_TRUE(s.hold);
   s.cycle();
-  EXPECT_EQ(s.tap(245, 10, true), Controls::Ignore);
+  EXPECT_EQ(s.tap(400, 10, true), Controls::Ignore);
   s.cycle();
   EXPECT_EQ(s.tab, 0);
-  s.tap(375, 24, true);
+  auto m = Metrics::wide();
+  s.tap(40, 280, true, m, 100);
+  EXPECT_FALSE(s.held(899, true, 40, 280, m));
+  EXPECT_TRUE(s.held(900, true, 40, 280, m));
   EXPECT_TRUE(s.dim);
-  EXPECT_EQ(s.tap(420, 24, true), Controls::Sleep);
+  EXPECT_FALSE(s.held(1800, true, 40, 280, m));
+  s.tap(40, 280, true, m, 2000);
+  EXPECT_TRUE(s.held(2800, true, 40, 280, m));
+  EXPECT_EQ(s.hint, Controls::Sleep);
+  EXPECT_EQ(s.tap(400, 270, false), Controls::Wake);
+  EXPECT_FALSE(s.dim);
+  EXPECT_FALSE(s.held(3800, true, 400, 270, m));
   EXPECT_EQ(s.tap(-1, 281, true), Controls::Ignore);
 }
 
@@ -84,11 +82,21 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       frame(c, s);
       auto title = c.labels.front();
       EXPECT_NEAR(title.y + title.h/2.0, m.header/2, 1);
-      ASSERT_EQ(c.buttons.size()+5, c.labels.size());
-      EXPECT_LE(title.x+title.w, c.buttons.front().x-4);
+      size_t letters = tab == 2 ? 12 : tab == 3 ? 6 : 7;
+      ASSERT_EQ(c.buttons.size()+letters+4, c.labels.size());
+      for (size_t i = 0; i < letters; ++i) {
+        EXPECT_EQ(c.labels[i].x, int(m.margin+10*i));
+        EXPECT_EQ(c.labels[i].h, 16);
+        EXPECT_EQ(c.labels[i].y, title.y);
+      }
+      if (!c.buttons.empty()) EXPECT_LE(c.labels[letters-1].x+8, c.buttons.front().x-6);
       for (size_t i = 0; i < c.buttons.size(); ++i) {
         auto r = c.buttons[i];
-        auto l = c.labels[i+1];
+        auto l = c.labels[i+letters];
+        EXPECT_EQ(r.h, m.small() ? 30 : 40);
+        EXPECT_TRUE(Metrics::hit(r, r.x-6, r.y-6));
+        EXPECT_TRUE(Metrics::hit(r, r.x+r.w+5, r.y+r.h+5));
+        if (i) EXPECT_GE(r.x, c.buttons[i-1].x+c.buttons[i-1].w+12);
         int pad = m.small() ? 3 : 4;
         EXPECT_GE(l.x-r.x, pad) << l.value;
         EXPECT_GE(r.x+r.w-l.x-l.w, pad) << l.value;
@@ -103,7 +111,7 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
         auto r = c.keys[i];
         auto l = c.labels[c.labels.size()-4+i];
         EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/4.0, 1);
-        EXPECT_NEAR(l.y+7*m.titleScale, r.y+r.h/2.0, 1);
+        EXPECT_NEAR(l.y+7*m.dataScale, r.y+r.h/2.0, 1);
         EXPECT_GE(l.y, r.y);
         EXPECT_LE(l.y+l.h, r.y+r.h);
         EXPECT_GE(l.x, r.x+4);
@@ -116,18 +124,18 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
 TEST(TFT480, SelectorAndWireFilterCycle) {
   for (auto m : {Metrics::compact(), Metrics::wide()}) {
     Controls s;
-    s.tap(m.selectorX(0)+10, 12, true, m);
+    s.tap(m.selector().x+10, 12, true, m);
     EXPECT_TRUE(s.mix);
-    s.tap(m.actionX(0)+10, 12, true, m);
+    s.tap(m.action().x+10, 12, true, m);
     EXPECT_EQ(s.minutes, 60);
-    s.tap(m.selectorX(0)+10, 12, true, m);
+    s.tap(m.selector().x+10, 12, true, m);
     EXPECT_FALSE(s.mix);
     s.tab = 2;
     s.hold = true;
     WireLog log;
     for (int type : {0, 4, 1, 7}) log.push({nullptr, 0, true, uint8_t(type), 1, 0, -90, Action::Received});
     for (int j = 0; j <= All; ++j) {
-      s.tap(m.selectorX(2)+10, 12, true, m);
+      s.tap(m.selector().x+10, 12, true, m);
       EXPECT_EQ(s.filter, Bucket(j));
       EXPECT_TRUE(s.hold);
       Bounds c;
@@ -349,6 +357,7 @@ TEST(TFT480, ContentSignaturesExcludeUnchangedChromeAndLabels) {
   controls.tab = 3;
   Status s;
   s.slots[1].name = "broker.local";
+  s.slots[1].state = "UP";
   auto draw = [&] {
     plan.start(controls.tab);
     frame(plan, controls);
@@ -368,7 +377,7 @@ TEST(TFT480, ContentSignaturesExcludeUnchangedChromeAndLabels) {
   while (plan.pending()) plan.replayOne(c);
   ASSERT_EQ(c.labels.size(), 1u);
   EXPECT_EQ(c.labels.front().value, "PUB 42");
-  controls.dim = true;
+  controls.show(Controls::Dim, 10);
   draw();
   ASSERT_EQ(plan.regions(), 1);
   EXPECT_LT(plan.region(0).y, plan.metrics.header);

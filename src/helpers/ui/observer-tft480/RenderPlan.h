@@ -6,7 +6,7 @@ namespace tft480 {
 // One pending frame, owned by the mesh loop. Copy transient strings now,
 // then play the drawing operations over as many loop passes as necessary.
 class RenderPlan : public Canvas {
-  enum Kind : uint8_t { Box, Line, Dot, Text, Title, Trace };
+  enum Kind : uint8_t { Box, Line, Dot, Text, Trace };
   struct Op {
     Kind kind;
     uint8_t arg;
@@ -78,17 +78,11 @@ public:
   void trace(int x, int y, int x2, int y2, Color col, int dash) override {
     add(Trace, x, y, x2, y2, col, dash);
   }
-  void title(int x, int baseline, const char* value, bool small) override {
-    storeText(Title, x, baseline, white, value, small);
-  }
   void text(int x, int y, Color col, const char* value, int scale) override {
-    storeText(Text, x, y, col, value, scale);
-  }
-  void storeText(Kind kind, int x, int y, Color col, const char* value, int scale) {
     size_t bytes = strlen(value)+1;
     if (written+bytes > sizeof(strings)) { overflow = true; return; }
     memcpy(strings+written, value, bytes);
-    add(kind, x, y, written, 0, col, scale);
+    add(Text, x, y, written, 0, col, scale);
     written += bytes;
   }
   void replayOne(Canvas& out) {
@@ -98,7 +92,6 @@ public:
       case Dot: out.dot(op.x, op.y, op.a, op.color); break;
       case Line: out.line(op.x, op.y, op.a, op.b, op.color); break;
       case Trace: out.trace(op.x, op.y, op.a, op.b, op.color, op.arg); break;
-      case Title: out.title(op.x, op.y, strings+op.a, op.arg); break;
       case Text: out.text(op.x, op.y, op.color, strings+op.a, op.arg); break;
     }
   }

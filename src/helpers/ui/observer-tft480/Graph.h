@@ -135,15 +135,15 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     else {
       for (int j = 0; j < (air ? 2 : 3); ++j) {
         int x = m.margin + j*m.bodyWidth()/(air ? 2 : 3);
-        c.text(x, m.legend()+7*(m.titleScale-1), colors[j], names[j]);
+        c.text(x, m.legend()+7*(m.dataScale-1), colors[j], names[j]);
         if (n <= 0) strcpy(buf, "--");
         else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txPermille : current.rxPermille)/10.0);
         else snprintf(buf, sizeof(buf), "%lu", (unsigned long)(j == 0 ? current.rx : j == 1 ? current.fwd : current.drop));
-        c.field(x + (m.small() ? 36 : 46), m.legend(), air ? 7 : 6, white, buf, false, m.titleScale, false);
+        c.field(x + (m.small() ? 36 : 46), m.legend(), air ? 7 : 6, white, buf, false, m.dataScale, false);
       }
     }
   }
-  if (c.chrome) c.box(m.margin, m.footer()-m.inset(), m.bodyWidth(), 1, violet);
+  if (c.chrome) c.box(m.margin, m.footer()-m.inset(), m.bodyWidth(), 1, divider);
   if (air) {
     c.field(m.margin, m.footer(), m.bodyWidth()/8-21, white, node);
     if (c.chrome) c.text(m.width-m.margin-19*8, m.footer(), muted, "REPEATER / OBSERVER");

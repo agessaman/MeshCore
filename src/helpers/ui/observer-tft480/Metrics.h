@@ -6,18 +6,26 @@ struct Rect { int x, y, w, h; };
 // Landscape profiles use the same 8x16 cell. Reflow columns and reduce
 // decoration on the smaller display so text stays at native resolution.
 struct Metrics {
-  int width, height, margin, header, keys, row, titleScale;
-  static Metrics wide() { return {480, 320, 16, 46, 64, 18, 2}; }
-  static Metrics compact() { return {320, 240, 8, 32, 40, 16, 1}; }
-  bool small() const { return titleScale == 1; }
+  int width, height, margin, header, keys, row, dataScale;
+  static Metrics wide() { return {480, 320, 16, 56, 64, 18, 2}; }
+  static Metrics compact() { return {320, 240, 8, 42, 40, 16, 1}; }
+  bool small() const { return dataScale == 1; }
   int bodyWidth() const { return width - 2*margin; }
   int keyTop() const { return height - keys; }
   int keyWidth() const { return width/4; }
   int inset() const { return margin/4; }
-  int selectorX(int tab) const { return small() ? 96 : tab == 2 ? 212 : 156; }
-  int actionX(int tab) const { return small() ? 152 : tab == 2 ? 274 : 240; }
-  int sleepX() const { return width - (small() ? 60 : 72); }
-  int dimX() const { return sleepX() - (small() ? 52 : 70); }
+  Rect action() const {
+    int w = small() ? 76 : 100;
+    return {width-margin-w, small() ? 6 : 8, w, small() ? 30 : 40};
+  }
+  Rect selector() const {
+    Rect r = action();
+    r.x -= r.w+12;
+    return r;
+  }
+  static bool hit(Rect r, int x, int y) {
+    return x >= r.x-6 && x < r.x+r.w+6 && y >= r.y-6 && y < r.y+r.h+6;
+  }
   int wireTop() const { return header + (small() ? 18 : 31); }
   int wireRow() const { return (keyTop()-wireTop()-2*inset())/7; }
   int footer() const { return keyTop() - (small() ? 22 : 29); }
