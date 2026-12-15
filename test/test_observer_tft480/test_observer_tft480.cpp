@@ -328,7 +328,7 @@ TEST(TFT480, PayloadBucketsAndMixAcrossRingWrap) {
   EXPECT_EQ(hour.counts[TextMessage], 0u);
   EXPECT_EQ(h.mix(0, 80).counts[Ack], 80u);
   EXPECT_EQ(h.mix(78, 4).counts[Request], 2u);
-  EXPECT_EQ(h.mix(239, 4).total, 2u);
+  EXPECT_EQ(h.mix(239, 4).total, 8u);
   h.sample(270*15000, t);
   EXPECT_EQ(h.mix(0, 240).total, 0u);
 }
@@ -347,7 +347,7 @@ TEST(TFT480, RollingWindowsAcrossMillisWrap) {
     t.txMs += 150;
     now += 15000;
   }
-  EXPECT_EQ(h.size(), 241);
+  EXPECT_EQ(h.size(), 244);
   EXPECT_EQ(h.window(0, 240).rx, 960u);
   auto minute = h.window(0, 4);
   EXPECT_EQ(minute.rx, 16u);
@@ -491,7 +491,7 @@ TEST(TFT480, FullHistoryFitsAndPlotCanChangeAlone) {
     graph(plan, s, h, 60, "Node");
     ASSERT_TRUE(plan.valid());
   };
-  for (int i = 0; i <= 240; ++i) {
+  for (int i = 0; i <= 243; ++i) {
     if (i == 100 || i == 200) t.rx += 10;
     h.sample(i*15000, t);
   }
@@ -500,7 +500,7 @@ TEST(TFT480, FullHistoryFitsAndPlotCanChangeAlone) {
   while (plan.pending()) plan.replayOne(c);
   draw();
   EXPECT_FALSE(plan.pending());
-  h.sample(241*15000, t);
+  h.sample(244*15000, t);
   draw();
   ASSERT_EQ(plan.regions(), 1);
   auto r = plan.region(0);
@@ -603,7 +603,7 @@ TEST(TFT480, OutageUnits) {
 TEST(TFT480, PortraitFullHistoryWithHintFitsRenderPlan) {
   History h;
   Totals t;
-  for (int i = 0; i <= 240; ++i) {
+  for (int i = 0; i <= 243; ++i) {
     t.rx += 10;
     t.fwd += 3;
     t.drop += 2;
@@ -703,7 +703,7 @@ TEST(TFT480, CalibratedTouchCornersAcrossQuarterTurns) {
 TEST(TFT480, CadenceAndTouchInspection) {
   History h;
   Totals t;
-  for (int i = 0; i <= 240; ++i) {
+  for (int i = 0; i <= 243; ++i) {
     t.rx += i%5;
     h.sample(i*15000, t);
   }
@@ -720,16 +720,19 @@ TEST(TFT480, CadenceAndTouchInspection) {
     Plot detail(m, s, h);
     EXPECT_EQ(detail.count, 4*minutes);
     EXPECT_EQ(detail.peak, rate.peak);
+    int unreachable = 0;
     for (int i = 0; i < detail.count; ++i) {
       int x = (detail.x16(i)+8)/16;
       int snapped = detail.index(x);
       if (m.small() && m.vertical() && minutes == 60) {
+        if (snapped != i) ++unreachable;
         // Adjacent quarter-minute samples can share one physical pixel.
         EXPECT_EQ((detail.x16(snapped)+8)/16, x);
       } else {
         EXPECT_EQ(snapped, i);
       }
     }
+    EXPECT_EQ(unreachable, m.small() && m.vertical() && minutes == 60 ? 27 : 0);
     EXPECT_EQ(s.tap(0, m.top(), true, m), Controls::Update);
     EXPECT_EQ(s.inspectX, m.left());
     EXPECT_TRUE(s.drag(true, m.width, m));
@@ -754,6 +757,25 @@ TEST(TFT480, CadenceAndTouchInspection) {
     EXPECT_TRUE(s.mix);
     EXPECT_EQ(Plot(m, s, h).stride, 4);
     EXPECT_EQ(s.tap(m.margin, m.top(), true, m), Controls::Ignore);
+  }
+}
+
+TEST(TFT480, ConstantRateHasNoRampAtOldestDetailPoint) {
+  Controls s;
+  s.minutes = 60;
+  s.detail = true;
+  History h;
+  Totals t;
+  auto m = Metrics::wide();
+  for (int i = 0; i <= 260; ++i) {
+    t.rx += 5;
+    h.sample(i*15000, t);
+    if (i < 4) continue;
+    Plot p(m, s, h);
+    ASSERT_EQ(p.count, std::min(i-3, 240));
+    auto oldest = h.window(p.count-1, 4);
+    EXPECT_EQ(oldest.elapsedMs, 60000u);
+    EXPECT_EQ(oldest.rx, 20u);
   }
 }
 
@@ -797,7 +819,7 @@ TEST(TFT480, TrafficHourAndDenseMixRespectBudget) {
     History h;
     Totals t;
     h.sample(0, t);
-    for (int i = 1; i <= 240; ++i) {
+    for (int i = 1; i <= 243; ++i) {
       for (int type : {4, 5, 2, 3, 8, 0, 9}) h.received(type);
       for (int j = 0; j < 50; ++j) h.received(6);
       t.rx += 57;
@@ -956,7 +978,7 @@ TEST(TFT480, InspectRestoresPlotWithoutReplayingTraces) {
   History h;
   Totals t;
   h.sample(0, t);
-  for (int i = 1; i <= 240; ++i) {
+  for (int i = 1; i <= 243; ++i) {
     t.rx += (i/5)%12;
     t.fwd += (i/16)%3;
     t.drop += (i/8)%2;

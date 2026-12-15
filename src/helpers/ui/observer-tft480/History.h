@@ -14,7 +14,8 @@ struct Window {
 // Sample cumulative counters even while asleep. Subtracting endpoints gives
 // rolling one-minute rates and hour totals without resetting shared stats.
 class History {
-  static constexpr int capacity = 241;
+  // 240 detail endpoints plus the four intervals behind the oldest one.
+  static constexpr int capacity = 244;
   struct Sample {
     uint32_t time;
     Totals totals;

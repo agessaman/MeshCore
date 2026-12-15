@@ -55,6 +55,9 @@ struct Plot {
         peak(air ? 10 : 5), signature(DisplayFrameSignature::INITIAL) {
     mixIn(capacity);
     mixIn(mix);
+    // During warm-up show the latest partial reading alone. Once a
+    // rolling minute exists, never join short windows to full ones.
+    if (!mix && samples > 0) samples = samples > 4 ? samples-3 : 1;
     if (samples > capacity*stride) samples = capacity*stride;
     count = (samples+stride-1)/stride;
     mixIn(count);
