@@ -140,6 +140,62 @@ TEST(TFT480, SelectorAndWireFilterCycle) {
   }
 }
 
+TEST(TFT480, MixLegendAndPartialRedraw) {
+  for (auto m : {Metrics::compact(), Metrics::wide()}) {
+    History h;
+    Totals t;
+    h.sample(0, t);
+    for (int i = 1; i <= 240; ++i) {
+      for (int type : {0, 2, 3, 4, 5, 6, 8, 9}) h.received(type);
+      t.rx += 8;
+      h.sample(i*15000, t);
+    }
+    Controls s;
+    s.mix = true;
+    s.minutes = 60;
+    RenderPlan plan;
+    plan.metrics = m;
+    auto draw = [&] {
+      plan.start(s.tab);
+      frame(plan, s);
+      graph(plan, s, h, 60, "");
+      ASSERT_TRUE(plan.valid());
+    };
+    draw();
+    Bounds c;
+    c.metrics = m;
+    while (plan.pending()) plan.replayOne(c);
+    int entries = 0;
+    for (auto& l : c.labels) {
+      if (l.y < m.mixLegend() || l.y >= m.footer()) continue;
+      EXPECT_LE(l.x+l.w, m.width-m.margin);
+      EXPECT_LE(l.y+l.h, m.footer()-m.inset());
+      unsigned count = 0, share = 0;
+      ASSERT_EQ(sscanf(l.value.c_str(), "%*3s %u %u%%", &count, &share), 2);
+      EXPECT_EQ(count, 240u);
+      EXPECT_EQ(share, 13u);
+      ++entries;
+    }
+    EXPECT_EQ(entries, All);
+    draw();
+    EXPECT_EQ(plan.regions(), 0);
+    for (int i = 0; i < 8; ++i) h.received(4);
+    t.rx += 8;
+    h.sample(241*15000, t);
+    draw();
+    ASSERT_EQ(plan.regions(), 2);
+    EXPECT_EQ(plan.region(0).y, m.plot(true).y);
+    EXPECT_EQ(plan.region(1).y, m.mixLegend()-2);
+    EXPECT_EQ(plan.region(1).y+plan.region(1).h, m.footer()-m.inset());
+    PacketMix large;
+    large.total = large.counts[Group] = 9999;
+    Bounds full;
+    full.metrics = m;
+    mixLegend(full, large);
+    EXPECT_NE(full.labels[Group].value.find("100%"), std::string::npos);
+  }
+}
+
 TEST(TFT480, FrameBounds) {
   Controls s;
   for (; s.tab < 4; ++s.tab) {

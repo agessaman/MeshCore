@@ -7,9 +7,29 @@ inline void uptime(char* buf, size_t size, uint32_t seconds) {
   snprintf(buf, size, "%luh %02lum", (unsigned long)(seconds / 3600), (unsigned long)(seconds / 60 % 60));
 }
 
+constexpr Color mixColors[All] = {green, 0xFEC7, 0x64BF, salmon, 0xC4FF, blue, 0xFB58, muted};
+
+inline void mixLegend(Canvas& c, const PacketMix& window) {
+  const auto& m = c.metrics;
+  int columns = m.small() ? 3 : 4;
+  for (int j = 0; j < All; ++j) {
+    uint32_t count = window.counts[j];
+    unsigned share = window.total ? (100*count + window.total/2)/window.total : 0;
+    char buf[32], number[12];
+    if (count >= 1000000) snprintf(number, sizeof(number), "%luM", (unsigned long)(count/1000000));
+    else if (count >= 10000) snprintf(number, sizeof(number), "%luk", (unsigned long)(count/1000));
+    else snprintf(number, sizeof(number), "%lu", (unsigned long)count);
+    const char* format = m.small() ? (share == 100 ? "%s%4s %3u%%" : "%s %3s %2u%%") : "%s %4s %3u%%";
+    snprintf(buf, sizeof(buf), format, abbreviation(Bucket(j)), number, share);
+    int x = m.margin + (j%columns)*m.bodyWidth()/columns;
+    c.text(x, m.mixLegend() + (j/columns)*m.row, mixColors[j], buf);
+  }
+}
+
 inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t seconds,
                   const char* node) {
   const bool air = s.tab == 1;
+  const bool mix = !air && s.mix;
   const int points = s.minutes*4;
   int n = history.size()-1;
   if (n > points) n = points;
@@ -17,8 +37,21 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   const char* names[] = {"RX", air ? "TX" : "FWD", "DROP"};
   uint32_t peak = air ? 10 : 5;
   char buf[64];
-  uint32_t signature = points;
-  for (int i = 0; i < n; ++i) {
+  uint32_t signature = points*2 + mix;
+  PacketMix window;
+  // Four samples per disjoint minute keeps even the densest hour at
+  // 60 x 8 fills and leaves the vertical scale in packets per minute.
+  for (int i = 0; i < n; i += mix ? 4 : 1) {
+    if (mix) {
+      auto bar = history.mix(i, 4);
+      if (bar.total > peak) peak = bar.total;
+      window.total += bar.total;
+      for (int j = 0; j < All; ++j) {
+        window.counts[j] += bar.counts[j];
+        signature = (signature ^ bar.counts[j]) * 16777619u;
+      }
+      continue;
+    }
     Window v = history.window(i, 4);
     signature = (signature ^ (air ? v.rxPermille : v.rx)) * 16777619u;
     signature = (signature ^ (air ? v.txPermille : v.fwd)) * 16777619u;
@@ -33,7 +66,7 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     }
   }
   const auto& m = c.metrics;
-  const Rect plot = m.plot();
+  const Rect plot = m.plot(mix);
   const int left = plot.x+2, right = plot.x+plot.w-7;
   const int top = plot.y+6, bottom = plot.y+plot.h-6;
   if (air) snprintf(buf, sizeof(buf), "0 - %.1f%%", peak/10.0);
@@ -49,33 +82,66 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     }
     for (int y = top-3; y <= bottom; y += 8) c.box(right, y, 1, 4, muted);
     if (n <= 0) c.text(m.width/2-92, (top+bottom)/2-8, muted, "COLLECTING FIRST SAMPLE");
-    int last[3] = {}, prevX = 0;
-    for (int i = n-1; i >= 0; --i) {
-      Window v = history.window(i, 4);
-      uint32_t values[] = {air ? v.rxPermille : v.rx, air ? v.txPermille : v.fwd, v.drop};
-      int x = right - i*(right-left)/points;
-      for (int j = 0; j < (air ? 2 : 3); ++j) {
-        int y = bottom - values[j]*(bottom-top)/peak;
-        if (prevX) c.trace(prevX, last[j], x, y, colors[j], j == 1 ? 5 : j == 2 ? 2 : 0);
-        last[j] = y;
+    if (mix) {
+      for (int i = 0; i < n; i += 4) {
+        auto bar = history.mix(i, 4);
+        int x = right - (i+4)*(right-left)/points;
+        int width = right - i*(right-left)/points - x - 1;
+        uint32_t sum = 0;
+        int y = bottom;
+        for (int j = 0; j < All; ++j) {
+          sum += bar.counts[j];
+          int next = bottom - sum*(bottom-top)/peak;
+          if (next < y) c.box(x, next, width, y-next, mixColors[j]);
+          y = next;
+        }
       }
-      prevX = x;
-    }
-    for (int j = 0; j < (air ? 2 : 3); ++j) {
-      if (n > 0) {
-        c.dot(right, last[j], 5, colors[j]);
-        c.dot(right, last[j], 2, black);
+    } else {
+      int last[3] = {}, prevX = 0;
+      for (int i = n-1; i >= 0; --i) {
+        Window v = history.window(i, 4);
+        uint32_t values[] = {air ? v.rxPermille : v.rx, air ? v.txPermille : v.fwd, v.drop};
+        int x = right - i*(right-left)/points;
+        for (int j = 0; j < (air ? 2 : 3); ++j) {
+          int y = bottom - values[j]*(bottom-top)/peak;
+          if (prevX) c.trace(prevX, last[j], x, y, colors[j], j == 1 ? 5 : j == 2 ? 2 : 0);
+          last[j] = y;
+        }
+        prevX = x;
+      }
+      for (int j = 0; j < (air ? 2 : 3); ++j) {
+        if (n > 0) {
+          c.dot(right, last[j], 5, colors[j]);
+          c.dot(right, last[j], 2, black);
+        }
       }
     }
   }
   Window current = history.window(0, 4);
-  for (int j = 0; j < (air ? 2 : 3); ++j) {
-    int x = m.margin + j*m.bodyWidth()/(air ? 2 : 3);
-    if (c.chrome) c.text(x, m.legend()+8*(m.titleScale-1), colors[j], names[j]);
-    if (n <= 0) strcpy(buf, "--");
-    else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txPermille : current.rxPermille)/10.0);
-    else snprintf(buf, sizeof(buf), "%lu", (unsigned long)(j == 0 ? current.rx : j == 1 ? current.fwd : current.drop));
-    c.field(x + (m.small() ? 36 : 46), m.legend(), air ? 7 : 6, white, buf, false, m.titleScale);
+  uint32_t legendSig = mix ? 1 : n > 0 ? 2 : 0;
+  if (mix) {
+    for (auto count : window.counts) legendSig = (legendSig ^ count) * 16777619u;
+  } else {
+    legendSig = (legendSig ^ (air ? current.rxPermille : current.rx)) * 16777619u;
+    legendSig = (legendSig ^ (air ? current.txPermille : current.fwd)) * 16777619u;
+    if (!air) legendSig = (legendSig ^ current.drop) * 16777619u;
+  }
+  // Include the gap so the two layouts partition exactly the same area.
+  Rect legend = {m.margin, plot.y+plot.h, m.bodyWidth(), 0};
+  legend.h = m.footer()-m.inset()-legend.y;
+  if (c.changed(legend, legendSig)) {
+    if (!c.chrome) c.box(legend.x, legend.y, legend.w, legend.h, black);
+    if (mix) mixLegend(c, window);
+    else {
+      for (int j = 0; j < (air ? 2 : 3); ++j) {
+        int x = m.margin + j*m.bodyWidth()/(air ? 2 : 3);
+        c.text(x, m.legend()+7*(m.titleScale-1), colors[j], names[j]);
+        if (n <= 0) strcpy(buf, "--");
+        else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txPermille : current.rxPermille)/10.0);
+        else snprintf(buf, sizeof(buf), "%lu", (unsigned long)(j == 0 ? current.rx : j == 1 ? current.fwd : current.drop));
+        c.field(x + (m.small() ? 36 : 46), m.legend(), air ? 7 : 6, white, buf, false, m.titleScale, false);
+      }
+    }
   }
   if (c.chrome) c.box(m.margin, m.footer()-m.inset(), m.bodyWidth(), 1, violet);
   if (air) {
