@@ -146,9 +146,13 @@ inline Led statusLed(int tab, Health health, bool blinkOn) {
   return tab == 3 ? Led::Red : Led::Off;
 }
 
+// Number and LED sit as a pair centered on the keycap, as in the reference panel.
+inline int keyCenter(const Metrics& m, int i) { return m.keyWidth()*i + m.keyWidth()/2; }
+inline int keyPairOffset(const Metrics& m) { return m.keyWidth()/6; }
+
 inline void keyLed(Canvas& c, int i, Led light) {
   const auto& m = c.metrics;
-  int x = m.keyWidth()*i + m.keyWidth()*4/5;
+  int x = keyCenter(m, i) + keyPairOffset(m);
   int y = m.keyTop()+m.inset()+(m.keys-3*m.inset())/2;
   int r = m.small() ? 5 : 7;
   // First signature on every tab, so a blink can replay this widget alone.
@@ -180,7 +184,7 @@ inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy,
     c.box(x+6, y+5, w-12, h-pad-10, on ? 0x2105 : bezel, 3);
     char number[] = {char('1'+i), 0};
     int mid = y+(h-pad)/2;
-    c.text(x+6+(w-12)/4-4*m.dataScale, mid-7*m.dataScale, on ? white : muted, number, m.dataScale);
+    c.text(keyCenter(m, i)-keyPairOffset(m)-4*m.dataScale, mid-7*m.dataScale, on ? white : muted, number, m.dataScale);
     if (i != 3) keyLed(c, i, on ? Led::Red : Led::Off);
   }
   keyLed(c, 3, statusLed(s.tab, health, blinkOn));

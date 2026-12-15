@@ -112,7 +112,7 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       for (int i = 0; i < 4; ++i) {
         auto r = c.keys[i];
         auto l = c.labels[i];
-        EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/4.0, 1);
+        EXPECT_NEAR(l.x+l.w/2.0, keyCenter(m, i)-keyPairOffset(m), 1);
         EXPECT_NEAR(l.y+7*m.dataScale, r.y+r.h/2.0, 1);
         EXPECT_GE(l.y, r.y);
         EXPECT_LE(l.y+l.h, r.y+r.h);
