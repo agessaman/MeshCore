@@ -7,22 +7,25 @@ inline void uptime(char* buf, size_t size, uint32_t seconds) {
   snprintf(buf, size, "%luh %02lum", (unsigned long)(seconds / 3600), (unsigned long)(seconds / 60 % 60));
 }
 
-constexpr Color mixColors[All] = {green, 0xFEC7, 0x64BF, salmon, 0xC4FF, blue, 0xFB58, muted};
+constexpr Color mixColors[All] = {green, 0xFEC7, 0x64BF, salmon, 0xE6FF, blue, 0xFB58, muted};
+
+constexpr Bucket stackOrder[All] = {TracePacket, Group, Other, TextMessage, Advert, Request, Ack, Path};
 
 inline void mixLegend(Canvas& c, const PacketMix& window) {
   const auto& m = c.metrics;
   int columns = m.small() ? 3 : 4;
   for (int j = 0; j < All; ++j) {
-    uint32_t count = window.counts[j];
+    Bucket type = stackOrder[j];
+    uint32_t count = window.counts[type];
     unsigned share = window.total ? (100*count + window.total/2)/window.total : 0;
     char buf[32], number[12];
     if (count >= 1000000) snprintf(number, sizeof(number), "%luM", (unsigned long)(count/1000000));
     else if (count >= 10000) snprintf(number, sizeof(number), "%luk", (unsigned long)(count/1000));
     else snprintf(number, sizeof(number), "%lu", (unsigned long)count);
     const char* format = m.small() ? (share == 100 ? "%s%4s %3u%%" : "%s %3s %2u%%") : "%s %4s %3u%%";
-    snprintf(buf, sizeof(buf), format, abbreviation(Bucket(j)), number, share);
+    snprintf(buf, sizeof(buf), format, abbreviation(type), number, share);
     int x = m.margin + (j%columns)*m.bodyWidth()/columns;
-    c.text(x, m.mixLegend() + (j/columns)*m.row, mixColors[j], buf);
+    c.text(x, m.mixLegend() + (j/columns)*m.row, mixColors[type], buf);
   }
 }
 
@@ -72,6 +75,7 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   if (air) snprintf(buf, sizeof(buf), "0 - %.1f%%", peak/10.0);
   else snprintf(buf, sizeof(buf), "0 - %lu PKT/MIN", (unsigned long)peak);
   c.field(m.margin, m.header+m.inset(), 23, muted, buf);
+  if (!air) c.field(right-108, m.header+m.inset(), 8, muted, mix ? "" : "LAST MIN");
   if (c.chrome) c.text(right-24, m.header+m.inset(), muted, "NOW");
   if (c.changed(plot, signature)) {
     if (!c.chrome) c.box(plot.x, plot.y, plot.w, plot.h, black);
@@ -87,13 +91,24 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
         auto bar = history.mix(i, 4);
         int x = right - (i+4)*(right-left)/points;
         int width = right - i*(right-left)/points - x - 1;
-        uint32_t sum = 0;
+        int remaining = 0;
+        for (auto count : bar.counts) if (count) ++remaining;
+        // Reserve a pixel per nonempty category and one per separator.
+        int height = bar.total*(bottom-top)/peak;
+        if (height < 2*remaining-1) height = 2*remaining-1;
+        if (height) c.box(x, bottom-height, width, height, black);
         int y = bottom;
-        for (int j = 0; j < All; ++j) {
-          sum += bar.counts[j];
-          int next = bottom - sum*(bottom-top)/peak;
-          if (next < y) c.box(x, next, width, y-next, mixColors[j]);
-          y = next;
+        uint32_t sum = 0;
+        for (Bucket type : stackOrder) {
+          if (!bar.counts[type]) continue;
+          sum += bar.counts[type];
+          --remaining;
+          int next = bottom - sum*height/bar.total;
+          if (next < bottom-height+2*remaining) next = bottom-height+2*remaining;
+          if (next >= y) next = y-1;
+          if (type == Other) c.stipple({x, next, width, y-next}, muted);
+          else c.box(x, next, width, y-next, mixColors[type]);
+          y = next-1;
         }
       }
     } else {

@@ -26,6 +26,11 @@ struct Canvas {
   }
   Metrics metrics = Metrics::wide();
   virtual void box(int x, int y, int w, int h, Color color, int radius = 0) = 0;
+  virtual void stipple(Rect r, Color col) {
+    for (int y = r.y; y < r.y+r.h; ++y)
+      for (int x = r.x; x < r.x+r.w; ++x)
+        box(x, y, 1, 1, (x+y)%2 ? col : black);
+  }
   virtual void dot(int x, int y, int r, Color color) = 0;
   virtual void line(int x, int y, int x2, int y2, Color color) = 0;
   virtual void text(int x, int y, Color color, const char* value, int scale = 1) = 0;

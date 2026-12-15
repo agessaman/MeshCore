@@ -6,7 +6,7 @@ namespace tft480 {
 // One pending frame, owned by the mesh loop. Copy transient strings now,
 // then play the drawing operations over as many loop passes as necessary.
 class RenderPlan : public Canvas {
-  enum Kind : uint8_t { Box, Line, Dot, Text, Trace };
+  enum Kind : uint8_t { Box, Line, Dot, Text, Trace, Stipple };
   struct Op {
     Kind kind;
     uint8_t arg;
@@ -74,6 +74,13 @@ public:
     int step = 8192/w;
     for (int i = 0; i < h; i += step) add(Box, x, y+i, w, h-i < step ? h-i : step, col);
   }
+  void stipple(Rect r, Color col) override {
+    // Bound each checkerboard operation independently of the column height.
+    int step = 192/r.w;
+    if (!step) step = 1;
+    for (int i = 0; i < r.h; i += step)
+      add(Stipple, r.x, r.y+i, r.w, r.h-i < step ? r.h-i : step, col);
+  }
   void dot(int x, int y, int r, Color col) override { add(Dot, x, y, r, 0, col); }
   void line(int x, int y, int x2, int y2, Color col) override { add(Line, x, y, x2, y2, col); }
   void trace(int x, int y, int x2, int y2, Color col, int dash) override {
@@ -90,6 +97,7 @@ public:
     const Op& op = ops[next++];
     switch (op.kind) {
       case Box: out.box(op.x, op.y, op.a, op.b, op.color, op.arg); break;
+      case Stipple: out.stipple({op.x, op.y, op.a, op.b}, op.color); break;
       case Dot: out.dot(op.x, op.y, op.a, op.color); break;
       case Line: out.line(op.x, op.y, op.a, op.b, op.color); break;
       case Trace: out.trace(op.x, op.y, op.a, op.b, op.color, op.arg); break;
