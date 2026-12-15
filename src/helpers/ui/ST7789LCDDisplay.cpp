@@ -33,17 +33,20 @@ static DisplayViewport::Geometry portraitViewport(int16_t physical_width, int16_
 }
 #endif
 
-// The compiled orientation, optionally turned 180 degrees by `display.flip`.
+// The compiled orientation, optionally turned 180 degrees at runtime.
 // Adding 2 keeps portrait portrait and landscape landscape, so the viewport
 // geometry below never has to change with it.
 uint8_t ST7789LCDDisplay::effectiveRotation() const {
   return (uint8_t)((DISPLAY_ROTATION + (_flipped ? 2 : 0)) & 3);
 }
 
-void ST7789LCDDisplay::setFlipped(bool flipped) {
-  if (_flipped == flipped) return;
+bool ST7789LCDDisplay::setQuarterTurns(uint8_t q) {
+  if (q != 0 && q != 2) return false;
+  const bool flipped = q == 2;
+  if (_flipped == flipped) return true;
   _flipped = flipped;
   if (_panel_ready) display.setRotation(effectiveRotation());
+  return true;
 }
 
 bool ST7789LCDDisplay::i2c_probe(TwoWire& wire, uint8_t addr) {

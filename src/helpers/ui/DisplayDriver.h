@@ -32,8 +32,10 @@ public:
   virtual void turnOff(bool blank) { turnOff(); }
   virtual void clear() = 0;
   virtual void startFrame(ColorVal bkg = UIColor::window_bkg) = 0;
-  // Rotate 180 degrees from the compiled orientation. No-op where unsupported.
-  virtual void setFlipped(bool flipped) { }
+  // Bit q permits q clockwise quarter turns from the build orientation.
+  // Drivers changing aspect must update the logical size before returning.
+  virtual uint8_t supportedQuarterTurns() const { return 0x01; }
+  virtual bool setQuarterTurns(uint8_t q) { return q == 0; }
   virtual void setTextSize(int sz) = 0;
   virtual void setColor(ColorVal c) = 0;
   virtual void setCursor(int x, int y) = 0;

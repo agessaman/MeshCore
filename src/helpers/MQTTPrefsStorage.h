@@ -123,9 +123,9 @@ struct MQTTPrefs {
   // layout and its four payload sizes are unchanged.
   uint16_t display_timeout_secs;
 
-  // Rotate the panel 180 degrees from its compiled DISPLAY_ROTATION, for boards
-  // mounted the other way up. Runtime only, like display_timeout_secs.
-  uint8_t display_flip;
+  // Clockwise quarter turns from the build orientation. Reuses the runtime
+  // flip byte. Frozen binary layouts have neither display setting.
+  uint8_t display_rotate;
 
   // Explicitly records completion of first-run network onboarding when a node
   // is configured over Ethernet and therefore may intentionally have no Wi-Fi

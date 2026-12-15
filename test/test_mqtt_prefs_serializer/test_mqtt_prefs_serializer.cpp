@@ -79,7 +79,7 @@ static MQTTPrefs defaults() {
   prefs.alert_min_interval_min = 60;
   prefs.mqtt_neighbors_interval = MQTT_NEIGHBORS_DEFAULT_INTERVAL_MS;
   prefs.display_timeout_secs = DISPLAY_TIMEOUT_DEFAULT_SECS;
-  prefs.display_flip = 0;
+  prefs.display_rotate = 0;
   prefs.mqtt_breaker_probe_min = MQTTConnectionPolicy::kBreakerProbeDefaultMinutes;
   prefs.mqtt_selfheal_enabled = 0;
   prefs.poll_interval_min = MQTT_POLL_INTERVAL_DEFAULT;
@@ -418,32 +418,68 @@ TEST(MQTTPrefsSerializer, DisplayTimeoutRoundTrips) {
   }
 }
 
-TEST(MQTTPrefsSerializer, DisplayFlipRoundTripsAndRepairs) {
-  MQTTPrefs source = defaults();
-  EXPECT_EQ(0, source.display_flip);
-  source.display_flip = 1;
+// Freeze the ae1da4174 display schema so the downgrade test continues
+// to exercise the old reader against bytes emitted by the current writer.
+class LegacyDisplayReader : public ConfigSerializer {
+  class Display : public ConfigSerializer {
+    bool seen_timeout = false, seen_flip = false;
+    void structure() override {
+      defStrict("timeout_s", timeout, seen_timeout);
+      defStrict("flip", flip, seen_flip);
+    }
+  public:
+    int32_t timeout = -1, flip = -1;
+  };
+  void structure() override { def("display", display); }
+public:
+  Display display;
+};
 
-  OutputStream output;
-  MQTTPrefsSerializer writer(&source);
-  ASSERT_TRUE(writer.saveSerial(output));
+TEST(MQTTPrefsSerializer, DisplayRotationRoundTripsAcrossVersions) {
+  for (int q = 0; q < 4; ++q) {
+    MQTTPrefs source = defaults();
+    source.display_rotate = q;
+    source.display_timeout_secs = 76;
+    OutputStream output;
+    MQTTPrefsSerializer writer(&source);
+    ASSERT_TRUE(writer.saveSerial(output));
 
-  MQTTPrefs loaded = defaults();
-  InputStream input(output.text());
-  MQTTPrefsSerializer reader(&loaded);
-  ASSERT_TRUE(reader.loadSerial(input));
-  bool repaired = false;
-  ASSERT_TRUE(reader.apply(&repaired));
-  EXPECT_FALSE(repaired);
-  EXPECT_EQ(1, loaded.display_flip);
+    LegacyDisplayReader legacy;
+    InputStream downgrade(output.text());
+    ASSERT_TRUE(legacy.loadSerial(downgrade));
+    EXPECT_EQ(q >> 1, legacy.display.flip);
+    EXPECT_EQ(76, legacy.display.timeout);
 
-  MQTTPrefs prefs = defaults();
-  InputStream bogus("{version:1,display:{flip:7}}");
-  MQTTPrefsSerializer bogus_serializer(&prefs);
-  ASSERT_TRUE(bogus_serializer.loadSerial(bogus));
-  repaired = false;
-  ASSERT_TRUE(bogus_serializer.apply(&repaired));
-  EXPECT_TRUE(repaired);
-  EXPECT_EQ(0, prefs.display_flip);
+    MQTTPrefs loaded = defaults();
+    InputStream input(output.text());
+    MQTTPrefsSerializer reader(&loaded);
+    ASSERT_TRUE(reader.loadSerial(input));
+    bool repaired = false;
+    ASSERT_TRUE(reader.apply(&repaired));
+    EXPECT_FALSE(repaired);
+    EXPECT_EQ(q, loaded.display_rotate);
+    EXPECT_EQ(76, loaded.display_timeout_secs);
+  }
+}
+
+TEST(MQTTPrefsSerializer, DisplayRotationUpgradesAndRepairs) {
+  const struct { const char* fields; int expected; bool repair; } cases[] = {
+    {"flip:0", 0, false}, {"flip:1", 2, false}, {"flip:7", 0, true},
+    {"rotate:1", 1, false}, {"rotate:3,flip:0", 3, true},
+    {"flip:1,rotate:-1", 0, true}, {"rotate:4", 0, true}, {"rotate:256", 0, true}
+  };
+  for (auto c : cases) {
+    SCOPED_TRACE(c.fields);
+    MQTTPrefs prefs = defaults();
+    InputStream input(std::string("{version:1,display:{timeout_s:76,") + c.fields + "}}");
+    MQTTPrefsSerializer reader(&prefs);
+    ASSERT_TRUE(reader.loadSerial(input));
+    bool repaired = false;
+    ASSERT_TRUE(reader.apply(&repaired));
+    EXPECT_EQ(c.repair, repaired);
+    EXPECT_EQ(c.expected, prefs.display_rotate);
+    EXPECT_EQ(76, prefs.display_timeout_secs);
+  }
 }
 
 // 0 is "board default", not 0 dBm; it must survive a save so a later build can
@@ -900,4 +936,20 @@ TEST(MQTTPrefsSerializer, ObserverSettingsSavePreservesPollConfiguration) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+TEST(MQTTPrefsSerializer, NormalizeInvalidRotationBeforeSaveAlsoClearsLegacyFlip) {
+  MQTTPrefs prefs = defaults();
+  prefs.display_rotate = 7;
+  MQTTPrefsSerializer writer(&prefs);
+  bool repaired = false;
+  ASSERT_TRUE(writer.normalize(&repaired));
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(0, prefs.display_rotate);
+  OutputStream output;
+  ASSERT_TRUE(writer.saveSerial(output));
+  LegacyDisplayReader legacy;
+  InputStream input(output.text());
+  ASSERT_TRUE(legacy.loadSerial(input));
+  EXPECT_EQ(0, legacy.display.flip);
 }

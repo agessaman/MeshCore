@@ -116,6 +116,7 @@ void setup() {
 #ifdef DISPLAY_CLASS
   if (display_ready) {
 #ifdef WITH_MQTT_BRIDGE
+    the_mesh.setDisplayTurns(display.supportedQuarterTurns());
     ui_task.setObserverPrefs(the_mesh.getObserverPrefs());
 #endif
     ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
