@@ -1,6 +1,5 @@
 #include "UITask.h"
 #include "target.h"
-#include "Status.h"
 #include <WiFi.h>
 #include <helpers/bridges/MQTTBridge.h>
 
@@ -31,7 +30,9 @@ void UITask::renderHome() {
   }
   retry = false;
   auto& canvas = display.canvas.start(controls.tab);
-  tft480::frame(canvas, controls);
+  if (!lastHealth) sampleHealth();
+  blinkOn = millis()/500 % 2 == 0;
+  tft480::frame(canvas, controls, health, blinkOn);
   if (controls.tab < 2) {
     tft480::graph(canvas, controls, history, esp_timer_get_time()/1000000, _node_prefs->node_name);
   }
@@ -46,28 +47,38 @@ void UITask::renderHome() {
   if (controls.tab == 3) drawStatus(canvas);
 }
 
-void UITask::drawStatus(tft480::Canvas& canvas) {
-  tft480::Status s;
+void UITask::sampleHealth() {
+  lastHealth = millis();
+  auto& s = snapshot;
   s.fault = radio_driver.hasReceiveFault() || (dispatcher->getErrFlags() &
             (ERR_EVENT_CAD_TIMEOUT | ERR_EVENT_STARTRX_TIMEOUT | ERR_EVENT_RADIO_WATCHDOG));
-  s.floor = radio_driver.getNoiseFloor();
-  s.freq = _node_prefs->freq;
-  s.bw = _node_prefs->bw;
-  s.sf = _node_prefs->sf;
   s.wifi = WiFi.status() == WL_CONNECTED;
-  String ssid = WiFi.SSID(), ip = WiFi.localIP().toString();
-  s.ssid = ssid.c_str();
-  s.ip = ip.c_str();
   s.rssi = WiFi.RSSI();
   s.synced = MQTTBridge::displayNtpSynced();
   static_assert(RUNTIME_MQTT_SLOTS <= 6, "Status fits six brokers");
   for (int i = 0; i < RUNTIME_MQTT_SLOTS && _observer_prefs; ++i) {
+    s.slots[i] = {};
     const char* preset = _observer_prefs->mqtt_slot_preset[i];
     if (!*preset || !strcmp(preset, MQTT_PRESET_NONE)) continue;
     auto& slot = s.slots[i];
     slot.name = !strcmp(preset, MQTT_PRESET_CUSTOM) ? _observer_prefs->mqtt_slot_host[i] : preset;
-    slot.state = MQTTBridge::displaySlotState(i, slot.published);
+    uint32_t start = 0;
+    slot.state = MQTTBridge::displaySlotState(i, slot.published, start);
+    slot.outageKnown = start != 0;
+    slot.outageSeconds = uint32_t(millis()-start)/1000;
   }
+  health = tft480::health(s);
+}
+
+void UITask::drawStatus(tft480::Canvas& canvas) {
+  auto s = snapshot;
+  s.floor = radio_driver.getNoiseFloor();
+  s.freq = _node_prefs->freq;
+  s.bw = _node_prefs->bw;
+  s.sf = _node_prefs->sf;
+  String ssid = WiFi.SSID(), ip = WiFi.localIP().toString();
+  s.ssid = ssid.c_str();
+  s.ip = ip.c_str();
   s.heapKB = ESP.getFreeHeap()/1024;
   s.psramKB = ESP.getFreePsram()/1024;
   s.neighbors = neighborCount();
@@ -84,6 +95,15 @@ void UITask::onButtonClick() {
 }
 
 void UITask::pollInput(unsigned long now) {
+  if (display.isOn() && display.dashboard && now-lastHealth >= 1000) {
+    auto previous = health;
+    sampleHealth();
+    if (controls.tab == 3 || previous != health) invalidateFrame();
+  }
+  bool phase = now/500 % 2 == 0;
+  if (display.isOn() && display.dashboard && phase != blinkOn &&
+      health == tft480::Health::Fault && display.canvas.showBlink(controls.tab, phase))
+    blinkOn = phase;
   if (retry && display.dashboard && !display.canvas.busy()) invalidateFrame();
   if (dispatcher && (!history.size() || now - lastSample >= 15000)) {
     lastSample = now;
@@ -110,7 +130,6 @@ void UITask::pollInput(unsigned long now) {
     if (!display.isOn() || display.dashboard) {
       auto result = controls.tap(x, y, display.isOn(), display.canvas.metrics, now);
       if (result == tft480::Controls::Wake) wakeDisplay();
-
       if (result != tft480::Controls::Ignore) invalidateFrame();
     }
   }

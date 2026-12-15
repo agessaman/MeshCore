@@ -894,7 +894,7 @@ public:
   const char* getSlotPresetName(int slot_index) const;
 #ifdef OBSERVER_TFT480
   static bool displayNtpSynced();
-  static const char* displaySlotState(int index, uint32_t& published);
+  static const char* displaySlotState(int index, uint32_t& published, uint32_t& outageStart);
   // Use a private Timezone instance: toLocal updates a mutable DST cache.
   static uint32_t displayLocalTime(const char* zone, uint32_t epoch) {
     TimeChangeRule dst, standard;

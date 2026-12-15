@@ -73,6 +73,11 @@ public:
     plan->start(tab);
     return *plan;
   }
+  bool showBlink(int tab, bool on) {
+    if (busy() || !plan->showing(tab)) return false;
+    keyLed(start(tab), 3, statusLed(tab, Health::Fault, on));
+    return true;
+  }
   void invalidate() {
     if (plan) {
       start(-1);

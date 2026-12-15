@@ -3550,9 +3550,10 @@ bool MQTTBridge::displayNtpSynced() {
 }
 
 // As in getSlotCounts, never dereference a client during task-side teardown.
-const char* MQTTBridge::displaySlotState(int index, uint32_t& published) {
+const char* MQTTBridge::displaySlotState(int index, uint32_t& published, uint32_t& outageStart) {
   auto b = s_mqtt_bridge_instance;
   if (!b || !b->_initialized || index < 0 || index >= RUNTIME_MQTT_SLOTS) return "DOWN";
+  outageStart = b->getSlotCurrentOutageStartMs(index);
   published = b->_display_published[index].load(std::memory_order_relaxed);
   const auto& slot = b->_slots[index];
   if (!slot.enabled || slot.circuit_breaker_tripped) return "DOWN";

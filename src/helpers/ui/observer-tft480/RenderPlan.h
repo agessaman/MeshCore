@@ -44,6 +44,7 @@ public:
     if (!chrome) dirty[count++] = bounds;
     return true;
   }
+  bool showing(int screen) const { return tab == screen && !overflow; }
   int regions() const { return count; }
   Rect region(int i) const { return dirty[i]; }
   // Split only on scanline boundaries. The staging buffer must fit one row.

@@ -2,7 +2,7 @@
 
 #include <helpers/ui/ObserverUITask.h>
 #include <helpers/ui/observer-dashboard/TouchTapDetector.h>
-#include "Graph.h"
+#include "Status.h"
 #include "Wire.h"
 #include <Dispatcher.h>
 
@@ -21,6 +21,11 @@ class UITask : public ObserverUITask {
   int (*neighborCount)() = nullptr;
   bool retry = false;
   void onBegin() override;
+  tft480::Status snapshot;
+  uint32_t lastHealth = 0;
+  tft480::Health health = tft480::Health::Healthy;
+  bool blinkOn = true;
+  void sampleHealth();
   void drawStatus(tft480::Canvas& canvas);
 
   void renderHome() override;

@@ -11,6 +11,7 @@ namespace tft480 {
 using Color = uint16_t;
 constexpr Color black = 0x0842, bezel = 0x18E4, face = 0x2946, edge = 0x528B;
 constexpr Color white = 0xF79E, muted = 0xAD76, divider = 0x132C;
+constexpr Color amber = 0xFDC6;
 constexpr Color green = 0x0754, blue = 0x2E9E, salmon = 0xFBAC;
 
 struct Canvas;
@@ -35,7 +36,7 @@ struct Canvas {
 
   // The device and preview use AsciiFont8x16. Keep network strings inside
   // their own column, including UTF-8 names and embedded control characters.
-  void field(int x, int y, int cells, Color color, const char* value, bool right = false, int scale = 1, bool track = true) {
+  void field(int x, int y, int cells, Color color, const char* value, bool right = false, int scale = 1, bool track = true, Color bg = black) {
     char buf[61];
     int n = 0;
     while (*value && n < cells && n < 60) {
@@ -46,7 +47,7 @@ struct Canvas {
     buf[n] = 0;
     Rect bounds = {x, y, cells*8*scale, 16*scale};
     if (track && !changed(bounds, DisplayFrameSignature::append(color, buf))) return;
-    if (track && !chrome) box(x, y, bounds.w, bounds.h, black);
+    if (track && !chrome) box(x, y, bounds.w, bounds.h, bg);
     if (n) text(x + (right ? (cells-n)*8*scale : 0), y, color, buf, scale);
   }
 };
@@ -131,7 +132,29 @@ inline void button(Canvas& c, Rect r, const char* label, bool active = false) {
   c.text(r.x+(r.w-int(strlen(label))*8)/2, r.y+r.h/2-7, white, label);
 }
 
-inline void frame(Canvas& c, const Controls& s) {
+enum class Health { Healthy, Degraded, Fault };
+enum class Led { Off, Red, Amber };
+
+inline Led statusLed(int tab, Health health, bool blinkOn) {
+  if (health == Health::Degraded) return Led::Amber;
+  if (health == Health::Fault) return blinkOn ? Led::Red : Led::Off;
+  return tab == 3 ? Led::Red : Led::Off;
+}
+
+inline void keyLed(Canvas& c, int i, Led light) {
+  const auto& m = c.metrics;
+  int x = m.keyWidth()*i + m.keyWidth()*4/5;
+  int y = m.keyTop()+m.inset()+(m.keys-3*m.inset())/2;
+  int r = m.small() ? 5 : 7;
+  // First signature on every tab, so a blink can replay this widget alone.
+  if (i == 3 && !c.changed({x-r, y-r, 2*r+1, 2*r+1}, uint32_t(light))) return;
+  bool on = light != Led::Off;
+  c.dot(x, y, r, on ? (light == Led::Red ? 0x50C3 : 0x6200) : black);
+  c.dot(x, y, r-2, on ? (light == Led::Red ? 0xF945 : amber) : face);
+  c.dot(x-1, y-1, r/3, on ? 0xFD93 : edge);
+}
+
+inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy, bool blinkOn = true) {
   const auto& m = c.metrics;
   static const char* titles[] = {"TRAFFIC", "AIRTIME", "WIRE MONITOR", "STATUS"};
   int pad = m.inset();
@@ -142,9 +165,23 @@ inline void frame(Canvas& c, const Controls& s) {
     c.box(pad+2, pad+2, m.width-2*pad-4, m.header-pad-2, bezel, 3);
     c.box(pad+2, m.header-1, m.width-2*pad-4, 1, divider);
   }
+  if (c.chrome) for (int i = 0; i < 4; i++) {
+    int x = m.keyWidth()*i + pad, y = m.keyTop()+pad;
+    int w = m.keyWidth()-2*pad, h = m.keys-2*pad;
+    bool on = i == s.tab;
+    c.box(x, y, w, h, 0, 6);
+    c.box(x+2, y+1, w-4, h-pad-2, edge, 5);
+    c.box(x+3, y+3, w-6, h-pad-5, face, 4);
+    c.box(x+6, y+5, w-12, h-pad-10, on ? 0x2105 : bezel, 3);
+    char number[] = {char('1'+i), 0};
+    int mid = y+(h-pad)/2;
+    c.text(x+6+(w-12)/4-4*m.dataScale, mid-7*m.dataScale, on ? white : muted, number, m.dataScale);
+    if (i != 3) keyLed(c, i, on ? Led::Red : Led::Off);
+  }
+  keyLed(c, 3, statusLed(s.tab, health, blinkOn));
   static const char* hints[] = {"", "BRIGHT", "DIM", "SLEEP"};
   const char* title = s.hint ? hints[s.hint] : titles[s.tab];
-  Rect caption = {m.margin, m.header/2-7, 120, 16};
+  Rect caption = {m.margin, m.header/2-7, s.tab == 3 ? 60 : 120, 16};
   if (c.changed(caption, s.hint)) {
     if (!c.chrome) c.box(caption.x, caption.y, caption.w, caption.h, bezel);
     for (int i = 0; title[i]; ++i) {
@@ -156,22 +193,5 @@ inline void frame(Canvas& c, const Controls& s) {
   if (s.tab == 2) button(c, m.selector(), abbreviation(s.filter), s.filter != All);
   if (s.tab < 2) button(c, m.action(), s.minutes == 20 ? "WIN 20M" : "WIN 60M");
   if (s.tab == 2) button(c, m.action(), s.hold ? "RESUME" : "HOLD", s.hold);
-  if (!c.chrome) return;
-  for (int i = 0; i < 4; i++) {
-    int x = m.keyWidth()*i + pad, y = m.keyTop()+pad;
-    int w = m.keyWidth()-2*pad, h = m.keys-2*pad;
-    bool on = i == s.tab;
-    c.box(x, y, w, h, 0, 6);
-    c.box(x+2, y+1, w-4, h-pad-2, edge, 5);
-    c.box(x+3, y+3, w-6, h-pad-5, face, 4);
-    c.box(x+6, y+5, w-12, h-pad-10, on ? 0x2105 : bezel, 3);
-    char number[] = {char('1'+i), 0};
-    int mid = y+(h-pad)/2;
-    c.text(x+6+(w-12)/4-4*m.dataScale, mid-7*m.dataScale, on ? white : muted, number, m.dataScale);
-    int led = x+6+3*(w-12)/4, radius = h/6;
-    c.dot(led, mid, radius, on ? 0x50C3 : black);
-    c.dot(led, mid, radius-2, on ? 0xF945 : face);
-    c.dot(led-1, mid-1, radius/3, on ? 0xFD93 : edge);
-  }
 }
 }  // namespace tft480

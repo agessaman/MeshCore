@@ -80,19 +80,19 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       Bounds c;
       c.metrics = m;
       frame(c, s);
-      auto title = c.labels.front();
+      auto title = c.labels.at(4);
       EXPECT_NEAR(title.y + title.h/2.0, m.header/2, 1);
       size_t letters = tab == 2 ? 12 : tab == 3 ? 6 : 7;
       ASSERT_EQ(c.buttons.size()+letters+4, c.labels.size());
       for (size_t i = 0; i < letters; ++i) {
-        EXPECT_EQ(c.labels[i].x, int(m.margin+10*i));
-        EXPECT_EQ(c.labels[i].h, 16);
-        EXPECT_EQ(c.labels[i].y, title.y);
+        EXPECT_EQ(c.labels[4+i].x, int(m.margin+10*i));
+        EXPECT_EQ(c.labels[4+i].h, 16);
+        EXPECT_EQ(c.labels[4+i].y, title.y);
       }
-      if (!c.buttons.empty()) EXPECT_LE(c.labels[letters-1].x+8, c.buttons.front().x-6);
+      if (!c.buttons.empty()) EXPECT_LE(c.labels[4+letters-1].x+8, c.buttons.front().x-6);
       for (size_t i = 0; i < c.buttons.size(); ++i) {
         auto r = c.buttons[i];
-        auto l = c.labels[i+letters];
+        auto l = c.labels[4+i+letters];
         EXPECT_EQ(r.h, m.small() ? 30 : 40);
         EXPECT_TRUE(Metrics::hit(r, r.x-6, r.y-6));
         EXPECT_TRUE(Metrics::hit(r, r.x+r.w+5, r.y+r.h+5));
@@ -109,7 +109,7 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       ASSERT_EQ(c.keys.size(), 4u);
       for (int i = 0; i < 4; ++i) {
         auto r = c.keys[i];
-        auto l = c.labels[c.labels.size()-4+i];
+        auto l = c.labels[i];
         EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/4.0, 1);
         EXPECT_NEAR(l.y+7*m.dataScale, r.y+r.h/2.0, 1);
         EXPECT_GE(l.y, r.y);
@@ -453,6 +453,55 @@ TEST(TFT480, RowChangesAndTileCoverage) {
     plan.start(controls.tab);
     EXPECT_TRUE(plan.chrome);
   }
+}
+
+TEST(TFT480, HealthAndBlinkDamage) {
+  Status s;
+  EXPECT_EQ(health(s), Health::Fault);
+  s.wifi = true;
+  EXPECT_EQ(health(s), Health::Degraded);
+  s.synced = true;
+  EXPECT_EQ(health(s), Health::Healthy);
+  s.rssi = -85;
+  EXPECT_EQ(health(s), Health::Degraded);
+  s.rssi = -60;
+  s.slots[2].name = "test";
+  s.slots[2].state = "BACKOFF";
+  EXPECT_EQ(health(s), Health::Degraded);
+  s.slots[5].name = "offline";
+  EXPECT_EQ(health(s), Health::Fault);
+  s.slots[5].state = "UP";
+  s.fault = true;
+  EXPECT_EQ(health(s), Health::Fault);
+  for (int tab = 0; tab < 4; ++tab) {
+    EXPECT_EQ(statusLed(tab, Health::Healthy, false), tab == 3 ? Led::Red : Led::Off);
+    EXPECT_EQ(statusLed(tab, Health::Degraded, false), Led::Amber);
+    EXPECT_EQ(statusLed(tab, Health::Fault, true), Led::Red);
+    EXPECT_EQ(statusLed(tab, Health::Fault, false), Led::Off);
+    RenderPlan plan;
+    Controls controls;
+    controls.tab = tab;
+    plan.start(tab);
+    frame(plan, controls, Health::Fault);
+    plan.start(tab);
+    keyLed(plan, 3, Led::Off);
+    ASSERT_EQ(plan.regions(), 1);
+    EXPECT_EQ(plan.region(0).w, 15);
+    EXPECT_EQ(plan.region(0).h, 15);
+    plan.start(tab);
+    frame(plan, controls, Health::Fault, false);
+    EXPECT_EQ(plan.regions(), 0);
+  }
+}
+
+TEST(TFT480, OutageUnits) {
+  char buf[16];
+  outage(buf, sizeof(buf), 252);
+  EXPECT_STREQ(buf, "4m12");
+  outage(buf, sizeof(buf), 7500);
+  EXPECT_STREQ(buf, "2h05");
+  outage(buf, sizeof(buf), 259200);
+  EXPECT_STREQ(buf, "3d");
 }
 
 int main(int argc, char** argv) {
