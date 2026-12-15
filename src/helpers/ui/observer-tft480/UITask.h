@@ -3,6 +3,7 @@
 #include <helpers/ui/ObserverUITask.h>
 #include <helpers/ui/observer-dashboard/TouchTapDetector.h>
 #include "Graph.h"
+#include "Wire.h"
 #include <Dispatcher.h>
 
 class UITask : public ObserverUITask {
@@ -13,6 +14,9 @@ class UITask : public ObserverUITask {
   mesh::Dispatcher* dispatcher = nullptr;
   tft480::History history;
   tft480::Totals totals;
+  tft480::WireLog packets, visible;
+  uint32_t lastWire = 0;
+  uint32_t localBase = 0;
 
   void renderHome() override;
   void pollInput(unsigned long now) override;
@@ -21,8 +25,10 @@ class UITask : public ObserverUITask {
 
 public:
   void attach(mesh::Dispatcher* source) { dispatcher = source; }
-  void received() { ++totals.rx; }
-  void routed(bool forwarded, bool duplicate) {
+  void received(const void* key, uint8_t type, uint8_t hops, int8_t snr, int16_t rssi);
+  void routed(const void* key, bool forwarded, bool duplicate) {
+    packets.resolve(key, forwarded ? tft480::Action::Forward :
+                         duplicate ? tft480::Action::Duplicate : tft480::Action::Received);
     if (forwarded) ++totals.fwd;
     else if (duplicate) ++totals.drop;
   }

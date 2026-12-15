@@ -105,3 +105,27 @@ TEST(TFT480, RollingWindowsAcrossMillisWrap) {
     }
   }
 }
+
+#include <helpers/ui/observer-tft480/Wire.h>
+
+TEST(TFT480, WireWrapDelayedDecisionAndHold) {
+  WireLog log;
+  int keys[9] = {};
+  for (int i = 0; i < 9; ++i)
+    log.push({keys+i, 123456, false, 10, 63, -128, -130, Action::Received});
+  EXPECT_EQ(log.count, 7);
+  auto frozen = log;
+  log.resolve(keys+6, Action::Forward);
+  log.resolve(keys, Action::Duplicate);
+  EXPECT_EQ(log.rows[log.index(2)].action, Action::Forward);
+  EXPECT_EQ(frozen.rows[frozen.index(2)].action, Action::Received);
+  EXPECT_EQ(log.rows[log.index(0)].action, Action::Received);
+  EXPECT_STREQ(payload(4), "ADVERT");
+  EXPECT_STREQ(payload(255), "?");
+  Bounds c;
+  Controls s;
+  s.tab = 2;
+  s.hold = true;
+  frame(c, s);
+  wire(c, log);
+}

@@ -889,6 +889,15 @@ public:
   unsigned long getSlotCurrentOutageStartMs(int slot_index) const;
   bool isSlotEnabledAndAttempted(int slot_index) const;
   const char* getSlotPresetName(int slot_index) const;
+#ifdef OBSERVER_TFT480
+  // Use a private Timezone instance: toLocal updates a mutable DST cache.
+  static uint32_t displayLocalTime(const char* zone, uint32_t epoch) {
+    TimeChangeRule dst, standard;
+    if (!timezoneRulesFromString(zone, dst, standard)) return epoch;
+    Timezone local(dst, standard);
+    return local.toLocal(epoch);
+  }
+#endif
   static int getRuntimeSlotCount() { return RUNTIME_MQTT_SLOTS; }
   /** Max slots that can be connected at once: 5 with PSRAM, 2 without (each
    *  WSS/TLS connection needs ~40KB for mbedTLS buffers). This is the number of
