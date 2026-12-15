@@ -25,7 +25,12 @@ AutoDiscoverRTCClock rtc_clock(fallback_clock);
 #endif
 
 #ifdef DISPLAY_CLASS
+#ifdef OBSERVER_TFT480
+  static TFT480Device tft480;
+  DISPLAY_CLASS display(tft480);
+#else
   DISPLAY_CLASS display(NULL);
+#endif
   MomentaryButton user_btn(PIN_USER_BTN, 1000, true);
   UITask ui_task(&board, &display);
 #endif

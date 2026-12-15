@@ -1,0 +1,94 @@
+#pragma once
+
+#include <helpers/ui/LGFXDisplay.h>
+
+class TFT480Device : public LGFX_Device {
+  lgfx::Bus_SPI bus;
+#ifdef TFT480_ST7796
+  lgfx::Panel_ST7796 panel;
+#else
+  lgfx::Panel_ILI9488 panel;  // LovyanGFX converts sprite pixels to RGB666 on SPI
+#endif
+  lgfx::Touch_XPT2046 touch;
+  lgfx::Light_PWM light;
+
+public:
+  TFT480Device() {
+    // RadioLib uses the default SPIClass (HSPI = SPI3 on Arduino ESP32-S3).
+    auto b = bus.config();
+    b.spi_host = SPI2_HOST;
+    b.spi_3wire = false;
+    b.freq_write = TFT480_SPI_FREQ;
+    b.pin_sclk = PIN_TFT480_SCLK;
+    b.pin_mosi = PIN_TFT480_MOSI;
+    b.pin_miso = PIN_TFT480_MISO;
+    b.pin_dc = PIN_TFT480_DC;
+    bus.config(b);
+    panel.setBus(&bus);
+
+    auto p = panel.config();
+    p.pin_cs = PIN_TFT480_CS;
+    p.pin_rst = PIN_TFT480_RST;
+    p.readable = false;
+    p.bus_shared = true;
+    p.invert = TFT480_INVERT;
+    panel.config(p);
+
+    auto t = touch.config();
+    t.spi_host = b.spi_host;
+    t.pin_sclk = b.pin_sclk;
+    t.pin_mosi = b.pin_mosi;
+    t.pin_miso = b.pin_miso;
+    t.pin_cs = PIN_TOUCH480_CS;
+    t.pin_int = PIN_TOUCH480_IRQ;
+    t.bus_shared = true;
+    t.freq = 2000000;
+    t.x_min = TOUCH480_X_MIN;
+    t.x_max = TOUCH480_X_MAX;
+    t.y_min = TOUCH480_Y_MIN;
+    t.y_max = TOUCH480_Y_MAX;
+    t.offset_rotation = TOUCH480_ROTATION;
+    touch.config(t);
+    panel.setTouch(&touch);
+
+    auto l = light.config();
+    l.pin_bl = PIN_TFT480_BL;
+    l.freq = 5000;
+    l.pwm_channel = 7;
+    light.config(l);
+    panel.setLight(&light);
+    setPanel(&panel);
+  }
+};
+
+class TFT480Display : public LGFXDisplay {
+public:
+  explicit TFT480Display(TFT480Device& device) : LGFXDisplay(480, 320, device) {}
+
+  bool begin() {
+    pinMode(PIN_TOUCH480_CS, OUTPUT);
+    digitalWrite(PIN_TOUCH480_CS, HIGH);
+    if (!display->init()) return false;
+    setFlipped(false);
+    buffer.setPsram(true);
+    buffer.setColorDepth(16);
+    if (!buffer.createSprite(width(), height())) return false;
+    UIColor::window_bkg = 0;
+    UIColor::primary_txt = 0xEF7D;
+    UIColor::corp_blue = 0x07B4;
+    turnOn();
+    return true;
+  }
+
+  void setFlipped(bool flipped) override {
+    display->setRotation((TFT480_ROTATION + (flipped ? 2 : 0)) & 3);
+  }
+  void turnOn() override {
+    _isOn = true;
+    display->setBrightness(200);
+  }
+  void turnOff() override {
+    _isOn = false;
+    display->setBrightness(0);
+  }
+};
