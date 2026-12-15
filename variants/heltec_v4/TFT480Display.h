@@ -74,7 +74,9 @@ public:
   void beginMessage() {
     if (messageStarted) return;
     messageStarted = true;
-    LGFXDisplay::startFrame(messageBg);
+    LGFXDisplay::startFrame(tft480::bezel);
+    buffer.fillRoundRect(1, 1, width()-2, height()-2, 2, tft480::edge);
+    buffer.fillRoundRect(2, 2, width()-4, height()-4, 1, messageBg);
   }
 
   explicit TFT480Display(TFT480Device& device) : LGFXDisplay(480, 320, device) {}
@@ -96,9 +98,10 @@ public:
       return false;
     }
     Serial.printf("TFT480: free heap %u, PSRAM %u after sprites\n", ESP.getFreeHeap(), ESP.getFreePsram());
-    UIColor::window_bkg = 0;
-    UIColor::primary_txt = 0xEF7D;
-    UIColor::corp_blue = 0x07B4;
+    UIColor::window_bkg = tft480::black;
+    UIColor::primary_txt = tft480::white;
+    UIColor::corp_blue = tft480::blue;
+    UIColor::warning_txt = tft480::amber;
     turnOn();
     return true;
   }
