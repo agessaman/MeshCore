@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Metrics.h"
+#include "../DisplayFrameSignature.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,16 +12,29 @@ constexpr Color black = 0x0842, bezel = 0x18E4, face = 0x2946, edge = 0x528B;
 constexpr Color white = 0xF79E, muted = 0xAD76, violet = 0x81D3;
 constexpr Color green = 0x0754, blue = 0x2E9E, salmon = 0xFBAC;
 
+struct Canvas;
+inline void segment(Canvas&, int, int, int, int, Color, int);
+
 struct Canvas {
+  bool chrome = true;
+  // Called in stable layout order for each dynamic rectangle on a tab.
+  virtual bool changed(Rect, uint32_t) { return true; }
+  virtual void trace(int x, int y, int x2, int y2, Color col, int dash) {
+    segment(*this, x, y, x2, y2, col, dash);
+  }
   Metrics metrics = Metrics::wide();
   virtual void box(int x, int y, int w, int h, Color color, int radius = 0) = 0;
   virtual void dot(int x, int y, int r, Color color) = 0;
   virtual void line(int x, int y, int x2, int y2, Color color) = 0;
   virtual void text(int x, int y, Color color, const char* value, int scale = 1) = 0;
 
+  void plainField(int x, int y, int cells, Color color, const char* value, bool right = false) {
+    field(x, y, cells, color, value, right, 1, false);
+  }
+
   // The device and preview use AsciiFont8x16. Keep network strings inside
   // their own column, including UTF-8 names and embedded control characters.
-  void field(int x, int y, int cells, Color color, const char* value, bool right = false) {
+  void field(int x, int y, int cells, Color color, const char* value, bool right = false, int scale = 1, bool track = true) {
     char buf[61];
     int n = 0;
     while (*value && n < cells && n < 60) {
@@ -29,9 +43,31 @@ struct Canvas {
     }
     if (*value && n) buf[n-1] = '~';
     buf[n] = 0;
-    text(x + (right ? (cells-n)*8 : 0), y, color, buf);
+    Rect bounds = {x, y, cells*8*scale, 16*scale};
+    if (track && !changed(bounds, DisplayFrameSignature::append(color, buf))) return;
+    if (track && !chrome) box(x, y, bounds.w, bounds.h, black);
+    if (n) text(x + (right ? (cells-n)*8*scale : 0), y, color, buf, scale);
   }
 };
+
+inline void segment(Canvas& c, int x, int y, int x2, int y2, Color col, int dash) {
+  int dy = y2-y;
+  int len = x2-x;
+  if (dy > len) len = dy;
+  if (-dy > len) len = -dy;
+  if (!dash) {
+    c.line(x, y, x2, y2, col);
+    c.line(x, y+1, x2, y2+1, col);
+    c.line(x+1, y, x2+1, y2, col);
+    c.line(x-1, y, x2-1, y2, col);
+    c.line(x, y-1, x2, y2-1, col);
+  } else {
+    for (int i = 0; i < len; ++i) {
+      int px = x + i*(x2-x)/len, py = y + i*dy/len;
+      if ((px + py/3) % (dash*2) < dash) c.box(px, py, 2, 2, col);
+    }
+  }
+}
 
 struct Controls {
   int tab = 0;
@@ -61,6 +97,7 @@ inline void button(Canvas& c, int x, int end, const char* label, bool active = f
   int pad = m.inset();
   int w = end-x-2*pad, h = m.header-4*pad;
   x += pad;
+  if (x < m.sleepX() && !c.changed({x, 2*pad, w, h}, DisplayFrameSignature::append(active, label))) return;
   c.box(x, 2*pad, w, h, active ? salmon : edge, 4);
   c.box(x+1, 2*pad+1, w-2, h-2, active ? 0x6186 : face, 3);
   c.text(x+(w-int(strlen(label))*8)/2, (m.header-16)/2, white, label);
@@ -70,15 +107,18 @@ inline void frame(Canvas& c, const Controls& s) {
   const auto& m = c.metrics;
   static const char* titles[] = {"TRAFFIC", "AIRTIME", "WIRE MONITOR", "STATUS"};
   int pad = m.inset();
-  c.box(0, 0, m.width, m.height, bezel);
-  c.box(pad, pad, m.width-2*pad, m.keyTop()-2*pad, edge, 5);
-  c.box(pad+1, pad+1, m.width-2*pad-2, m.keyTop()-2*pad-2, black, 4);
-  c.box(pad+2, pad+2, m.width-2*pad-4, m.header-pad-2, bezel, 3);
-  c.text(m.margin, m.header/2-8*m.titleScale, white, titles[s.tab], m.titleScale);
+  if (c.chrome) {
+    c.box(0, 0, m.width, m.height, bezel);
+    c.box(pad, pad, m.width-2*pad, m.keyTop()-2*pad, edge, 5);
+    c.box(pad+1, pad+1, m.width-2*pad-2, m.keyTop()-2*pad-2, black, 4);
+    c.box(pad+2, pad+2, m.width-2*pad-4, m.header-pad-2, bezel, 3);
+    c.text(m.margin, m.header/2-8*m.titleScale, white, titles[s.tab], m.titleScale);
+  }
   if (s.tab < 2) button(c, m.actionX(), m.dimX(), m.small() ?
       (s.minutes == 20 ? "20M" : "60M") : (s.minutes == 20 ? "20 MIN >" : "60 MIN >"));
   if (s.tab == 2) button(c, m.actionX(), m.dimX(), s.hold ? (m.small() ? "RUN" : "RESUME") : "HOLD", s.hold);
   button(c, m.dimX(), m.sleepX(), s.dim ? (m.small() ? "LIGHT" : "BRIGHT") : "DIM");
+  if (!c.chrome) return;
   button(c, m.sleepX(), m.width-pad-2, "SLEEP");
   c.box(pad+2, m.header-1, m.width-2*pad-4, 1, violet);
   for (int i = 0; i < 4; i++) {

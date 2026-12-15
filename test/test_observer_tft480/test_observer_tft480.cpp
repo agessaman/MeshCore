@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <helpers/ui/observer-tft480/RenderPlan.h>
 #include <helpers/ui/observer-tft480/Status.h>
 #include <helpers/ui/observer-tft480/Wire.h>
 #include <vector>
@@ -174,6 +175,67 @@ TEST(TFT480, CompactLayoutAndHitTargets) {
       status(c, s);
     }
   }
+}
+
+TEST(TFT480, ContentSignaturesExcludeUnchangedChromeAndLabels) {
+  RenderPlan plan;
+  Controls controls;
+  controls.tab = 3;
+  Status s;
+  s.slots[1].name = "broker.local";
+  auto draw = [&] {
+    plan.start(controls.tab);
+    frame(plan, controls);
+    status(plan, s);
+    ASSERT_TRUE(plan.valid());
+  };
+  draw();
+  EXPECT_TRUE(plan.chrome);
+  draw();
+  EXPECT_FALSE(plan.pending());
+  EXPECT_EQ(plan.regions(), 0);
+  s.slots[1].published = 42;
+  draw();
+  ASSERT_EQ(plan.regions(), 1);
+  EXPECT_EQ(plan.region(0).h, 16);
+  Bounds c;
+  while (plan.pending()) plan.replayOne(c);
+  ASSERT_EQ(c.labels.size(), 1u);
+  EXPECT_EQ(c.labels.front().value, "PUB 42");
+  controls.dim = true;
+  draw();
+  ASSERT_EQ(plan.regions(), 1);
+  EXPECT_LT(plan.region(0).y, plan.metrics.header);
+}
+
+TEST(TFT480, FullHistoryFitsAndPlotCanChangeAlone) {
+  RenderPlan plan;
+  Controls s;
+  s.minutes = 60;
+  History h;
+  Totals t;
+  auto draw = [&] {
+    plan.start(s.tab);
+    frame(plan, s);
+    graph(plan, s, h, 60, "Node");
+    ASSERT_TRUE(plan.valid());
+  };
+  for (int i = 0; i <= 240; ++i) {
+    if (i == 100 || i == 200) t.rx += 10;
+    h.sample(i*15000, t);
+  }
+  draw();
+  Bounds c;
+  while (plan.pending()) plan.replayOne(c);
+  draw();
+  EXPECT_FALSE(plan.pending());
+  h.sample(241*15000, t);
+  draw();
+  ASSERT_EQ(plan.regions(), 1);
+  auto r = plan.region(0);
+  EXPECT_EQ(r.y, plan.metrics.plot().y);
+  EXPECT_EQ(r.h, plan.metrics.plot().h);
+  EXPECT_LT(r.w, plan.metrics.width);
 }
 
 int main(int argc, char** argv) {

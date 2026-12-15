@@ -54,35 +54,46 @@ inline void wire(Canvas& c, const WireLog& log) {
   const int hop = right - (m.small() ? 16 : 32);
   const int rssi = hop - (m.small() ? 36 : 64), snr = rssi - (m.small() ? 44 : 56);
   int y = m.header + m.inset();
-  c.text(left, y, muted, "TIME");
-  c.text(act, y, muted, "ACT");
-  c.text(type, y, muted, "PAYLOAD");
-  c.text(snr, y, muted, "SNR");
-  c.text(rssi, y, muted, "RSSI");
-  c.text(hop, y, muted, m.small() ? "H" : "HOP");
-  c.box(left, m.wireTop()-1, m.bodyWidth(), 1, edge);
-  if (!log.count) c.text(m.width/2-76, m.height/2-8, muted, "WAITING FOR PACKETS");
-  for (int i = 0; i < log.count; ++i) {
-    const PacketRow& r = log.rows[log.index(i)];
+  if (c.chrome) {
+    c.text(left, y, muted, "TIME");
+    c.text(act, y, muted, "ACT");
+    c.text(type, y, muted, "PAYLOAD");
+    c.text(snr, y, muted, "SNR");
+    c.text(rssi, y, muted, "RSSI");
+    c.text(hop, y, muted, m.small() ? "H" : "HOP");
+    c.box(left, m.wireTop()-1, m.bodyWidth(), 1, edge);
+  }
+  for (int i = 0; i < WireLog::capacity; ++i) {
     int row = m.wireTop()+i*m.wireRow();
     y = row + (m.wireRow()-16)/2;
-    if (i%2) c.box(left, row, m.bodyWidth(), m.wireRow(), bezel);
+    const PacketRow& r = log.rows[log.index(i)];
+    uint32_t sig = i < log.count ? r.seconds : 0;
+    if (i < log.count) {
+      sig = (sig ^ (r.local<<24 | r.type<<16 | r.hops<<8 | uint8_t(r.snrQ4))) * 16777619u;
+      sig = (sig ^ uint16_t(r.rssi)) * 16777619u + uint32_t(r.action) + 2;
+    } else if (!log.count && i == 3) sig = 1;
+    if (!c.changed({left, row, m.bodyWidth(), m.wireRow()}, sig)) continue;
+    c.box(left, row, m.bodyWidth(), m.wireRow(), i%2 ? bezel : black);
+    if (i >= log.count) {
+      if (!log.count && i == 3) c.text(m.width/2-76, y, muted, "WAITING FOR PACKETS");
+      continue;
+    }
     char buf[24];
     uint32_t t = r.seconds;
     snprintf(buf, sizeof(buf), "%s%02lu:%02lu:%02lu", r.local ? "" : "+",
              (unsigned long)(r.local ? t/3600%24 : t/3600),
              (unsigned long)(t/60%60), (unsigned long)(t%60));
-    c.field(left, y, (act-left)/8, muted, buf);
+    c.plainField(left, y, (act-left)/8, muted, buf);
     if (r.action == Action::Forward) c.text(act, y, blue, "FWD");
     else if (r.action == Action::Duplicate) c.text(act, y, salmon, "DROP");
     else c.text(act, y, green, "RX");
-    c.field(type, y, (snr-type)/8, white, payload(r.type));
+    c.plainField(type, y, (snr-type)/8, white, payload(r.type));
     snprintf(buf, sizeof(buf), "%+.1f", r.snrQ4/4.0);
-    c.field(snr, y, 5, white, buf, true);
+    c.plainField(snr, y, 5, white, buf, true);
     snprintf(buf, sizeof(buf), "%d", r.rssi);
-    c.field(rssi, y, 4, white, buf, true);
+    c.plainField(rssi, y, 4, white, buf, true);
     snprintf(buf, sizeof(buf), "%u", r.hops);
-    c.field(hop, y, 2, white, buf, true);
+    c.plainField(hop, y, 2, white, buf, true);
   }
 }
 }  // namespace tft480
