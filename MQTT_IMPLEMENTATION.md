@@ -476,7 +476,8 @@ Observer builds with a screen:
 | Command | Purpose | Default |
 |---------|---------|---------|
 | `get/set display.timeout <0-3600>` | Seconds before the screen blanks; `0` keeps it on | 60 |
-| `get/set display.flip on\|off` | Rotate 180 degrees. Survives updates, so check it if a screen looks upside down | off |
+| `get/set display.rotate 0-3` | Clockwise quarter turns from the build orientation. The reply reports any display limitation | 0 |
+| `get/set display.flip on\|off` | Set or clear the half-turn bit of `display.rotate` | off |
 
 Tap the panel or press USER to wake or blank the screen.
 

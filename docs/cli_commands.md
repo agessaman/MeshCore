@@ -766,19 +766,27 @@ countdown. Tap the panel or press the USER button to wake or blank it by hand.
 
 ---
 
-#### Rotate the display 180 degrees
+#### Rotate the observer display
 **Usage:**
+- `get display.rotate`
+- `set display.rotate <turns>`
 - `get display.flip`
 - `set display.flip <state>`
 
 **Parameters:**
-- `state`: `0`/`off` (as built) or `1`/`on` (rotated 180 degrees)
+- `turns`: clockwise quarter turns from the build's orientation. Use `0` (as built, default),
+  `1` (90 degrees), `2` (180 degrees), or `3` (270 degrees).
+- `state`: `1`/`on` sets the half-turn bit (0 to 2, 1 to 3). `0`/`off` clears it
+  (2 to 0, 3 to 1). For example, after `set display.rotate 1`, running
+  `set display.flip on` changes the saved rotation to 3.
 
-**Default:** `0`
+Changes apply live. Both getters report the saved setting. The set reply and boot log
+report what the display can show. The R8 TFT keeps its build's portrait or landscape
+layout, so 1 shows 0 degrees and 3 shows 180 degrees. Fixed displays stay as built.
+Nodes without an observer display can still save the setting.
 
-**Note:** Observer builds with a display only, for a board mounted the other way up. This is
-persisted config, so it survives a firmware update - a node that looks upside down after an
-update may simply still be carrying `display.flip 1`. The boot log reports the current state.
+An existing `display.flip on` upgrades to 2. Older firmware reads the half-turn bit.
+If it rewrites the settings, a later upgrade restores 0 or 2.
 
 ---
 
