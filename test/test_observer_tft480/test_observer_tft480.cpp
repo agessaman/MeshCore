@@ -891,6 +891,32 @@ struct Display : Canvas {
   }
 };
 
+TEST(TFT480, LegendMatchesFreshAcrossFirstSampleAndGap) {
+  for (auto m : profiles) for (int tab : {0, 1}) {
+    Controls s;
+    s.tab = tab;
+    RenderPlan plan;
+    plan.orient(m);
+    Display out(m);
+    History h;
+    Totals totals;
+    for (unsigned now : {0u, 15000u, 60000u, 75000u}) {
+      totals.rx += 2;
+      totals.rxMs += 30;  // 2 per mille over 15 seconds.
+      h.sample(now, totals);
+      plan.start(tab);
+      frame(plan, s);
+      graph(plan, s, h, now/1000, "Station");
+      ASSERT_TRUE(plan.valid());
+      while (plan.pending()) plan.replayOne(out);
+      Display fresh(m);
+      frame(fresh, s);
+      graph(fresh, s, h, now/1000, "Station");
+      EXPECT_TRUE(out.buffer == fresh.buffer) << tab << " at " << now;
+    }
+  }
+}
+
 TEST(TFT480, InspectRestoresPlotWithoutReplayingTraces) {
   History h;
   Totals t;

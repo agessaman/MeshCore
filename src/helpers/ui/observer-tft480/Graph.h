@@ -49,7 +49,9 @@ struct Plot {
         stride(!mix && s.detail ? 1 : 4), capacity(s.minutes*4/stride),
         samples(h.size() > 0 ? h.size()-1 : 0),
         pen(m.small() ? (stride == 1 ? 3 : 2) : stride == 1 ? 2 : s.minutes == 60 ? 1 : 0),
-        peak(air ? 10 : 5), signature(capacity*2+mix) {
+        peak(air ? 10 : 5), signature(DisplayFrameSignature::INITIAL) {
+    mixIn(capacity);
+    mixIn(mix);
     if (samples > capacity*stride) samples = capacity*stride;
     count = (samples+stride-1)/stride;
     mixIn(count);
@@ -336,10 +338,11 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   }
   p.cursor(c, at, current, repaint);
 
-  uint32_t sig = p.mix ? 1 : p.count ? 2 : 0;
+  uint32_t sig = DisplayFrameSignature::INITIAL;
   if (p.mix) for (auto count : p.totals.counts) sig = (sig ^ count)*16777619u;
   else for (int j = 0; j < p.channels(); ++j) sig = (sig ^ p.reading(current, j))*16777619u;
   if (m.vertical() && p.air) sig = (sig ^ windowTenths(current))*16777619u;
+  sig = (sig ^ (p.mix ? 1u : p.count ? 2u : 0u))*16777619u;
   Rect legend = {plot.x, plot.y+plot.h, plot.w, 0};
   legend.h = m.footer()-m.inset()-legend.y;
   if (c.changed(legend, sig)) {

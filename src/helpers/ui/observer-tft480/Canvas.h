@@ -33,6 +33,10 @@ inline Color blend(Color a, Color b, uint8_t coverage) {
   return Color(pair | (pair >> 16));
 }
 
+inline uint32_t fieldSignature(const char* text, uint32_t style) {
+  return (DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, text) ^ style)*16777619u;
+}
+
 struct Canvas {
   bool chrome = true;
   // Called in stable layout order for each dynamic rectangle on a tab.
@@ -101,7 +105,7 @@ struct Canvas {
     if (*value && n) buf[n-1] = '~';
     buf[n] = 0;
     Rect bounds = {x, y, cells*8*scale, 16*scale};
-    if (track && !changed(bounds, DisplayFrameSignature::append(color, buf))) return;
+    if (track && !changed(bounds, fieldSignature(buf, color))) return;
     if (track && !chrome) box(x, y, bounds.w, bounds.h, bg);
     if (n) text(x + (right ? (cells-n)*8*scale : 0), y, color, buf, scale);
   }
@@ -178,7 +182,7 @@ struct Controls {
 };
 
 inline void button(Canvas& c, Rect r, const char* label, bool active = false) {
-  if (!c.changed(r, DisplayFrameSignature::append(active, label))) return;
+  if (!c.changed(r, fieldSignature(label, active))) return;
   c.box(r.x, r.y, r.w, r.h, active ? muted : edge);
   c.box(r.x+1, r.y+1, r.w-2, r.h-2, active ? rgb(0xc7b9bd) : face);
   c.text(r.x+(r.w-int(strlen(label))*8)/2, r.y+r.h/2-9, active ? headerBg : white, label);
@@ -232,7 +236,7 @@ inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy,
   int clearTop = m.small() ? m.titleTop() : 4;
   int titleCells = m.vertical() ? (s.tab == 3 ? 6 : 7) : (s.tab == 3 ? 8 : 12);
   Rect caption = {m.margin, clearTop, titleCells*8*m.dataScale, m.subtitle()-clearTop};
-  if (c.changed(caption, DisplayFrameSignature::append(0, title))) {
+  if (c.changed(caption, DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, title))) {
     if (!c.chrome) c.box(caption.x, caption.y, caption.w, caption.h, headerBg);
     c.text(caption.x, m.titleTop(), white, title, m.dataScale);
   }
