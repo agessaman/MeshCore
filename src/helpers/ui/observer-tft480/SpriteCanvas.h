@@ -164,10 +164,10 @@ public:
   }
   void dot(int x, int y, int r, Color col) override { image.fillCircle(x, y, r, col); }
   void line(int x, int y, int x2, int y2, Color col) override { image.drawLine(x, y, x2, y2, col); }
-  void backdrop(Rect r, bool save) override {
+  void backdrop(Rect r, bool save, int offset) override {
     for (int j = 0; j < r.h; ++j) {
       auto* src = framebuffer + (r.y+j)*metrics.width + r.x;
-      auto* dst = strip + (r.y+j-metrics.header)*r.w;
+      auto* dst = strip + offset+j*r.w;
       if (save) memcpy(dst, src, r.w*sizeof(*src));
       else memcpy(src, dst, r.w*sizeof(*src));
     }

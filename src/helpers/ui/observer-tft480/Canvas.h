@@ -37,14 +37,18 @@ inline uint32_t fieldSignature(const char* text, uint32_t style) {
   return (DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, text) ^ style)*16777619u;
 }
 
+struct Cursor {
+  Rect parts[4] = {};  // Guide, then one ring and its leader per channel.
+};
+
 struct Canvas {
   bool chrome = true;
   // Called in stable layout order for each dynamic rectangle on a tab.
   virtual bool changed(Rect, uint32_t) { return true; }
-  // The guide, leaders and rings occupy at most 45 x 210 pixels (portrait plot).
-  static constexpr int stripPixels = 45*210;
-  virtual bool cursor(Rect, bool, int) { return true; }
-  virtual void backdrop(Rect, bool) {}
+  // One guide column, an 18px RX ring and two 12px rings with leaders.
+  static constexpr int stripPixels = 210 + 18*18 + (12+14)*12 + (12+28)*12;
+  virtual bool cursor(const Cursor&, bool, int) { return true; }
+  virtual void backdrop(Rect, bool, int) {}
   // Q4 coordinates retain fractions between tightly spaced samples.
   int phase[3] = {};
   virtual void trace(int x, int y, int x2, int y2, Color col, int flags) {

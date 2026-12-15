@@ -186,10 +186,11 @@ struct Plot {
     }
     int x = (x16(at)+8)/16;
     int dir = x > m.width/2 ? -1 : 1;
-    Rect strip = {x-(dir < 0 ? 36 : 9), m.header, 45, m.plot().h};
-    if (!c.cursor(strip, repaint, at)) return;
-    for (int y = m.top()-4; y < m.bottom(false); y += 8)
-      c.box(x, y, 1, 3, rgb(0x94868d));
+    Cursor cursor;
+    cursor.parts[0] = {x, m.header, 1, m.plot().h};
+    constexpr int widths[] = {64, 52, 42, 32};
+    int stroke = widths[pen];
+    int radius[] = {stroke*3/2, stroke*17/20, stroke*17/20};
     int xx[3], yy[3];
     for (int j = 0; j < channels(); ++j) {
       xx[j] = x;
@@ -200,12 +201,18 @@ struct Plot {
           k = -1;
         }
       }
-      if (xx[j] != x) c.line(x, (yy[j]+8)/16, xx[j], (yy[j]+8)/16, pens[j]);
+      // Include the antialias fringe and the horizontal leader.
+      int pad = (radius[j]+stroke/2+8+15)/16;
+      int left = dir < 0 ? xx[j] : x;
+      cursor.parts[j+1] = {left-pad, (yy[j]+8)/16-pad, 2*pad+dir*(xx[j]-x), 2*pad};
     }
-    constexpr int widths[] = {64, 52, 42, 32};
-    int stroke = widths[pen];
+    if (!c.cursor(cursor, repaint, at)) return;
+    for (int y = m.top()-4; y < m.bottom(false); y += 8)
+      c.box(x, y, 1, 3, rgb(0x94868d));
     for (int j = 0; j < channels(); ++j)
-      c.ring(x16(at)+(xx[j]-x)*16, yy[j], j ? stroke*17/20 : stroke*3/2, stroke, pens[j]);
+      if (xx[j] != x) c.line(x, (yy[j]+8)/16, xx[j], (yy[j]+8)/16, pens[j]);
+    for (int j = 0; j < channels(); ++j)
+      c.ring(x16(at)+(xx[j]-x)*16, yy[j], radius[j], stroke, pens[j]);
   }
 };
 

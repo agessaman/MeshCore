@@ -902,11 +902,11 @@ struct Display : Canvas {
     if (y < metrics.legend()*16) ++segments;
     Canvas::trace(x, y, x2, y2, col, flags);
   }
-  void backdrop(Rect r, bool save) override {
+  void backdrop(Rect r, bool save, int offset) override {
     for (int j = 0; j < r.h; ++j)
       for (int i = 0; i < r.w; ++i) {
         auto& src = buffer.at((r.y+j)*metrics.width+r.x+i);
-        auto& dst = saved.at((r.y+j-metrics.header)*r.w+i);
+        auto& dst = saved.at(offset+j*r.w+i);
         if (save) dst = src;
         else src = dst;
       }
@@ -1001,18 +1001,18 @@ TEST(TFT480, InspectRestoresPlotWithoutReplayingTraces) {
       auto before = out.buffer;
       while (plan.pending()) plan.replayOne(out);
       if (moved) EXPECT_EQ(out.segments, 0);
+      int plotPixels = 0;
       for (int i = 0; i < plan.regions(); ++i) {
         auto r = plan.region(i);
+        if (r.y >= m.header && r.y < m.legend()) plotPixels += r.w*r.h;
         ASSERT_GE(r.x, 0);
         ASSERT_LE(r.x+r.w, m.width);
         ASSERT_LE(r.y+r.h, m.height);
-        if (moved && r.y == m.header) {
-          EXPECT_EQ(r.w, 45);
-          EXPECT_EQ(r.h, m.plot().h);
-        }
+        if (moved && r.h == m.plot().h) EXPECT_EQ(r.w, 1);
         for (int j = r.y; j < r.y+r.h; ++j)
           memcpy(&before[j*m.width+r.x], &out.buffer[j*m.width+r.x], r.w*sizeof(Color));
       }
+      if (moved) EXPECT_LE(plotPixels, 2*Canvas::stripPixels);
       EXPECT_TRUE(before == out.buffer) << "Changed pixels outside dirty rectangles";
       Display fresh(m);
       frame(fresh, s);
@@ -1034,6 +1034,36 @@ TEST(TFT480, InspectRestoresPlotWithoutReplayingTraces) {
         EXPECT_FALSE(plan.chrome);
         draw(m.width/2, true);
       }
+    }
+  }
+}
+
+TEST(TFT480, CursorBudgetWithThreeCoincidentReadings) {
+  History h;
+  for (int i = 0; i < 90; ++i) h.sample(i*15000, {});
+  for (auto m : {Metrics::wide(), Metrics::portrait()}) {
+    Controls s;
+    RenderPlan plan;
+    plan.orient(m);
+    Display out(m);
+    for (int x : {m.left(), m.right()}) {
+      s.inspectX = x;
+      plan.start(0);
+      frame(plan, s);
+      graph(plan, s, h, 1400, "");
+      ASSERT_TRUE(plan.valid());
+      while (plan.pending()) plan.replayOne(out);
+      Display fresh(m);
+      frame(fresh, s);
+      graph(fresh, s, h, 1400, "");
+      EXPECT_TRUE(fresh.buffer == out.buffer);
+      if (x == m.left()) continue;
+      int pixels = 0;
+      for (int i = 0; i < plan.regions(); ++i) {
+        Rect r = plan.region(i);
+        if (r.y >= m.header && r.y < m.legend()) pixels += r.w*r.h;
+      }
+      EXPECT_EQ(pixels, 2*(m.plot().h + 18*18 + 26*12 + 40*12));
     }
   }
 }
@@ -1068,7 +1098,7 @@ TEST(TFT480, PortraitChartHasOneFixedViewport) {
       EXPECT_EQ(p.y16(p.peak), 16*m.top());
       EXPECT_EQ(m.mixLegend(), seam);
       EXPECT_EQ(m.legend(), seam);
-      EXPECT_LE(area.h*45, Canvas::stripPixels);
+      EXPECT_LE(area.h, 210);
       EXPECT_EQ(s.tap(m.left(), seam-1, true, m), p.mix ? Controls::Ignore : Controls::Update);
       EXPECT_EQ(s.tap(m.left(), seam, true, m), Controls::Ignore);
     }

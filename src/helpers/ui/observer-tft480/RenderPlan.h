@@ -21,7 +21,7 @@ class RenderPlan : public Canvas {
   uint32_t signatures[maxRegions] = {};
   Rect dirty[maxRegions];
   int tab = -1, slot = 0, used = 0, written = 0, next = 0, count = 0;
-  Rect previousStrip = {};
+  Cursor previousCursor = {};
   int previousSample = -1;
   bool overflow = false;
 
@@ -41,7 +41,7 @@ public:
     overflow = false;
     slot = used = written = next = count = 0;
     if (chrome) {
-      previousStrip = {};
+      previousCursor = {};
       dirty[count++] = {0, 0, metrics.width, metrics.height};
     }
   }
@@ -83,24 +83,28 @@ public:
     int step = 8192/w;
     for (int i = 0; i < h; i += step) add(Box, x, y+i, w, h-i < step ? h-i : step, col);
   }
-  // Save the bare plot under the moving cursor. Changing only the
-  // inspection point requires two narrow transfers and no trace replay.
-  bool cursor(Rect r, bool repaint, int sample) override {
-    if (r.w*r.h > stripPixels || count > maxRegions-2) { overflow = true; return false; }
-    // The markers flip sides at mid-screen. Two different samples can
-    // occupy exactly the same strip when crossing that boundary.
-    if (!repaint && previousStrip.w && previousSample == sample) return false;
-    auto queue = [&](Rect strip, bool save) {
-      if (!repaint) dirty[count++] = strip;
-      const int rows = 1024/strip.w;
-      for (int y = 0; y < strip.h; y += rows)
-        add(Backdrop, strip.x, strip.y+y, strip.w, strip.h-y < rows ? strip.h-y : rows, 0, save);
+  // Restore every old part before saving any new one. Overlapping
+  // rectangles then always contain the same bare plot pixels.
+  bool cursor(const Cursor& current, bool repaint, int sample) override {
+    if (!repaint && previousSample == sample) return false;
+    auto queue = [&](const Cursor& cursor, bool save) {
+      int offset = 0;
+      for (Rect part : cursor.parts) {
+        if (!part.w) continue;
+        if (offset+part.w*part.h > stripPixels || count == maxRegions) {
+          overflow = true;
+          return;
+        }
+        if (!repaint) dirty[count++] = part;
+        add(Backdrop, part.x, part.y, part.w, part.h, offset, save);
+        offset += part.w*part.h;
+      }
     };
-    if (!repaint && previousStrip.w) queue(previousStrip, false);
-    if (r.w) queue(r, true);
-    previousStrip = r;
+    if (!repaint) queue(previousCursor, false);
+    queue(current, true);
+    previousCursor = current;
     previousSample = sample;
-    return r.w != 0;
+    return current.parts[0].w != 0;
   }
   void stipple(Rect r, Color col) override {
     const int rows = 512/r.w;
@@ -132,7 +136,7 @@ public:
     switch (op.kind) {
       case Box: out.box(op.x, op.y, op.a, op.b, op.color, op.arg); break;
       case Stipple: out.stipple({op.x, op.y, op.a, op.b}, op.color); break;
-      case Backdrop: out.backdrop({op.x, op.y, op.a, op.b}, op.arg); break;
+      case Backdrop: out.backdrop({op.x, op.y, op.a, op.b}, op.arg, op.color); break;
       case KeyBand: out.keyBand(op.x, op.y, op.a); break;
       case Ring: out.ring(op.x, op.y, op.a, op.b, op.color); break;
       case Dot: out.dot(op.x, op.y, op.a, op.color); break;
