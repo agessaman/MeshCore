@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Metrics.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +12,7 @@ constexpr Color white = 0xF79E, muted = 0xAD76, violet = 0x81D3;
 constexpr Color green = 0x0754, blue = 0x2E9E, salmon = 0xFBAC;
 
 struct Canvas {
+  Metrics metrics = Metrics::wide();
   virtual void box(int x, int y, int w, int h, Color color, int radius = 0) = 0;
   virtual void dot(int x, int y, int r, Color color) = 0;
   virtual void line(int x, int y, int x2, int y2, Color color) = 0;
@@ -38,14 +40,14 @@ struct Controls {
   bool dim = false;
   enum Result { Ignore, Update, Sleep, Wake };
 
-  Result tap(int x, int y, bool awake) {
+  Result tap(int x, int y, bool awake, const Metrics& m = Metrics::wide()) {
     if (!awake) return Wake;
-    if (x < 0 || x >= 480 || y < 0 || y >= 320) return Ignore;
-    if (y >= 256) tab = x / 120;
-    else if (y >= 48) return Ignore;
-    else if (x >= 408) return Sleep;
-    else if (x >= 338) dim = !dim;
-    else if (x < 236 || tab == 3) return Ignore;
+    if (x < 0 || x >= m.width || y < 0 || y >= m.height) return Ignore;
+    if (y >= m.keyTop()) tab = x / m.keyWidth();
+    else if (y >= m.header) return Ignore;
+    else if (x >= m.sleepX()) return Sleep;
+    else if (x >= m.dimX()) dim = !dim;
+    else if (x < m.actionX() || tab == 3) return Ignore;
     else if (tab == 2) hold = !hold;
     else minutes = minutes == 20 ? 60 : 20;
     return Update;
@@ -54,36 +56,46 @@ struct Controls {
   void cycle() { tab = (tab + 1) % 4; }
 };
 
-inline void button(Canvas& c, int x, int w, const char* label, bool active = false) {
-  c.box(x, 8, w, 32, active ? salmon : edge, 5);
-  c.box(x+1, 9, w-2, 30, active ? 0x6186 : face, 4);
-  c.text(x+w/2-strlen(label)*4, 16, white, label);
+inline void button(Canvas& c, int x, int end, const char* label, bool active = false) {
+  const auto& m = c.metrics;
+  int pad = m.inset();
+  int w = end-x-2*pad, h = m.header-4*pad;
+  x += pad;
+  c.box(x, 2*pad, w, h, active ? salmon : edge, 4);
+  c.box(x+1, 2*pad+1, w-2, h-2, active ? 0x6186 : face, 3);
+  c.text(x+(w-int(strlen(label))*8)/2, (m.header-16)/2, white, label);
 }
 
 inline void frame(Canvas& c, const Controls& s) {
+  const auto& m = c.metrics;
   static const char* titles[] = {"TRAFFIC", "AIRTIME", "WIRE MONITOR", "STATUS"};
-  c.box(0, 0, 480, 320, bezel);
-  c.box(5, 4, 470, 249, edge, 6);
-  c.box(6, 5, 468, 247, black, 5);
-  c.box(7, 6, 466, 39, bezel, 4);
-  c.text(18, 9, white, titles[s.tab], 2);
-  if (s.tab < 2) button(c, 242, 88, s.minutes == 20 ? "20 MIN >" : "60 MIN >");
-  if (s.tab == 2) button(c, 242, 88, s.hold ? "RESUME" : "HOLD II", s.hold);
-  button(c, 340, 60, s.dim ? "BRIGHT" : "DIM");
-  button(c, 410, 58, "SLEEP");
-  c.box(7, 45, 466, 1, violet);
+  int pad = m.inset();
+  c.box(0, 0, m.width, m.height, bezel);
+  c.box(pad, pad, m.width-2*pad, m.keyTop()-2*pad, edge, 5);
+  c.box(pad+1, pad+1, m.width-2*pad-2, m.keyTop()-2*pad-2, black, 4);
+  c.box(pad+2, pad+2, m.width-2*pad-4, m.header-pad-2, bezel, 3);
+  c.text(m.margin, m.header/2-8*m.titleScale, white, titles[s.tab], m.titleScale);
+  if (s.tab < 2) button(c, m.actionX(), m.dimX(), m.small() ?
+      (s.minutes == 20 ? "20M" : "60M") : (s.minutes == 20 ? "20 MIN >" : "60 MIN >"));
+  if (s.tab == 2) button(c, m.actionX(), m.dimX(), s.hold ? (m.small() ? "RUN" : "RESUME") : "HOLD", s.hold);
+  button(c, m.dimX(), m.sleepX(), s.dim ? (m.small() ? "LIGHT" : "BRIGHT") : "DIM");
+  button(c, m.sleepX(), m.width-pad-2, "SLEEP");
+  c.box(pad+2, m.header-1, m.width-2*pad-4, 1, violet);
   for (int i = 0; i < 4; i++) {
-    int x = 120*i;
+    int x = m.keyWidth()*i + pad, y = m.keyTop()+pad;
+    int w = m.keyWidth()-2*pad, h = m.keys-2*pad;
     bool on = i == s.tab;
-    c.box(x+5, 258, 110, 58, 0, 7);
-    c.box(x+8, 259, 104, 52, edge, 6);
-    c.box(x+9, 261, 102, 49, face, 5);
-    c.box(x+12, 264, 96, 43, on ? 0x2105 : bezel, 4);
+    c.box(x, y, w, h, 0, 6);
+    c.box(x+2, y+1, w-4, h-pad-2, edge, 5);
+    c.box(x+3, y+3, w-6, h-pad-5, face, 4);
+    c.box(x+6, y+5, w-12, h-pad-10, on ? 0x2105 : bezel, 3);
     char number[] = {char('1'+i), 0};
-    c.text(x+30, 269, on ? white : muted, number, 2);
-    c.dot(x+83, 285, 10, on ? 0x50C3 : black);
-    c.dot(x+83, 285, 7, on ? 0xF945 : face);
-    c.dot(x+81, 283, 3, on ? 0xFD93 : edge);
+    int mid = y+(h-pad)/2;
+    c.text(x+w/4, mid-8*m.titleScale, on ? white : muted, number, m.titleScale);
+    int led = x+w*3/4, radius = h/6;
+    c.dot(led, mid, radius, on ? 0x50C3 : black);
+    c.dot(led, mid, radius-2, on ? 0xF945 : face);
+    c.dot(led-1, mid-1, radius/3, on ? 0xFD93 : edge);
   }
 }
 }  // namespace tft480

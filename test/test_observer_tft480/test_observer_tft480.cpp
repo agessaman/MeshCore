@@ -13,8 +13,8 @@ struct Bounds : Canvas {
   void box(int x, int y, int w, int h, Color, int) override {
     EXPECT_GE(x, 0);
     EXPECT_GE(y, 0);
-    EXPECT_LE(x+w, 480);
-    EXPECT_LE(y+h, 320);
+    EXPECT_LE(x+w, metrics.width);
+    EXPECT_LE(y+h, metrics.height);
   }
   void dot(int x, int y, int r, Color col) override {
     box(x-r, y-r, r*2+1, r*2+1, col, 0);
@@ -25,10 +25,10 @@ struct Bounds : Canvas {
   }
   void text(int x, int y, Color, const char* value, int scale) override {
     int w = strlen(value)*8*scale, h = 16*scale;
-    EXPECT_GE(x, 7);
-    EXPECT_LE(x+w, 473) << value;
+    EXPECT_GE(x, metrics.inset());
+    EXPECT_LE(x+w, metrics.width-metrics.inset()) << value;
     EXPECT_GE(y, 5);
-    EXPECT_LE(y+h, y < 46 ? 45 : y < 256 ? 251 : 310);
+    EXPECT_LE(y+h, y < metrics.header ? metrics.header : y < metrics.keyTop() ? metrics.keyTop()-metrics.inset() : metrics.height);
     for (const auto& l : labels)
       EXPECT_TRUE(x+w <= l.x || y+h <= l.y || x >= l.x+l.w || y >= l.y+l.h)
           << value << " overlaps " << l.value;
@@ -147,6 +147,33 @@ TEST(TFT480, AllBrokerSlotsAndLongFields) {
     b.published = UINT32_MAX;
   }
   status(c, s);
+}
+
+TEST(TFT480, CompactLayoutAndHitTargets) {
+  Controls controls;
+  auto m = Metrics::compact();
+  for (int i = 0; i < 4; ++i) {
+    Bounds c;
+    c.metrics = m;
+    controls.tap(i*m.keyWidth()+40, m.keyTop()+12, true, m);
+    ASSERT_EQ(controls.tab, i);
+    frame(c, controls);
+    if (i < 2) graph(c, controls, History{}, UINT32_MAX, "A long station name fits");
+    if (i == 2) {
+      WireLog log;
+      for (int j = 0; j < 7; ++j) log.push({nullptr, 0, false, 10, 63, -128, -130, Action::Duplicate});
+      wire(c, log);
+    }
+    if (i == 3) {
+      Status s;
+      for (auto& slot : s.slots) {
+        slot.name = "mqtt.example.com";
+        slot.state = "BACKOFF";
+        slot.published = UINT32_MAX;
+      }
+      status(c, s);
+    }
+  }
 }
 
 int main(int argc, char** argv) {

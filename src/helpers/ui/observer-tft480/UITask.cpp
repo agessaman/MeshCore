@@ -87,7 +87,7 @@ void UITask::pollInput(unsigned long now) {
   if (taps.update(now, display.sample(x, y))) {
     extendAutoOff();
     if (!display.isOn() || display.dashboard) {
-      auto result = controls.tap(x, y, display.isOn());
+      auto result = controls.tap(x, y, display.isOn(), display.canvas.metrics);
       if (result == tft480::Controls::Wake) wakeDisplay();
       if (result == tft480::Controls::Sleep) display.turnOff();
       if (result != tft480::Controls::Ignore) invalidateFrame();
