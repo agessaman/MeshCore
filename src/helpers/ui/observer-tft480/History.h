@@ -7,6 +7,7 @@ struct Totals {
 };
 
 struct Window {
+  uint32_t elapsedMs = 0;
   uint32_t rx = 0, fwd = 0, drop = 0, crc = 0, rxPermille = 0, txPermille = 0;
 };
 
@@ -70,6 +71,7 @@ public:
     result.crc = a.crc - b.crc;
     // Normalize airtime to tenths of one percent over actual elapsed time.
     uint32_t elapsed = end.time - start.time;
+    result.elapsedMs = elapsed;
     result.rxPermille = (uint64_t)(a.rxMs - b.rxMs) * 1000 / elapsed;
     result.txPermille = (uint64_t)(a.txMs - b.txMs) * 1000 / elapsed;
     return result;

@@ -7,195 +7,329 @@ inline void uptime(char* buf, size_t size, uint32_t seconds) {
   snprintf(buf, size, "%luh %02lum", (unsigned long)(seconds / 3600), (unsigned long)(seconds / 60 % 60));
 }
 
-constexpr Color mixColors[All] = {green, 0xFEC7, 0x64BF, salmon, 0xE6FF, blue, 0xFB58, muted};
-
+constexpr Color mixColors[All] = {green, rgb(0xffd461), rgb(0x7e9cef), salmon, rgb(0xdfc6f3),
+                                  blue, rgb(0xf593c9), rgb(0x999ca6)};
 constexpr Bucket stackOrder[All] = {TracePacket, Group, Other, TextMessage, Advert, Request, Ack, Path};
+constexpr Color pens[] = {green, blue, salmon};
 
 inline void mixLegend(Canvas& c, const PacketMix& window) {
   const auto& m = c.metrics;
-  int columns = m.vertical() ? 2 : m.small() ? 3 : 4;
+  const auto groups = m.mixGroups();
   for (int j = 0; j < All; ++j) {
     Bucket type = stackOrder[j];
-    uint32_t count = window.counts[type];
-    unsigned share = window.total ? (100*count + window.total/2)/window.total : 0;
-    char buf[32], number[12];
-    if (count >= 1000000) snprintf(number, sizeof(number), "%luM", (unsigned long)(count/1000000));
-    else if (count >= 10000) snprintf(number, sizeof(number), "%luk", (unsigned long)(count/1000));
-    else snprintf(number, sizeof(number), "%lu", (unsigned long)count);
-    const char* format = m.small() ? (share == 100 ? "%s%4s %3u%%" : "%s %3s %2u%%") : "%s %4s %3u%%";
-    snprintf(buf, sizeof(buf), format, abbreviation(type), number, share);
-    int x = m.margin + (j%columns)*m.bodyWidth()/columns;
-    c.text(x, m.mixLegend() + (j/columns)*m.row, mixColors[type], buf);
+    unsigned long count = window.counts[type];
+    char number[12], percent[8];
+    if (count >= 1000000) snprintf(number, sizeof(number), "%luM", count/1000000);
+    else if (count >= 10000) snprintf(number, sizeof(number), "%luk", count/1000);
+    else snprintf(number, sizeof(number), "%lu", count);
+    if (count && 100*count < window.total) strcpy(percent, "<1%");
+    else snprintf(percent, sizeof(percent), "%lu%%", window.total ? (100*count+window.total/2)/window.total : 0ul);
+    int x = groups.start(j%m.mixColumns());
+    int y = m.mixLegend() + (j/m.mixColumns())*m.row;
+    const int end = x + groups.span;
+    if (!m.small()) c.box(x, y+4, 5, 10, mixColors[type]);
+    c.text(x+(m.small() ? 0 : 10), y, mixColors[type], abbreviation(type));
+    c.plainField(end-68, y, 4, white, number, true);
+    c.plainField(end-32, y, 4, muted, percent, true);
   }
+}
+
+// Keep the domains identical when switching cadence. The one-minute series
+// samples the same rolling counters every fourth endpoint, newest first.
+struct Plot {
+  const Metrics& m;
+  bool air, mix;
+  int stride, capacity, samples, count, pen;
+  uint32_t peak, signature;
+  PacketMix totals;
+
+  Plot(const Metrics& metrics, const Controls& s, const History& h)
+      : m(metrics), air(s.tab == 1), mix(!air && s.mix),
+        stride(!mix && s.detail ? 1 : 4), capacity(s.minutes*4/stride),
+        samples(h.size() > 0 ? h.size()-1 : 0),
+        pen(m.small() ? (stride == 1 ? 3 : 2) : stride == 1 ? 2 : s.minutes == 60 ? 1 : 0),
+        peak(air ? 10 : 5), signature(capacity*2+mix) {
+    if (samples > capacity*stride) samples = capacity*stride;
+    count = (samples+stride-1)/stride;
+    mixIn(count);
+    for (int i = 0; i < samples; i += mix ? 4 : 1) {
+      if (mix) {
+        auto bar = h.mix(i, 4);
+        if (bar.total > peak) peak = bar.total;
+        totals.total += bar.total;
+        for (int j = 0; j < All; ++j) {
+          totals.counts[j] += bar.counts[j];
+          mixIn(bar.counts[j]);
+        }
+      } else {
+        Window v = h.window(i, 4);
+        for (int j = 0; j < channels(); ++j) {
+          uint32_t value = reading(v, j);
+          if (value > peak) peak = value;
+          if (i%stride == 0) mixIn(value);
+        }
+      }
+    }
+    mixIn(peak);
+  }
+
+  void mixIn(uint32_t value) { signature = (signature ^ value)*16777619u; }
+  int channels() const { return air ? 2 : 3; }
+  uint32_t reading(const Window& v, int j) const {
+    return air ? (j ? v.txPermille : v.rxPermille) : (j == 0 ? v.rx : j == 1 ? v.fwd : v.drop);
+  }
+  int x16(int i) const {
+    return m.right()*16 - (i*(m.right()-m.left())*16+(capacity-1)/2)/(capacity-1);
+  }
+  int y16(uint32_t value) const {
+    return m.bottom(mix, air)*16 - int((uint64_t(value)*(m.bottom(mix, air)-m.top())*16+peak/2)/peak);
+  }
+  int index(int x) const {
+    if (x < 0 || x >= m.right() || !count || mix) return 0;
+    int width = m.right()-m.left();
+    int i = ((m.right()-x)*(capacity-1)+width/2)/width;
+    return i >= count ? count-1 : i;
+  }
+
+  void bars(Canvas& c, const History& h) const {
+    auto boundary = [&](int i) {
+      return m.right() - (i*(m.right()-m.left())+capacity/2)/capacity;
+    };
+    for (int i = 0; i < count; ++i) {
+      auto bar = h.mix(i*4, 4);
+      int x = boundary(i+1), width = boundary(i)-x-1;
+      int y = m.bottom(true);
+      uint32_t sum = 0;
+      // Round shared boundaries, never enforce a minimum per category.
+      for (Bucket type : stackOrder) {
+        if (!bar.counts[type]) continue;
+        sum += bar.counts[type];
+        int next = m.bottom(true) - int((uint64_t(sum)*(m.bottom(true)-m.top())+peak/2)/peak);
+        if (next < y) c.box(x, next, width, y-next, mixColors[type]);
+        y = next;
+      }
+    }
+  }
+
+  void traces(Canvas& c, const History& h) const {
+    // One look-ahead identifies isolated reversals. Keep the advancing
+    // history window on the stack, independent of the number of samples.
+    if (count < 2) return;
+    Window from = h.window((count-1)*stride, 4);
+    Window to = h.window((count-2)*stride, 4);
+    bool crest[3] = {};
+    for (int i = count-2; i >= 0; --i) {
+      Window next = i ? h.window((i-1)*stride, 4) : to;
+      for (int j = 0; j < channels(); ++j) {
+        int a = y16(reading(from, j)), b = y16(reading(to, j)), d = y16(reading(next, j));
+        int flags = (pen<<4) | j;
+        if (i == count-2) flags |= NewPath;
+        if (crest[j]) flags |= ReverseStart;
+        crest[j] = (a < b && d < b) || (a > b && d > b);
+        if (crest[j]) flags |= ReverseEnd;
+        c.trace(x16(i+1), a, x16(i), b, pens[j], flags);
+      }
+      from = to;
+      to = next;
+    }
+  }
+
+  void draw(Canvas& c, const History& h) const {
+    int bottom = m.bottom(mix, air);
+    c.line(m.left(), bottom, m.right(), bottom, rgb(0x215148));
+    for (int i = 0; i <= 4; ++i) {
+      int x = m.left()+(i*(m.right()-m.left())+2)/4;
+      c.box(x, bottom+1, 1, 3, rgb(0x504849));
+    }
+    if (!count) c.text(m.width/2-92, (m.top()+bottom)/2-8, muted, "COLLECTING FIRST SAMPLE");
+    else if (mix) bars(c, h);
+    else traces(c, h);
+  }
+
+  void cursor(Canvas& c, int at, const Window& v, bool repaint) const {
+    if (mix || !count) {
+      c.cursor({}, true, -1);
+      return;
+    }
+    int x = (x16(at)+8)/16;
+    int dir = x > m.width/2 ? -1 : 1;
+    Rect strip = {x-(dir < 0 ? 36 : 9), m.header, 45, m.plot(false, air).h};
+    if (!c.cursor(strip, repaint, at)) return;
+    for (int y = m.top()-4; y < m.bottom(false, air); y += 8)
+      c.box(x, y, 1, 3, rgb(0x94868d));
+    int xx[3], yy[3];
+    for (int j = 0; j < channels(); ++j) {
+      xx[j] = x;
+      yy[j] = y16(reading(v, j));
+      for (int k = 0; k < j; ++k) {
+        if (xx[k] == xx[j] && yy[k]-yy[j] < 13*16 && yy[j]-yy[k] < 13*16) {
+          xx[j] += dir*14;
+          k = -1;
+        }
+      }
+      if (xx[j] != x) c.line(x, (yy[j]+8)/16, xx[j], (yy[j]+8)/16, pens[j]);
+    }
+    constexpr int widths[] = {64, 52, 42, 32};
+    int stroke = widths[pen];
+    for (int j = 0; j < channels(); ++j)
+      c.ring(x16(at)+(xx[j]-x)*16, yy[j], j ? stroke*17/20 : stroke*3/2, stroke, pens[j]);
+  }
+};
+
+inline void traceLegend(Canvas& c, const Plot& p, const Window& current) {
+  auto& m = c.metrics;
+  const char* names[] = {"RX", p.air ? "TX" : "FWD", "DUP"};
+  const auto groups = m.legends(p.channels());
+  for (int j = 0; j < p.channels(); ++j) {
+    int x = m.vertical() ? m.margin : groups.start(j);
+    // Capitals and digits occupy bitmap rows 4..13 at either scale.
+    int mid = m.legend(p.air) + 9*m.dataScale + (m.vertical() ? j*m.row*m.dataScale : 0);
+    if (j && !m.vertical()) c.box((groups.end(j-1)+x)/2, mid-5*m.dataScale, 1, 10*m.dataScale, divider);
+    int label = x + (m.small() ? 16 : 28);
+    c.trace((x+m.dataScale)*16, mid*16, (label-(m.small() ? 6 : 8))*16, mid*16,
+            pens[j], NewPath | (m.small() ? 48 : 16) | j);
+    c.text(label, mid-9, pens[j], names[j]);
+    char value[20];
+    uint32_t n = p.reading(current, j);
+    if (!p.count) strcpy(value, "--");
+    else if (p.air) snprintf(value, sizeof(value), "%lu.%lu%%", (unsigned long)n/10, (unsigned long)n%10);
+    else snprintf(value, sizeof(value), "%lu", (unsigned long)n);
+    int scale = !m.small() && (p.air || strlen(value) <= 4) ? 2 : 1;
+    int start = label+32;
+    int right = m.vertical() ? m.bodyRight() : groups.end(j);
+    if (int(strlen(value))*8*scale > right-start) scale = 1;
+    int cells = (right-start)/(8*scale);
+    c.field(right-cells*8*scale, mid-9*scale, cells, white, value, true, scale, false);
+  }
+}
+
+inline void graphFooter(Canvas& c, const Controls& s, const Plot& p, const History& h,
+                        uint32_t seconds, const char* node, int at) {
+  const auto& m = c.metrics;
+  const bool inspect = s.inspectX >= 0 && p.count && !p.mix;
+  char center[40] = {}, left[32] = {}, right[28] = {};
+  if (inspect) {
+    unsigned long age = h.window(0, at*p.stride).elapsedMs/1000;
+    strcpy(left, "INSPECT");
+    if (age) snprintf(center, sizeof(center), "-%lum %02lus", age/60, age%60);
+    else strcpy(center, "NOW");
+    strcpy(right, p.air ? "UTIL" : "PACKETS");
+  } else if (p.air) {
+    strcpy(right, m.small() ? "OBSERVER" : "REPEATER / OBSERVER");
+  } else {
+    auto hour = h.window(0, 240);
+    char up[20], span[14];
+    uptime(up, sizeof(up), seconds);
+    unsigned long duration = hour.elapsedMs/1000;
+    if (duration < 60) snprintf(span, sizeof(span), "%lus", duration);
+    else if (duration == 3600) strcpy(span, "1h");
+    else snprintf(span, sizeof(span), "%lum", duration/60);
+    if (m.small() && seconds >= 1000*86400)
+      snprintf(left, sizeof(left), "UP %lud", (unsigned long)seconds/86400);
+    else if (m.small() && seconds >= 100*3600)
+      snprintf(left, sizeof(left), "UP %lud%02luh", (unsigned long)seconds/86400, (unsigned long)seconds/3600%24);
+    else snprintf(left, sizeof(left), "UP %s", up);
+    snprintf(center, sizeof(center), "PKT/%s %lu", span, (unsigned long)hour.rx);
+    snprintf(right, sizeof(right), "CRC/%s %lu", span, (unsigned long)hour.crc);
+    // At the largest counts, state the shared coverage once instead of
+    // clipping either counter. Uptime remains available in Status.
+    const size_t limit = m.small() ? 13 : 18;
+    if (strlen(center) > limit || strlen(right) > limit) {
+      snprintf(left, sizeof(left), "LAST %s", span);
+      snprintf(center, sizeof(center), "RX %lu", (unsigned long)hour.rx);
+      snprintf(right, sizeof(right), "CRC %lu", (unsigned long)hour.crc);
+    }
+  }
+  const char* label = !inspect && p.air ? node : left;
+  auto sig = DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, label);
+  sig = DisplayFrameSignature::append(DisplayFrameSignature::append(sig, center), right);
+  Rect bounds = {m.margin, m.footer(), m.bodyWidth(), m.vertical() ? m.row+16 : 16};
+  if (!c.changed(bounds, sig)) return;
+  if (!c.chrome) c.box(bounds.x, bounds.y, bounds.w, bounds.h, black);
+  if (m.vertical()) {
+    const int half = m.bodyWidth()/16;
+    c.plainField(m.margin, m.footer(), 2*half, muted, label);
+    if (center[0]) c.plainField(m.margin, m.footer()+m.row, half, white, center);
+    if (!inspect && p.air) c.plainField(m.margin, m.footer()+m.row, 2*half, muted, right);
+    else c.plainField(m.bodyRight()-half*8, m.footer()+m.row, half, muted, right, true);
+    return;
+  }
+  if (m.small() && !inspect && !p.air) {
+    // 38 cells. The longer CRC prefix needs one more cell at UINT32_MAX.
+    const int endCells = strlen(right) > 13 ? 14 : 13;
+    const int last = m.bodyRight()-8*endCells;
+    c.plainField(m.margin, m.footer(), 23-endCells, muted, label);
+    c.plainField(last-14*8, m.footer(), 13, white, center, true);
+    c.plainField(last, m.footer(), endCells, muted, right, true);
+    return;
+  }
+  int leftCells = !inspect && p.air ? m.bodyWidth()/8-int(strlen(right))-2 : m.bodyWidth()/24;
+  c.plainField(m.margin, m.footer(), leftCells, muted, label);
+  int n = int(strlen(center)), limit = m.bodyWidth()/24;
+  if (n > limit) n = limit;
+  if (n) c.plainField(m.width/2-4*n, m.footer(), n, white, center);
+  int cells = !inspect && p.air ? int(strlen(right)) : limit;
+  c.plainField(m.width-m.margin-8*cells, m.footer(), cells, muted, right, true);
 }
 
 inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t seconds,
                   const char* node) {
-  const bool air = s.tab == 1;
-  const bool mix = !air && s.mix;
-  const int points = s.minutes*4;
-  int n = history.size()-1;
-  if (n > points) n = points;
-  Color colors[] = {green, blue, salmon};
-  const char* names[] = {"RX", air ? "TX" : "FWD", "DROP"};
-  uint32_t peak = air ? 10 : 5;
-  char buf[64];
-  uint32_t signature = points*2 + mix;
-  PacketMix window;
-  // Four samples per disjoint minute keeps even the densest hour at
-  // 60 x 8 fills and leaves the vertical scale in packets per minute.
-  for (int i = 0; i < n; i += mix ? 4 : 1) {
-    if (mix) {
-      auto bar = history.mix(i, 4);
-      if (bar.total > peak) peak = bar.total;
-      window.total += bar.total;
-      for (int j = 0; j < All; ++j) {
-        window.counts[j] += bar.counts[j];
-        signature = (signature ^ bar.counts[j]) * 16777619u;
-      }
-      continue;
-    }
-    Window v = history.window(i, 4);
-    signature = (signature ^ (air ? v.rxPermille : v.rx)) * 16777619u;
-    signature = (signature ^ (air ? v.txPermille : v.fwd)) * 16777619u;
-    if (!air) signature = (signature ^ v.drop) * 16777619u;
-    if (air) {
-      if (v.rxPermille > peak) peak = v.rxPermille;
-      if (v.txPermille > peak) peak = v.txPermille;
-    } else {
-      if (v.rx > peak) peak = v.rx;
-      if (v.fwd > peak) peak = v.fwd;
-      if (v.drop > peak) peak = v.drop;
-    }
-  }
   const auto& m = c.metrics;
-  const Rect plot = m.plot(mix, air);
-  const int left = plot.x+2, right = plot.x+plot.w-7;
-  const int top = plot.y+6, bottom = plot.y+plot.h-6;
-  if (air) snprintf(buf, sizeof(buf), "0 - %.1f%%", peak/10.0);
-  else snprintf(buf, sizeof(buf), "0 - %lu PKT/MIN", (unsigned long)peak);
-  c.field(m.margin, m.header+m.inset(), 23, muted, buf);
-  if (!air && !m.vertical()) c.field(right-108, m.header+m.inset(), 8, muted, mix ? "" : "LAST MIN");
-  if (c.chrome) c.text(right-24, m.header+m.inset(), muted, "NOW");
-  if (c.changed(plot, signature)) {
+  Plot p(m, s, history);
+  int at = p.index(s.inspectX);
+  Window current = history.window(at*p.stride, 4);
+  char buf[48], scale[24], step[20];
+  unsigned long seen = (current.elapsedMs+500)/1000;
+  const int cells = m.vertical() ? (m.selector().x-m.margin-4)/8 : m.small() ? 16 : 28;
+  const bool partial = seen && seen != 60;
+  if (p.air)
+    snprintf(scale, sizeof(scale), "0-%lu.%lu%%", (unsigned long)p.peak/10, (unsigned long)p.peak%10);
+  else if (partial)
+    snprintf(scale, sizeof(scale), "0-%lu PKT", (unsigned long)p.peak);
+  else
+    snprintf(scale, sizeof(scale), "0-%lu%s", (unsigned long)p.peak, m.small() ? "/MIN" : " PKT/MIN");
+
+  // A 15-second step still reports a rolling minute. Keep the cadence
+  // separate from the unit, including in the compact header.
+  if (partial) snprintf(step, sizeof(step), m.small() ? "%luS" : "%lu S OBSERVED", seen);
+  else strcpy(step, p.stride == 1 ? (m.small() ? "15S" : "15 S STEPS") : (m.small() ? "1M" : "1 MIN BINS"));
+  if (m.small() && !p.air && !partial && p.stride != 1)
+    snprintf(buf, sizeof(buf), "0-%lu PKT/MIN", (unsigned long)p.peak);
+  else
+    snprintf(buf, sizeof(buf), m.small() ? "%s  %s" : "%s  /  %s", scale, step);
+  if (strlen(buf) > size_t(cells)) {
+    if (partial) snprintf(step, sizeof(step), "%luS", seen);
+    snprintf(buf, sizeof(buf), "%s %s", scale, step);
+  }
+  if (m.vertical()) {
+    // Keep the rate unit and the step explicit even in the narrow header.
+    if (!p.air) snprintf(scale, sizeof(scale), "0-%lu%s", (unsigned long)p.peak, partial ? "PKT" : "/M");
+    if (partial) snprintf(step, sizeof(step), "%luS", seen);
+    else strcpy(step, p.stride == 1 ? "15S" : "1M");
+    const char* start = strlen(scale)+strlen(step)+1 > size_t(cells) ? scale+2 : scale;
+    snprintf(buf, sizeof(buf), "%s %s", start, step);
+  }
+  c.field(m.margin, m.subtitle(), cells, muted, buf, false, 1, true, headerBg);
+
+  const Rect plot = m.plot(p.mix, p.air);
+  bool repaint = c.changed(plot, p.signature);
+  if (repaint) {
     if (!c.chrome) c.box(plot.x, plot.y, plot.w, plot.h, black);
-    for (int i = 0; i <= 4; ++i) {
-      int y = top+i*(bottom-top)/4, x = left+i*(right-left)/4;
-      c.line(left, y, right, y, bezel);
-      c.line(x, top, x, bottom, bezel);
-    }
-    for (int y = top-3; y <= bottom; y += 8) c.box(right, y, 1, 4, muted);
-    if (n <= 0) c.text(m.width/2-92, (top+bottom)/2-8, muted, "COLLECTING FIRST SAMPLE");
-    if (mix) {
-      for (int i = 0; i < n; i += 4) {
-        auto bar = history.mix(i, 4);
-        int x = right - (i+4)*(right-left)/points;
-        int width = right - i*(right-left)/points - x - 1;
-        int remaining = 0;
-        for (auto count : bar.counts) if (count) ++remaining;
-        // Reserve a pixel per nonempty category and one per separator.
-        int height = bar.total*(bottom-top)/peak;
-        if (height < 2*remaining-1) height = 2*remaining-1;
-        if (height) c.box(x, bottom-height, width, height, black);
-        int y = bottom;
-        uint32_t sum = 0;
-        for (Bucket type : stackOrder) {
-          if (!bar.counts[type]) continue;
-          sum += bar.counts[type];
-          --remaining;
-          int next = bottom - sum*height/bar.total;
-          if (next < bottom-height+2*remaining) next = bottom-height+2*remaining;
-          if (next >= y) next = y-1;
-          if (type == Other) c.stipple({x, next, width, y-next}, muted);
-          else c.box(x, next, width, y-next, mixColors[type]);
-          y = next-1;
-        }
-      }
-    } else {
-      int last[3] = {}, prevX = 0;
-      for (int i = n-1; i >= 0; --i) {
-        Window v = history.window(i, 4);
-        uint32_t values[] = {air ? v.rxPermille : v.rx, air ? v.txPermille : v.fwd, v.drop};
-        int x = right - i*(right-left)/points;
-        for (int j = 0; j < (air ? 2 : 3); ++j) {
-          int y = bottom - values[j]*(bottom-top)/peak;
-          if (prevX) c.trace(prevX, last[j], x, y, colors[j], j == 1 ? 5 : j == 2 ? 2 : 0);
-          last[j] = y;
-        }
-        prevX = x;
-      }
-      for (int j = 0; j < (air ? 2 : 3); ++j) {
-        if (n > 0) {
-          c.dot(right, last[j], 5, colors[j]);
-          c.dot(right, last[j], 2, black);
-        }
-      }
-    }
+    p.draw(c, history);
   }
-  Window current = history.window(0, 4);
-  uint32_t legendSig = mix ? 1 : n > 0 ? 2 : 0;
-  if (mix) {
-    for (auto count : window.counts) legendSig = (legendSig ^ count) * 16777619u;
-  } else {
-    legendSig = (legendSig ^ (air ? current.rxPermille : current.rx)) * 16777619u;
-    legendSig = (legendSig ^ (air ? current.txPermille : current.fwd)) * 16777619u;
-    if (!air) legendSig = (legendSig ^ current.drop) * 16777619u;
-  }
-  // Include the gap so the two layouts partition exactly the same area.
-  Rect legend = {m.margin, plot.y+plot.h, m.bodyWidth(), 0};
+  p.cursor(c, at, current, repaint);
+
+  uint32_t sig = p.mix ? 1 : p.count ? 2 : 0;
+  if (p.mix) for (auto count : p.totals.counts) sig = (sig ^ count)*16777619u;
+  else for (int j = 0; j < p.channels(); ++j) sig = (sig ^ p.reading(current, j))*16777619u;
+  Rect legend = {plot.x, plot.y+plot.h, plot.w, 0};
   legend.h = m.footer()-m.inset()-legend.y;
-  if (c.changed(legend, legendSig)) {
+  if (c.changed(legend, sig)) {
     if (!c.chrome) c.box(legend.x, legend.y, legend.w, legend.h, black);
-    if (mix) mixLegend(c, window);
-    else {
-      for (int j = 0; j < (air ? 2 : 3); ++j) {
-        int x = m.margin + (m.vertical() ? 0 : j*m.bodyWidth()/(air ? 2 : 3));
-        int y = m.legend(air) + (m.vertical() ? j*m.row*m.dataScale : 0);
-        int baseline = y+7*(m.dataScale-1);
-        c.text(x, baseline, colors[j], names[j]);
-        if (m.vertical()) {
-          int start = x+44;
-          c.trace(start, baseline+7, start+32, baseline+7, colors[j], j == 1 ? 5 : j == 2 ? 2 : 0);
-          if (!j) c.text(start+44, baseline, muted, "LAST MIN");
-        }
-        if (n <= 0) strcpy(buf, "--");
-        else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txPermille : current.rxPermille)/10.0);
-        else snprintf(buf, sizeof(buf), "%lu", (unsigned long)(j == 0 ? current.rx : j == 1 ? current.fwd : current.drop));
-        int cells = air ? 7 : 6;
-        int valueX = m.vertical() ? m.width-m.margin-cells*8*m.dataScale : x+(m.small() ? 36 : 46);
-        c.field(valueX, y, cells, white, buf, m.vertical(), m.dataScale, false);
-      }
-    }
+    if (p.mix) mixLegend(c, p.totals);
+    else traceLegend(c, p, current);
   }
   if (c.chrome) c.box(m.margin, m.footer()-m.inset(), m.bodyWidth(), 1, divider);
-  if (air) {
-    if (m.vertical()) {
-      c.field(m.margin, m.footer(), m.bodyWidth()/8, white, node);
-      if (c.chrome) c.text(m.margin, m.footer()+m.row, muted, "REPEATER / OBSERVER");
-      return;
-    }
-    c.field(m.margin, m.footer(), m.bodyWidth()/8-21, white, node);
-    if (c.chrome) c.text(m.width-m.margin-19*8, m.footer(), muted, "REPEATER / OBSERVER");
-  } else {
-    char up[20];
-    uptime(up, sizeof(up), seconds);
-    Window hour = history.window(0, 240);
-    snprintf(buf, sizeof(buf), "UP %s", up);
-    if (m.vertical()) {
-      c.field(m.margin, m.footer(), m.bodyWidth()/8, muted, buf);
-      int half = m.bodyWidth()/16;
-      snprintf(buf, sizeof(buf), "PKT/1H %lu", (unsigned long)hour.rx);
-      c.field(m.margin, m.footer()+m.row, half, white, buf);
-      snprintf(buf, sizeof(buf), "CRC/1H %lu", (unsigned long)hour.crc);
-      c.field(m.width-m.margin-half*8, m.footer()+m.row, half, muted, buf, true);
-      return;
-    }
-    int col = m.bodyWidth()/3;
-    c.field(m.margin, m.footer(), col/8, muted, buf);
-    snprintf(buf, sizeof(buf), "PKT/1H %lu", (unsigned long)hour.rx);
-    c.field(m.margin+col, m.footer(), col/8, white, buf);
-    snprintf(buf, sizeof(buf), "CRC/1H %lu", (unsigned long)hour.crc);
-    c.field(m.margin+2*col, m.footer(), col/8, muted, buf, true);
-  }
+  graphFooter(c, s, p, history, seconds, node, at);
 }
 }  // namespace tft480

@@ -47,77 +47,87 @@ inline const char* payload(uint8_t type) {
   return type < 16 ? names[type] : "?";
 }
 
-inline void wire(Canvas& c, const WireLog& log, Bucket filter = All) {
+inline void wire(Canvas& c, const WireLog& log, Bucket filter = All, bool hold = false) {
   const auto& m = c.metrics;
-  const int left = m.margin, right = m.width-m.margin;
-  const bool portrait = m.vertical();
-  const int act = left + (m.small() ? 80 : 100);
-  const int type = act + (m.small() ? (portrait ? 40 : 36) : 56);
-  const int hop = right - (m.small() ? 16 : 32);
-  const int rssi = portrait ? right-32 : hop - (m.small() ? 36 : 64);
-  const int snr = portrait ? rssi : rssi - (m.small() ? 48 : 56);
-  int y = m.header + m.inset();
+  const bool small = m.small(), portrait = m.vertical();
+  const int left = m.margin;
+  const int act = m.wireAction(), type = m.wirePayload();
+  const int snr = m.wireSnrEnd(), hop = m.bodyRight();
+  const int rssi = portrait ? m.bodyRight() : m.wireRssiEnd();
   if (c.chrome) {
+    int y = (m.header + m.wireTop())/2 - 9;
     c.text(left, y, muted, "TIME");
     c.text(act, y, muted, "ACT");
     c.text(type, y, muted, "PAYLOAD");
-    if (!portrait) c.text(snr+16, y, muted, "SNR");
-    c.text(rssi, y, muted, "RSSI");
-    if (!portrait) c.text(hop+(m.small() ? 8 : 0), y, muted, m.small() ? "H" : "HOP");
-    c.box(left, m.wireTop()-1, m.bodyWidth(), 1, edge);
+    if (!portrait) c.text(snr-(small ? 56 : 48), y, muted, "SNR dB");
+    if (portrait && small) c.text(rssi-32, y, muted, "RSSI");
+    else c.text(rssi-(small ? 52 : 64), y, muted, "RSSI dBm");
+    if (!portrait) c.text(hop-(small ? 8 : 24), y, muted, small ? "H" : "HOP");
+    c.box(left, m.wireTop()-1, m.bodyWidth(), 1, divider);
   }
+
+  // Filter the displayed snapshot. Older packets in the taller profile's
+  // ring must not fill gaps in a shorter window.
   const int rows = m.wireRows();
   const int count = log.count < rows ? log.count : rows;
-  int age = 0;
+  const PacketRow* visible[WireLog::capacity];
   int matches = 0;
-  for (int i = 0; i <= rows; ++i) {
-    int row = m.wireTop()+i*m.wireRow();
-    y = row + (m.wireRow()-16)/2;
-    while (age < count && filter != All && bucket(log.rows[log.index(age)].type) != filter) ++age;
-    bool found = age < count;
-    const PacketRow& r = log.rows[log.index(age)];
-    uint32_t sig = found ? r.seconds : 0;
-    char buf[32] = {};
-    if (found) {
-      ++matches;
-      ++age;
-      sig = (sig ^ (r.local<<24 | r.type<<16 | r.hops<<8 | uint8_t(r.snrQ4))) * 16777619u;
-      sig = (sig ^ uint16_t(r.rssi)) * 16777619u + uint32_t(r.action) + 2;
-    } else if (filter != All && i == matches + (matches < rows ? 1 : 0)) {
-      if (matches) snprintf(buf, sizeof(buf), "%d %s IN LAST %d", matches, abbreviation(filter), count);
+  for (int age = 0; age < count; ++age) {
+    const auto& row = log.rows[log.index(age)];
+    if (filter == All || bucket(row.type) == filter) visible[matches++] = &row;
+  }
+  char buf[32];
+  snprintf(buf, sizeof(buf), portrait ? "%s %d/%d" : small ? "%s / %d OF %d" : "%s  /  %d OF %d PACKETS",
+           hold ? "HELD" : "LIVE", matches, count);
+  c.field(left, m.subtitle(), portrait ? 10 : small ? 16 : 27, hold ? amber : muted,
+          buf, false, 1, true, headerBg);
+
+  const int mark = left - (small ? 5 : 7);
+  for (int i = 0; i < rows; ++i) {
+    const PacketRow* row = i < matches ? visible[i] : nullptr;
+    uint32_t sig = 0;
+    buf[0] = 0;
+    if (row) {
+      // Mix time separately so a one-second change cannot cancel a one-step SNR change.
+      sig = (DisplayFrameSignature::INITIAL ^ row->seconds) * 16777619u;
+      sig = (sig ^ (row->local<<24 | row->type<<16 | row->hops<<8 | uint8_t(row->snrQ4))) * 16777619u;
+      sig = (sig ^ (uint32_t(row->action)<<16 | uint16_t(row->rssi))) * 16777619u;
+    } else if (!matches && i == rows/2) {
+      if (!count) strcpy(buf, hold ? "NO PACKETS HELD" : "WAITING FOR PACKETS");
       else snprintf(buf, sizeof(buf), "NO %s IN LAST %d", abbreviation(filter), count);
       sig = DisplayFrameSignature::append(muted, buf);
-    } else if (filter == All && !matches && i == rows/2) {
-      strcpy(buf, "WAITING FOR PACKETS");
-      sig = 1;
     }
-    if (!c.changed({left, row, m.bodyWidth(), m.wireRow()}, sig)) continue;
-    c.box(left, row, m.bodyWidth(), m.wireRow(), found && i%2 ? bezel : black);
-    if (!found) {
+    // Include the leading action marker in the row's damage rectangle.
+    const Rect bounds = {mark, m.wireTop()+i*m.wireRow(), m.width-left-mark, m.wireRow()};
+    if (!c.changed(bounds, sig)) continue;
+    if (!c.chrome) c.box(bounds.x, bounds.y, bounds.w, bounds.h, black);
+    const int y = bounds.y + (bounds.h-16)/2;
+    if (!row) {
       if (*buf) c.text(m.width/2-4*int(strlen(buf)), y, muted, buf);
       continue;
     }
-    uint32_t t = r.seconds;
-    snprintf(buf, sizeof(buf), "%s%02lu:%02lu:%02lu", r.local ? "" : "+",
-             (unsigned long)(r.local ? t/3600%24 : t/3600),
-             (unsigned long)(t/60%60), (unsigned long)(t%60));
-    if (!r.local && t >= 360000 && (act-left)/8 <= 10)
-      snprintf(buf, sizeof(buf), "+%lud%02lu:%02lu", (unsigned long)(t/86400),
-               (unsigned long)(t/3600%24), (unsigned long)(t/60%60));
-    c.plainField(left, y, (act-left)/8, muted, buf);
-    if (r.action == Action::Forward) c.text(act, y, blue, "FWD");
-    else if (r.action == Action::Duplicate) c.text(act, y, salmon, "DROP");
-    else c.text(act, y, green, "RX");
-    c.plainField(type, y, (snr-type)/8, white, payload(r.type));
+    const bool fwd = row->action == Action::Forward;
+    const bool dup = row->action == Action::Duplicate;
+    const Color color = fwd ? blue : dup ? salmon : green;
+    if (!i) c.box(mark, y+2, 2, 14, color);
+    const unsigned long t = row->seconds;
+    const unsigned long hours = t/3600;
+    if (row->local) snprintf(buf, sizeof(buf), "%02lu:%02lu:%02lu", hours%24, t/60%60, t%60);
+    else if (hours < (small ? 100ul : 10000ul)) snprintf(buf, sizeof(buf), "+%02lu:%02lu:%02lu", hours, t/60%60, t%60);
+    else if (hours < 10000) snprintf(buf, sizeof(buf), "+%luh%02lum", hours, t/60%60);
+    else snprintf(buf, sizeof(buf), "+%luh", hours);
+    c.text(left, y, muted, buf);
+    c.text(act, y, color, fwd ? "FWD" : dup ? "DUP" : "RX");
+    c.text(type, y, white, payload(row->type));
     if (!portrait) {
-      snprintf(buf, sizeof(buf), "%+.1f", r.snrQ4/4.0);
-      c.plainField(snr, y, 5, white, buf, true);
+      snprintf(buf, sizeof(buf), "%+.1f", row->snrQ4/4.0);
+      c.plainField(snr-40, y, 5, white, buf, true);
     }
-    snprintf(buf, sizeof(buf), "%d", r.rssi);
-    c.plainField(rssi, y, 4, white, buf, true);
+    snprintf(buf, sizeof(buf), "%d", row->rssi);
+    c.plainField(rssi-32, y, 4, white, buf, true);
     if (portrait) continue;
-    snprintf(buf, sizeof(buf), "%u", r.hops);
-    c.plainField(hop, y, 2, white, buf, true);
+    snprintf(buf, sizeof(buf), "%u", row->hops);
+    c.plainField(hop-16, y, 2, white, buf, true);
   }
 }
 }  // namespace tft480

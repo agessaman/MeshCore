@@ -8,7 +8,8 @@
 namespace tft480 {
 class SpriteCanvas : public Canvas {
   LGFX_Sprite image;
-  void* pixelsStorage = nullptr;
+  lgfx::swap565_t* strip = nullptr;
+  lgfx::swap565_t* framebuffer = nullptr;
   RenderPlan* plan = nullptr;
   LGFX_Sprite* message = nullptr;
 
@@ -38,9 +39,11 @@ class SpriteCanvas : public Canvas {
     for (int y = 0; y < tile.h; ++y) {
       if (message) {
         int zoom = metrics.messageZoom();
-        int sy = (tile.y+y-(metrics.height-source.height()*zoom)/2)/zoom;
+        int yOffset = tile.y+y-(metrics.height-source.height()*zoom)/2;
+        int sy = yOffset/zoom;
         for (int x = 0; x < tile.w; ++x)
-          *dest++ = sy < source.height() ? pixels[sy*source.width()+(tile.x+x)/zoom] : lgfx::swap565_t();
+          *dest++ = yOffset >= 0 && sy < source.height() ?
+              pixels[sy*source.width()+(tile.x+x)/zoom] : lgfx::swap565_t();
       } else {
         auto src = pixels + (tile.y+y)*metrics.width + tile.x;
         for (int x = 0; x < tile.w; ++x) *dest++ = src[x];
@@ -60,21 +63,26 @@ public:
       if (!mem) return false;
       p = new (mem) Pixel[tilePixels];
     }
-    // DMA reads only the staging tiles. Rebind the same PSRAM allocation
-    // with a different stride, even if the previous tile is still in flight.
-    pixelsStorage = ps_malloc((metrics.width*metrics.height+1)*sizeof(Color));
-    if (!pixelsStorage) return false;
+    void* saved = ps_malloc(stripPixels*sizeof(lgfx::swap565_t));
+    if (!saved) return false;
+    strip = new (saved) lgfx::swap565_t[stripPixels];
+    // Rotating only changes the stride. Keep the PSRAM allocation stable.
+    const int capacity = metrics.width*metrics.height+1;
+    void* pixels = ps_malloc(capacity*sizeof(lgfx::swap565_t));
+    if (!pixels) return false;
+    framebuffer = new (pixels) lgfx::swap565_t[capacity];
     image.setColorDepth(16);
     orient(metrics);
-    image.setFont(&fonts::AsciiFont8x16);
-    image.setTextWrap(false);
     return true;
   }
-
   void orient(Metrics layout) {
     metrics = layout;
-    image.setBuffer(pixelsStorage, metrics.width, metrics.height);
+    image.setBuffer(framebuffer, metrics.width, metrics.height);
     plan->orient(layout);
+    message = nullptr;
+    ready = false;
+    region = plan->regions();
+    row = 0;
   }
 
   RenderPlan& start(int tab) {
@@ -156,10 +164,21 @@ public:
   }
   void dot(int x, int y, int r, Color col) override { image.fillCircle(x, y, r, col); }
   void line(int x, int y, int x2, int y2, Color col) override { image.drawLine(x, y, x2, y2, col); }
-  void text(int x, int y, Color col, const char* value, int scale) override {
-    image.setTextColor(col);
-    image.setTextSize(scale);
-    image.drawString(value, x, y);
+  void backdrop(Rect r, bool save) override {
+    for (int j = 0; j < r.h; ++j) {
+      auto* src = framebuffer + (r.y+j)*metrics.width + r.x;
+      auto* dst = strip + (r.y+j-metrics.header)*r.w;
+      if (save) memcpy(dst, src, r.w*sizeof(*src));
+      else memcpy(src, dst, r.w*sizeof(*src));
+    }
+  }
+  // Pixel coverage is local to the existing RAM sprite. DMA continues
+  // to consume its native swapped RGB565 layout, with no panel reads.
+  void pixel(int x, int y, Color col, uint8_t coverage) override {
+    if (unsigned(x) >= unsigned(metrics.width) || unsigned(y) >= unsigned(metrics.height)) return;
+    auto& px = framebuffer[y*metrics.width+x].raw;
+    if (coverage != 255) col = blend(__builtin_bswap16(px), col, coverage);
+    px = __builtin_bswap16(col);
   }
 };
 }  // namespace tft480

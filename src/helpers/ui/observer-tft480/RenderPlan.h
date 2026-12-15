@@ -6,7 +6,7 @@ namespace tft480 {
 // One pending frame, owned by the mesh loop. Copy transient strings now,
 // then play the drawing operations over as many loop passes as necessary.
 class RenderPlan : public Canvas {
-  enum Kind : uint8_t { Box, Line, Dot, Text, Trace, Stipple };
+  enum Kind : uint8_t { Box, Line, Dot, Text, Trace, KeyBand, Ring, Backdrop };
   struct Op {
     Kind kind;
     uint8_t arg;
@@ -21,6 +21,8 @@ class RenderPlan : public Canvas {
   uint32_t signatures[maxRegions] = {};
   Rect dirty[maxRegions];
   int tab = -1, slot = 0, used = 0, written = 0, next = 0, count = 0;
+  Rect previousStrip = {};
+  int previousSample = -1;
   bool overflow = false;
 
   void add(Kind kind, int x, int y, int a, int b, Color col, int arg = 0) {
@@ -31,17 +33,20 @@ class RenderPlan : public Canvas {
 public:
   void orient(Metrics layout) {
     metrics = layout;
-    start(-1);  // Force all signatures to be rewritten even on a half turn.
+    start(-1);
   }
   void start(int screen) {
     chrome = tab != screen || overflow;
     tab = screen;
     overflow = false;
     slot = used = written = next = count = 0;
-    if (chrome) dirty[count++] = {0, 0, metrics.width, metrics.height};
+    if (chrome) {
+      previousStrip = {};
+      dirty[count++] = {0, 0, metrics.width, metrics.height};
+    }
   }
   bool changed(Rect bounds, uint32_t signature) override {
-    if (slot == maxRegions) { overflow = true; return false; }
+    if (slot == maxRegions || count == maxRegions) { overflow = true; return false; }
     uint32_t& previous = signatures[slot++];
     if (!chrome && previous == signature) return false;
     previous = signature;
@@ -78,17 +83,37 @@ public:
     int step = 8192/w;
     for (int i = 0; i < h; i += step) add(Box, x, y+i, w, h-i < step ? h-i : step, col);
   }
-  void stipple(Rect r, Color col) override {
-    // Bound each checkerboard operation independently of the column height.
-    int step = 192/r.w;
-    if (!step) step = 1;
-    for (int i = 0; i < r.h; i += step)
-      add(Stipple, r.x, r.y+i, r.w, r.h-i < step ? r.h-i : step, col);
+  // Save the bare plot under the moving cursor. Changing only the
+  // inspection point requires two narrow transfers and no trace replay.
+  bool cursor(Rect r, bool repaint, int sample) override {
+    if (r.w*r.h > stripPixels || count > maxRegions-2) { overflow = true; return false; }
+    // The markers flip sides at mid-screen. Two different samples can
+    // occupy exactly the same strip when crossing that boundary.
+    if (!repaint && previousStrip.w && previousSample == sample) return false;
+    auto queue = [&](Rect strip, bool save) {
+      if (!repaint) dirty[count++] = strip;
+      const int rows = 1024/strip.w;
+      for (int y = 0; y < strip.h; y += rows)
+        add(Backdrop, strip.x, strip.y+y, strip.w, strip.h-y < rows ? strip.h-y : rows, 0, save);
+    };
+    if (!repaint && previousStrip.w) queue(previousStrip, false);
+    if (r.w) queue(r, true);
+    previousStrip = r;
+    previousSample = sample;
+    return r.w != 0;
+  }
+  void keyBand(int left, int row, int rows) override {
+    // Yield between bands, even on a full dashboard redraw.
+    for (int i = 0; i < rows; i += 8)
+      add(KeyBand, left, row+i, rows-i < 8 ? rows-i : 8, 0, 0);
+  }
+  void ring(int x, int y, int radius, int thickness, Color col) override {
+    add(Ring, x, y, radius, thickness, col);
   }
   void dot(int x, int y, int r, Color col) override { add(Dot, x, y, r, 0, col); }
   void line(int x, int y, int x2, int y2, Color col) override { add(Line, x, y, x2, y2, col); }
-  void trace(int x, int y, int x2, int y2, Color col, int dash) override {
-    add(Trace, x, y, x2, y2, col, dash);
+  void trace(int x, int y, int x2, int y2, Color col, int flags) override {
+    add(Trace, x, y, x2, y2, col, flags);
   }
   void text(int x, int y, Color col, const char* value, int scale) override {
     size_t bytes = strlen(value)+1;
@@ -101,7 +126,9 @@ public:
     const Op& op = ops[next++];
     switch (op.kind) {
       case Box: out.box(op.x, op.y, op.a, op.b, op.color, op.arg); break;
-      case Stipple: out.stipple({op.x, op.y, op.a, op.b}, op.color); break;
+      case Backdrop: out.backdrop({op.x, op.y, op.a, op.b}, op.arg); break;
+      case KeyBand: out.keyBand(op.x, op.y, op.a); break;
+      case Ring: out.ring(op.x, op.y, op.a, op.b, op.color); break;
       case Dot: out.dot(op.x, op.y, op.a, op.color); break;
       case Line: out.line(op.x, op.y, op.a, op.b, op.color); break;
       case Trace: out.trace(op.x, op.y, op.a, op.b, op.color, op.arg); break;
