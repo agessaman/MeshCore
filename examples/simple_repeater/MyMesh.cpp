@@ -801,8 +801,12 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
 #ifdef OBSERVER_TFT480
   auto tables = static_cast<SimpleMeshTables*>(getTables());
   uint32_t before = tables->getNumDirectDups() + tables->getNumFloodDups();
+  int queued = _mgr->getOutboundTotal();
   auto action = Mesh::onRecvPacket(pkt);
-  ui_task.routed(pkt, action != ACTION_RELEASE && action != ACTION_MANUAL_HOLD,
+  // Direct ACKs are re-queued inside Mesh and return ACTION_RELEASE.
+  bool forwarded = (action != ACTION_RELEASE && action != ACTION_MANUAL_HOLD) ||
+                   _mgr->getOutboundTotal() > queued;
+  ui_task.routed(pkt, forwarded,
                  before != tables->getNumDirectDups() + tables->getNumFloodDups());
   return action;
 #else
