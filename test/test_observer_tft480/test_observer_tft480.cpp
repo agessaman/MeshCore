@@ -11,7 +11,10 @@ struct Bounds : Canvas {
   struct Label { int x, y, w, h; std::string value; };
   std::vector<Label> labels;
 
-  void box(int x, int y, int w, int h, Color, int) override {
+  std::vector<Rect> buttons, keys;
+  void box(int x, int y, int w, int h, Color, int radius) override {
+    if (radius == 4 && y == 2*metrics.inset()) buttons.push_back({x,y,w,h});
+    if (radius == 3 && y > metrics.keyTop()) keys.push_back({x,y,w,h});
     EXPECT_GE(x, 0);
     EXPECT_GE(y, 0);
     EXPECT_LE(x+w, metrics.width);
@@ -23,6 +26,17 @@ struct Bounds : Canvas {
   void line(int x, int y, int x2, int y2, Color col) override {
     dot(x,y,0,col);
     dot(x2,y2,0,col);
+  }
+  void title(int x, int baseline, const char* value, bool small) override {
+    // Advances and capital bounds from LovyanGFX FreeSansBold 9/12 pt.
+    int width = 0;
+    if (!strcmp(value, "TRAFFIC")) width = small ? 79 : 103;
+    if (!strcmp(value, "AIRTIME")) width = small ? 78 : 100;
+    if (!strcmp(value, "STATUS")) width = small ? 74 : 97;
+    if (!strcmp(value, "WIRE") && small) width = 48;
+    if (!strcmp(value, "WIRE MONITOR") && !small) width = 186;
+    EXPECT_GT(width, 0);
+    labels.push_back({x, baseline-(small ? 12 : 17), width, small ? 13 : 18, value});
   }
   void text(int x, int y, Color, const char* value, int scale) override {
     int w = strlen(value)*8*scale, h = 16*scale;
@@ -45,7 +59,7 @@ TEST(TFT480, TouchAndButton) {
   EXPECT_EQ(s.minutes, 60);
   s.tap(250, 270, true);
   EXPECT_EQ(s.tab, 2);
-  s.tap(254, 30, true);
+  s.tap(284, 30, true);
   EXPECT_TRUE(s.hold);
   s.cycle();
   EXPECT_EQ(s.tap(245, 10, true), Controls::Ignore);
@@ -55,6 +69,75 @@ TEST(TFT480, TouchAndButton) {
   EXPECT_TRUE(s.dim);
   EXPECT_EQ(s.tap(420, 24, true), Controls::Sleep);
   EXPECT_EQ(s.tap(-1, 281, true), Controls::Ignore);
+}
+
+TEST(TFT480, HeaderAndKeycapAlignment) {
+  for (auto m : {Metrics::wide(), Metrics::compact()}) {
+    for (int tab = 0; tab < 4; ++tab) for (bool active : {false, true}) {
+      Controls s;
+      s.tab = tab;
+      s.dim = s.mix = s.hold = active;
+      s.minutes = active ? 60 : 20;
+      s.filter = active ? Request : All;
+      Bounds c;
+      c.metrics = m;
+      frame(c, s);
+      auto title = c.labels.front();
+      EXPECT_NEAR(title.y + title.h/2.0, m.header/2, 1);
+      ASSERT_EQ(c.buttons.size()+5, c.labels.size());
+      EXPECT_LE(title.x+title.w, c.buttons.front().x-4);
+      for (size_t i = 0; i < c.buttons.size(); ++i) {
+        auto r = c.buttons[i];
+        auto l = c.labels[i+1];
+        int pad = m.small() ? 3 : 4;
+        EXPECT_GE(l.x-r.x, pad) << l.value;
+        EXPECT_GE(r.x+r.w-l.x-l.w, pad) << l.value;
+        EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/2.0, 1);
+        EXPECT_NEAR(l.y+7, title.y+title.h/2.0, 1);
+        EXPECT_NEAR(l.y+7, r.y+r.h/2.0, 1);
+        EXPECT_GE(l.y, r.y);
+        EXPECT_LE(l.y+l.h, r.y+r.h);
+      }
+      ASSERT_EQ(c.keys.size(), 4u);
+      for (int i = 0; i < 4; ++i) {
+        auto r = c.keys[i];
+        auto l = c.labels[c.labels.size()-4+i];
+        EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/4.0, 1);
+        EXPECT_NEAR(l.y+7*m.titleScale, r.y+r.h/2.0, 1);
+        EXPECT_GE(l.y, r.y);
+        EXPECT_LE(l.y+l.h, r.y+r.h);
+        EXPECT_GE(l.x, r.x+4);
+        EXPECT_LE(l.x+l.w, r.x+r.w/2-4);
+      }
+    }
+  }
+}
+
+TEST(TFT480, SelectorAndWireFilterCycle) {
+  for (auto m : {Metrics::compact(), Metrics::wide()}) {
+    Controls s;
+    s.tap(m.selectorX(0)+10, 12, true, m);
+    EXPECT_TRUE(s.mix);
+    s.tap(m.actionX(0)+10, 12, true, m);
+    EXPECT_EQ(s.minutes, 60);
+    s.tap(m.selectorX(0)+10, 12, true, m);
+    EXPECT_FALSE(s.mix);
+    s.tab = 2;
+    s.hold = true;
+    WireLog log;
+    for (int type : {0, 4, 1, 7}) log.push({nullptr, 0, true, uint8_t(type), 1, 0, -90, Action::Received});
+    for (int j = 0; j <= All; ++j) {
+      s.tap(m.selectorX(2)+10, 12, true, m);
+      EXPECT_EQ(s.filter, Bucket(j));
+      EXPECT_TRUE(s.hold);
+      Bounds c;
+      c.metrics = m;
+      wire(c, log, s.filter);
+      int rows = j == All ? 4 : j == Request ? 3 : j == Advert ? 1 : 0;
+      EXPECT_EQ(c.labels.size(), 6u + (rows ? 6*rows : 1));
+      if (j == Request) EXPECT_EQ(c.labels.at(8).value, "ANON_REQ");
+    }
+  }
 }
 
 TEST(TFT480, FrameBounds) {

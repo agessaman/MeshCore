@@ -47,7 +47,7 @@ inline const char* payload(uint8_t type) {
   return type < 16 ? names[type] : "?";
 }
 
-inline void wire(Canvas& c, const WireLog& log) {
+inline void wire(Canvas& c, const WireLog& log, Bucket filter = All) {
   const auto& m = c.metrics;
   const int left = m.margin, right = m.width-m.margin;
   const int act = left + (m.small() ? 80 : 100), type = act + (m.small() ? 36 : 56);
@@ -58,24 +58,30 @@ inline void wire(Canvas& c, const WireLog& log) {
     c.text(left, y, muted, "TIME");
     c.text(act, y, muted, "ACT");
     c.text(type, y, muted, "PAYLOAD");
-    c.text(snr, y, muted, "SNR");
+    c.text(snr+16, y, muted, "SNR");
     c.text(rssi, y, muted, "RSSI");
-    c.text(hop, y, muted, m.small() ? "H" : "HOP");
+    c.text(hop+(m.small() ? 8 : 0), y, muted, m.small() ? "H" : "HOP");
     c.box(left, m.wireTop()-1, m.bodyWidth(), 1, edge);
   }
+  int age = 0;
+  bool empty = true;
   for (int i = 0; i < WireLog::capacity; ++i) {
     int row = m.wireTop()+i*m.wireRow();
     y = row + (m.wireRow()-16)/2;
-    const PacketRow& r = log.rows[log.index(i)];
-    uint32_t sig = i < log.count ? r.seconds : 0;
-    if (i < log.count) {
+    while (age < log.count && filter != All && bucket(log.rows[log.index(age)].type) != filter) ++age;
+    bool found = age < log.count;
+    const PacketRow& r = log.rows[log.index(age)];
+    uint32_t sig = found ? r.seconds : 0;
+    if (found) {
+      empty = false;
+      ++age;
       sig = (sig ^ (r.local<<24 | r.type<<16 | r.hops<<8 | uint8_t(r.snrQ4))) * 16777619u;
       sig = (sig ^ uint16_t(r.rssi)) * 16777619u + uint32_t(r.action) + 2;
-    } else if (!log.count && i == 3) sig = 1;
+    } else if (empty && i == 3) sig = 1;
     if (!c.changed({left, row, m.bodyWidth(), m.wireRow()}, sig)) continue;
     c.box(left, row, m.bodyWidth(), m.wireRow(), i%2 ? bezel : black);
-    if (i >= log.count) {
-      if (!log.count && i == 3) c.text(m.width/2-76, y, muted, "WAITING FOR PACKETS");
+    if (!found) {
+      if (empty && i == 3) c.text(m.width/2-76, y, muted, "WAITING FOR PACKETS");
       continue;
     }
     char buf[24];

@@ -41,7 +41,7 @@ void UITask::renderHome() {
       packets.dirty = false;
     }
     lastWire = millis();
-    tft480::wire(canvas, visible);
+    tft480::wire(canvas, visible, controls.filter);
   }
   if (controls.tab == 3) drawStatus(canvas);
 }

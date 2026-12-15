@@ -140,6 +140,13 @@ public:
   }
   void dot(int x, int y, int r, Color col) override { image.fillCircle(x, y, r, col); }
   void line(int x, int y, int x2, int y2, Color col) override { image.drawLine(x, y, x2, y2, col); }
+  void title(int x, int baseline, const char* value, bool small) override {
+    image.setTextColor(white);
+    image.setTextSize(1);
+    image.setTextDatum(lgfx::textdatum_t::baseline_left);
+    image.drawString(value, x, baseline, small ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
+    image.setTextDatum(lgfx::textdatum_t::top_left);
+  }
   void text(int x, int y, Color col, const char* value, int scale) override {
     image.setTextColor(col);
     image.setTextSize(scale);

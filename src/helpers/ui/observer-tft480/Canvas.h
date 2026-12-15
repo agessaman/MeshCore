@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Metrics.h"
+#include "PacketMix.h"
 #include "../DisplayFrameSignature.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -26,6 +27,7 @@ struct Canvas {
   virtual void box(int x, int y, int w, int h, Color color, int radius = 0) = 0;
   virtual void dot(int x, int y, int r, Color color) = 0;
   virtual void line(int x, int y, int x2, int y2, Color color) = 0;
+  virtual void title(int x, int baseline, const char* value, bool small) = 0;
   virtual void text(int x, int y, Color color, const char* value, int scale = 1) = 0;
 
   void plainField(int x, int y, int cells, Color color, const char* value, bool right = false) {
@@ -72,6 +74,8 @@ inline void segment(Canvas& c, int x, int y, int x2, int y2, Color col, int dash
 struct Controls {
   int tab = 0;
   int minutes = 20;
+  bool mix = false;
+  Bucket filter = All;
   bool hold = false;
   bool dim = false;
   enum Result { Ignore, Update, Sleep, Wake };
@@ -83,8 +87,12 @@ struct Controls {
     else if (y >= m.header) return Ignore;
     else if (x >= m.sleepX()) return Sleep;
     else if (x >= m.dimX()) dim = !dim;
-    else if (x < m.actionX() || tab == 3) return Ignore;
-    else if (tab == 2) hold = !hold;
+    else if (tab == 3 || x < m.selectorX(tab)) return Ignore;
+    else if (x < m.actionX(tab)) {
+      if (tab == 0) mix = !mix;
+      else if (tab == 2) filter = Bucket((filter+1) % (All+1));
+      else return Ignore;
+    } else if (tab == 2) hold = !hold;
     else minutes = minutes == 20 ? 60 : 20;
     return Update;
   }
@@ -100,7 +108,7 @@ inline void button(Canvas& c, int x, int end, const char* label, bool active = f
   if (x < m.sleepX() && !c.changed({x, 2*pad, w, h}, DisplayFrameSignature::append(active, label))) return;
   c.box(x, 2*pad, w, h, active ? salmon : edge, 4);
   c.box(x+1, 2*pad+1, w-2, h-2, active ? 0x6186 : face, 3);
-  c.text(x+(w-int(strlen(label))*8)/2, (m.header-16)/2, white, label);
+  c.text(x+(w-int(strlen(label))*8)/2, m.header/2-7, white, label);
 }
 
 inline void frame(Canvas& c, const Controls& s) {
@@ -112,11 +120,16 @@ inline void frame(Canvas& c, const Controls& s) {
     c.box(pad, pad, m.width-2*pad, m.keyTop()-2*pad, edge, 5);
     c.box(pad+1, pad+1, m.width-2*pad-2, m.keyTop()-2*pad-2, black, 4);
     c.box(pad+2, pad+2, m.width-2*pad-4, m.header-pad-2, bezel, 3);
-    c.text(m.margin, m.header/2-8*m.titleScale, white, titles[s.tab], m.titleScale);
+    // FreeSansBold capitals span -17..0 (12 pt) or -12..0 (9 pt)
+    // relative to baseline. Ascii8x16 capitals occupy rows 2..11.
+    c.title(m.margin, m.header/2 + (m.small() ? 6 : 8),
+            m.small() && s.tab == 2 ? "WIRE" : titles[s.tab], m.small());
   }
-  if (s.tab < 2) button(c, m.actionX(), m.dimX(), m.small() ?
+  if (s.tab == 0) button(c, m.selectorX(0), m.actionX(0), s.mix ? "MIX" : "TOTAL");
+  if (s.tab == 2) button(c, m.selectorX(2), m.actionX(2), abbreviation(s.filter), s.filter != All);
+  if (s.tab < 2) button(c, m.actionX(s.tab), m.dimX(), m.small() ?
       (s.minutes == 20 ? "20M" : "60M") : (s.minutes == 20 ? "20 MIN >" : "60 MIN >"));
-  if (s.tab == 2) button(c, m.actionX(), m.dimX(), s.hold ? (m.small() ? "RUN" : "RESUME") : "HOLD", s.hold);
+  if (s.tab == 2) button(c, m.actionX(2), m.dimX(), s.hold ? (m.small() ? "RUN" : "RESUME") : "HOLD", s.hold);
   button(c, m.dimX(), m.sleepX(), s.dim ? (m.small() ? "LIGHT" : "BRIGHT") : "DIM");
   if (!c.chrome) return;
   button(c, m.sleepX(), m.width-pad-2, "SLEEP");
@@ -131,8 +144,8 @@ inline void frame(Canvas& c, const Controls& s) {
     c.box(x+6, y+5, w-12, h-pad-10, on ? 0x2105 : bezel, 3);
     char number[] = {char('1'+i), 0};
     int mid = y+(h-pad)/2;
-    c.text(x+w/4, mid-8*m.titleScale, on ? white : muted, number, m.titleScale);
-    int led = x+w*3/4, radius = h/6;
+    c.text(x+6+(w-12)/4-4*m.titleScale, mid-7*m.titleScale, on ? white : muted, number, m.titleScale);
+    int led = x+6+3*(w-12)/4, radius = h/6;
     c.dot(led, mid, radius, on ? 0x50C3 : black);
     c.dot(led, mid, radius-2, on ? 0xF945 : face);
     c.dot(led-1, mid-1, radius/3, on ? 0xFD93 : edge);
