@@ -75,7 +75,6 @@ public:
     metrics = layout;
     image.setBuffer(pixelsStorage, metrics.width, metrics.height);
     plan->orient(layout);
-    invalidate();
   }
 
   RenderPlan& start(int tab) {

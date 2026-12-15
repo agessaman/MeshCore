@@ -185,8 +185,8 @@ inline void frame(Canvas& c, const Controls& s, Health health = Health::Healthy,
   }
   keyLed(c, 3, statusLed(s.tab, health, blinkOn));
   static const char* hints[] = {"", "BRIGHT", "DIM", "SLEEP"};
-  const char* title = s.hint ? hints[s.hint] : titles[s.tab];
-  Rect caption = {m.margin, m.header/2-7, s.tab == 3 ? 60 : 120, 16};
+  const char* title = s.hint ? hints[s.hint] : m.vertical() && s.tab == 2 ? "WIRE" : titles[s.tab];
+  Rect caption = {m.margin, m.header/2-7, s.tab == 3 ? 60 : m.vertical() ? 70 : 120, 16};
   if (c.changed(caption, s.hint)) {
     if (!c.chrome) c.box(caption.x, caption.y, caption.w, caption.h, bezel);
     for (int i = 0; title[i]; ++i) {

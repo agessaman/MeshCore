@@ -21,7 +21,7 @@ struct Metrics {
   int keyWidth() const { return width/4; }
   int inset() const { return margin/4; }
   Rect action() const {
-    int w = small() ? 76 : 100;
+    int w = vertical() ? (small() ? 64 : 80) : (small() ? 76 : 100);
     return {width-margin-w, small() ? 6 : 8, w, small() ? 30 : 40};
   }
   Rect selector() const {
@@ -33,13 +33,14 @@ struct Metrics {
     return x >= r.x-6 && x < r.x+r.w+6 && y >= r.y-6 && y < r.y+r.h+6;
   }
   int wireTop() const { return header + (small() ? 18 : 31); }
-  int wireRow() const { return (keyTop()-wireTop()-2*inset())/8; }
-  int footer() const { return keyTop() - (small() ? 22 : 29); }
-  int legend() const { return footer() - (small() ? 21 : 41); }
-  int mixLegend() const { return small() ? footer()-52 : legend(); }
-  Rect plot(bool mix = false) const {
+  int wireRows() const { return vertical() ? (small() ? 10 : 14) : 7; }
+  int wireRow() const { return (keyTop()-wireTop()-2*inset())/(wireRows()+1); }
+  int footer() const { return keyTop() - (vertical() ? 2*row+8 : small() ? 22 : 29); }
+  int legend(bool air = false) const { return footer() - (vertical() ? (air ? 2 : 3)*row*dataScale+6 : small() ? 21 : 41); }
+  int mixLegend() const { return vertical() ? footer()-4*row-5 : small() ? footer()-52 : legend(); }
+  Rect plot(bool mix = false, bool air = false) const {
     int top = header + (small() ? 19 : 24);
-    return {margin, top, bodyWidth(), (mix ? mixLegend() : legend())-top-2};
+    return {margin, top, bodyWidth(), (mix ? mixLegend() : legend(air))-top-2};
   }
 };
 }  // namespace tft480

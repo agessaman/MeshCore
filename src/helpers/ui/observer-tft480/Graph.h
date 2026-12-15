@@ -13,7 +13,7 @@ constexpr Bucket stackOrder[All] = {TracePacket, Group, Other, TextMessage, Adve
 
 inline void mixLegend(Canvas& c, const PacketMix& window) {
   const auto& m = c.metrics;
-  int columns = m.small() ? 3 : 4;
+  int columns = m.vertical() ? 2 : m.small() ? 3 : 4;
   for (int j = 0; j < All; ++j) {
     Bucket type = stackOrder[j];
     uint32_t count = window.counts[type];
@@ -69,13 +69,13 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     }
   }
   const auto& m = c.metrics;
-  const Rect plot = m.plot(mix);
+  const Rect plot = m.plot(mix, air);
   const int left = plot.x+2, right = plot.x+plot.w-7;
   const int top = plot.y+6, bottom = plot.y+plot.h-6;
   if (air) snprintf(buf, sizeof(buf), "0 - %.1f%%", peak/10.0);
   else snprintf(buf, sizeof(buf), "0 - %lu PKT/MIN", (unsigned long)peak);
   c.field(m.margin, m.header+m.inset(), 23, muted, buf);
-  if (!air) c.field(right-108, m.header+m.inset(), 8, muted, mix ? "" : "LAST MIN");
+  if (!air && !m.vertical()) c.field(right-108, m.header+m.inset(), 8, muted, mix ? "" : "LAST MIN");
   if (c.chrome) c.text(right-24, m.header+m.inset(), muted, "NOW");
   if (c.changed(plot, signature)) {
     if (!c.chrome) c.box(plot.x, plot.y, plot.w, plot.h, black);
@@ -149,17 +149,31 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     if (mix) mixLegend(c, window);
     else {
       for (int j = 0; j < (air ? 2 : 3); ++j) {
-        int x = m.margin + j*m.bodyWidth()/(air ? 2 : 3);
-        c.text(x, m.legend()+7*(m.dataScale-1), colors[j], names[j]);
+        int x = m.margin + (m.vertical() ? 0 : j*m.bodyWidth()/(air ? 2 : 3));
+        int y = m.legend(air) + (m.vertical() ? j*m.row*m.dataScale : 0);
+        int baseline = y+7*(m.dataScale-1);
+        c.text(x, baseline, colors[j], names[j]);
+        if (m.vertical()) {
+          int start = x+44;
+          c.trace(start, baseline+7, start+32, baseline+7, colors[j], j == 1 ? 5 : j == 2 ? 2 : 0);
+          if (!j) c.text(start+44, baseline, muted, "LAST MIN");
+        }
         if (n <= 0) strcpy(buf, "--");
         else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txPermille : current.rxPermille)/10.0);
         else snprintf(buf, sizeof(buf), "%lu", (unsigned long)(j == 0 ? current.rx : j == 1 ? current.fwd : current.drop));
-        c.field(x + (m.small() ? 36 : 46), m.legend(), air ? 7 : 6, white, buf, false, m.dataScale, false);
+        int cells = air ? 7 : 6;
+        int valueX = m.vertical() ? m.width-m.margin-cells*8*m.dataScale : x+(m.small() ? 36 : 46);
+        c.field(valueX, y, cells, white, buf, m.vertical(), m.dataScale, false);
       }
     }
   }
   if (c.chrome) c.box(m.margin, m.footer()-m.inset(), m.bodyWidth(), 1, divider);
   if (air) {
+    if (m.vertical()) {
+      c.field(m.margin, m.footer(), m.bodyWidth()/8, white, node);
+      if (c.chrome) c.text(m.margin, m.footer()+m.row, muted, "REPEATER / OBSERVER");
+      return;
+    }
     c.field(m.margin, m.footer(), m.bodyWidth()/8-21, white, node);
     if (c.chrome) c.text(m.width-m.margin-19*8, m.footer(), muted, "REPEATER / OBSERVER");
   } else {
@@ -167,6 +181,15 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     uptime(up, sizeof(up), seconds);
     Window hour = history.window(0, 240);
     snprintf(buf, sizeof(buf), "UP %s", up);
+    if (m.vertical()) {
+      c.field(m.margin, m.footer(), m.bodyWidth()/8, muted, buf);
+      int half = m.bodyWidth()/16;
+      snprintf(buf, sizeof(buf), "PKT/1H %lu", (unsigned long)hour.rx);
+      c.field(m.margin, m.footer()+m.row, half, white, buf);
+      snprintf(buf, sizeof(buf), "CRC/1H %lu", (unsigned long)hour.crc);
+      c.field(m.width-m.margin-half*8, m.footer()+m.row, half, muted, buf, true);
+      return;
+    }
     int col = m.bodyWidth()/3;
     c.field(m.margin, m.footer(), col/8, muted, buf);
     snprintf(buf, sizeof(buf), "PKT/1H %lu", (unsigned long)hour.rx);
