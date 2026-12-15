@@ -137,9 +137,9 @@ struct WireMonitor {
   // Freeze the displayed snapshot at first contact, before debounce. Only
   // a confirmed tap may commit on release, even if new packets wrap the ring.
   bool touch(Controls& s, const Metrics& m, int x, int y, bool down,
-             bool tap, bool touched, bool ready) {
+             bool tap, bool touchedOrReleasing, bool ready) {
     if (!down) {
-      if (touched) return false;  // ignore a missed sample until debounced release
+      if (touchedOrReleasing) return false;  // ignore a missed sample until debounced release
       press = Press::Idle;
       if (highlight < 0) return false;
       int bytes = archive->visible[highlight].size;
@@ -155,7 +155,7 @@ struct WireMonitor {
       press = Press::Control;
       // During DMA the old row can still be visible even if the new filter
       // leaves that slot empty. Consume the press through release.
-      if (!touched && archive && !m.small() && s.tab == 2 && !s.inspecting() &&
+      if (!touchedOrReleasing && archive && !m.small() && s.tab == 2 && !s.inspecting() &&
           y >= m.wireTop() && y < m.keyTop()) {
         if (!ready) press = Press::Blocked;
         else if (WireRows(visible, s.filter, m).hit(x, y, m) >= 0) press = Press::Row;

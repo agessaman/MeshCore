@@ -1461,7 +1461,7 @@ TEST(TFT480, WireIgnoresEmptyRowsCancelledGesturesAndRapidSecondTap) {
   auto poll = [&](uint32_t now, int rowY) {
     bool down = rowY >= 0;
     bool tap = taps.update(now, down);
-    return monitor.touch(s, m, 20, rowY, down, tap, taps.isTouched(), true);
+    return monitor.touch(s, m, 20, rowY, down, tap, taps.isTouchedOrReleasing(now), true);
   };
   poll(0, y);
   EXPECT_TRUE(poll(90, y));
@@ -1487,6 +1487,56 @@ TEST(TFT480, WireIgnoresEmptyRowsCancelledGesturesAndRapidSecondTap) {
   EXPECT_TRUE(monitor.followsLive(s));
 }
 
+TEST(TFT480, WirePreservesFirstContactUntilDebouncedRelease) {
+  auto m = Metrics::wide();
+  Controls s;
+  s.tab = 2;
+  WireArchive archive = {};
+  WireMonitor monitor;
+  monitor.archive = &archive;
+  monitor.visible.push({nullptr, 5, true, 4, 0, 0, -100, Action::Received});
+  archive.visible[monitor.visible.head].size = 1;
+  TouchTapDetector taps;
+  auto poll = [&](uint32_t now, int y, bool ready = true) {
+    bool down = y >= 0;
+    bool tap = taps.update(now, down);
+    monitor.touch(s, m, 20, y, down, tap, taps.isTouchedOrReleasing(now), ready);
+    if (tap) EXPECT_TRUE(monitor.ownsTouch());
+  };
+  const int row = m.wireTop()+5;
+  poll(0, row, false);
+  poll(30, -1, false);  // lost sample before the first stable down
+  poll(60, row);
+  poll(150, row);
+  EXPECT_EQ(monitor.highlight, -1);
+  poll(180, -1);
+  poll(270, -1);
+  EXPECT_FALSE(s.inspecting());
+
+  poll(600, m.keyTop());
+  poll(630, -1);
+  poll(660, row);
+  EXPECT_FALSE(monitor.ownsTouch());  // control cannot turn into a row
+  poll(690, -1);
+  poll(780, -1);
+
+  poll(810, row, false);
+  poll(840, -1);  // lifted before the press itself settled
+  EXPECT_TRUE(monitor.ownsTouch());
+  poll(930, -1);
+  EXPECT_FALSE(monitor.ownsTouch());
+
+  poll(960, row);
+  poll(990, -1);
+  EXPECT_TRUE(monitor.tracking());  // keep the original snapshot frozen
+  poll(1020, row);
+  poll(1110, row);
+  poll(1140, -1);
+  EXPECT_FALSE(s.inspecting());
+  poll(1230, -1);
+  EXPECT_TRUE(s.inspecting());
+}
+
 TEST(TFT480, BusyRowPressCannotActivateHeaderOrKeys) {
   for (auto m : {Metrics::wide(), Metrics::portrait()}) {
     for (Rect target : {m.action(), m.selector(), Rect{0, m.keyTop(), m.keyWidth(), m.keys}}) {
@@ -1501,24 +1551,27 @@ TEST(TFT480, BusyRowPressCannotActivateHeaderOrKeys) {
         int x = target.x+10;
         bool down = y >= 0;
         bool tap = taps.update(now, down);
-        monitor.touch(s, m, x, y, down, tap, taps.isTouched(), ready);
+        monitor.touch(s, m, x, y, down, tap, taps.isTouchedOrReleasing(now), ready);
         if (tap && !monitor.ownsTouch()) s.tap(x, y, true, m, now);
       };
       // DMA can still show the old row after it leaves the filtered window.
-      for (int time : {0, 600}) {
-        s.filter = time ? Request : All;
+      for (int time : {0, 600, 1200, 1800}) {
+        const auto filter = time % 1200 ? Request : All;
+        s.filter = filter;
         poll(time, m.wireTop()+5, false);
         EXPECT_TRUE(monitor.followsLive(s));
-        poll(time+90, target.y+10);
-        poll(time+120, -1);
-        poll(time+210, -1);
+        if (time >= 1200) poll(time+30, -1, false);
+        poll(time+60, target.y+10);
+        poll(time+150, target.y+10);
+        poll(time+180, -1);
+        poll(time+270, -1);
         EXPECT_EQ(s.tab, 2);
-        EXPECT_EQ(s.filter, time ? Request : All);
+        EXPECT_EQ(s.filter, filter);
         EXPECT_FALSE(s.hold);
         EXPECT_FALSE(s.inspecting());
       }
-      poll(1200, target.y+10);
-      poll(1290, target.y+10);
+      poll(2400, target.y+10);
+      poll(2490, target.y+10);
       EXPECT_EQ(s.hold, target.x == m.action().x);
       EXPECT_EQ(s.tab, target.y == m.keyTop() ? 0 : 2);
       EXPECT_EQ(s.filter != Request, target.x == m.selector().x);

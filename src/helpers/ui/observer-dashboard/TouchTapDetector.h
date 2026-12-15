@@ -56,6 +56,12 @@ public:
 
   bool isTouched() const { return _stable; }
 
+  // A brief press can start and lift before _stable ever becomes true.
+  // Keep its gesture owner until the raw up reading has settled too.
+  bool isTouchedOrReleasing(uint32_t now_ms) const {
+    return _stable || (!_raw && now_ms - _changed_at < TOUCH_TAP_DEBOUNCE_MS);
+  }
+
 private:
   uint32_t _changed_at;
   uint32_t _last_tap;

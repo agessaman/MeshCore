@@ -148,7 +148,7 @@ void UITask::pollInput(unsigned long now) {
   if (!active) {
     monitor.cancel();
     controls.pressedKey = -1;
-  } else if (monitor.touch(controls, m, x, y, down, tap, taps.isTouched(),
+  } else if (monitor.touch(controls, m, x, y, down, tap, taps.isTouchedOrReleasing(now),
                            !retry && !display.canvas.busy())) {
     extendAutoOff();
     invalidateFrame();
