@@ -14,9 +14,13 @@ struct Bounds : Canvas {
   std::vector<Label> labels;
 
   std::vector<Rect> buttons, keys;
+  void keyBand(int x, int row, int rows) override {
+    if (!row) keys.push_back({x, metrics.keyTop(), metrics.keyWidth(), metrics.keys});
+    EXPECT_GE(row, 0);
+    EXPECT_LE(row+rows, metrics.keys);
+  }
   void box(int x, int y, int w, int h, Color, int radius) override {
-    if (radius == 4 && y == metrics.action().y) buttons.push_back({x,y,w,h});
-    if (radius == 3 && y > metrics.keyTop()) keys.push_back({x,y,w,h});
+    if (radius == 0 && y == metrics.action().y && w == metrics.action().w) buttons.push_back({x,y,w,h});
     EXPECT_GE(x, 0);
     EXPECT_GE(y, 0);
     EXPECT_LE(x+w, metrics.width);
@@ -33,7 +37,14 @@ struct Bounds : Canvas {
     int w = strlen(value)*8*scale, h = 16*scale;
     EXPECT_GE(x, metrics.inset());
     EXPECT_LE(x+w, metrics.width-metrics.inset()) << value;
-    EXPECT_GE(y, 5);
+    // A 2x title uses its own blank rows as the top inset.
+    if (y == 0) {
+      EXPECT_EQ(scale, 2);
+      for (const char* p = value; *p; ++p) {
+        EXPECT_EQ(glyphRows[*p-32][0], 0);
+        EXPECT_EQ(glyphRows[*p-32][1], 0);
+      }
+    } else EXPECT_GE(y, 5);
     EXPECT_LE(y+h, y < metrics.header ? metrics.header : y < metrics.keyTop() ? metrics.keyTop()-metrics.inset() : metrics.height);
     for (const auto& l : labels)
       EXPECT_TRUE(x+w <= l.x || y+h <= l.y || x >= l.x+l.w || y >= l.y+l.h)
@@ -83,18 +94,19 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       c.metrics = m;
       frame(c, s);
       auto title = c.labels.at(4);
-      EXPECT_NEAR(title.y + title.h/2.0, m.header/2, 1);
-      size_t letters = tab == 2 ? (m.vertical() ? 4 : 12) : tab == 3 ? 6 : 7;
-      ASSERT_EQ(c.buttons.size()+letters+4, c.labels.size());
-      for (size_t i = 0; i < letters; ++i) {
-        EXPECT_EQ(c.labels[4+i].x, int(m.margin+10*i));
-        EXPECT_EQ(c.labels[4+i].h, 16);
-        EXPECT_EQ(c.labels[4+i].y, title.y);
-      }
-      if (!c.buttons.empty()) EXPECT_LE(c.labels[4+letters-1].x+8, c.buttons.front().x-6);
+      ASSERT_EQ(c.buttons.size()+5, c.labels.size());
+      EXPECT_EQ(c.buttons.size(), tab == 3 ? 0u : tab == 1 ? 1u : 2u);
+      const char* mixTitle = m.vertical() ? "MIX" : "PACKET MIX";
+      const char* wireTitle = m.vertical() ? "WIRE" : "WIRE MONITOR";
+      EXPECT_EQ(title.value, tab == 0 ? (active ? mixTitle : "TRAFFIC") :
+                             tab == 1 ? "AIRTIME" : tab == 2 ? wireTitle : "STATUS");
+      EXPECT_EQ(title.x, m.margin);
+      EXPECT_EQ(title.h, 16*m.dataScale);
+      EXPECT_EQ(title.y+title.h, m.small() ? 21 : 32);
+      if (!c.buttons.empty()) EXPECT_LE(title.x+title.w, c.buttons.front().x-6);
       for (size_t i = 0; i < c.buttons.size(); ++i) {
         auto r = c.buttons[i];
-        auto l = c.labels[4+i+letters];
+        auto l = c.labels[5+i];
         EXPECT_EQ(r.h, m.small() ? 30 : 40);
         EXPECT_TRUE(Metrics::hit(r, r.x-6, r.y-6));
         EXPECT_TRUE(Metrics::hit(r, r.x+r.w+5, r.y+r.h+5));
@@ -103,8 +115,7 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
         EXPECT_GE(l.x-r.x, pad) << l.value;
         EXPECT_GE(r.x+r.w-l.x-l.w, pad) << l.value;
         EXPECT_NEAR(l.x+l.w/2.0, r.x+r.w/2.0, 1);
-        EXPECT_NEAR(l.y+7, title.y+title.h/2.0, 1);
-        EXPECT_NEAR(l.y+7, r.y+r.h/2.0, 1);
+        EXPECT_EQ(l.y+9, r.y+r.h/2);
         EXPECT_GE(l.y, r.y);
         EXPECT_LE(l.y+l.h, r.y+r.h);
       }
@@ -112,8 +123,14 @@ TEST(TFT480, HeaderAndKeycapAlignment) {
       for (int i = 0; i < 4; ++i) {
         auto r = c.keys[i];
         auto l = c.labels[i];
-        EXPECT_NEAR(l.x+l.w/2.0, keyCenter(m, i)-keyPairOffset(m), 1);
-        EXPECT_NEAR(l.y+7*m.dataScale, r.y+r.h/2.0, 1);
+        int center = r.x + r.w/2;
+        int offset = m.small() ? 12 : 16;
+        EXPECT_EQ(l.x, m.keyLabelX(i));
+        EXPECT_EQ(l.x+l.w/2, m.vertical() ? center-offset : r.x + (m.small() ? 23 : 35));
+        EXPECT_EQ(l.y+9, m.lampY());
+        EXPECT_EQ(l.value, std::to_string(i+1));
+        EXPECT_EQ(l.w, 8);
+        EXPECT_EQ(m.lampX(i), m.vertical() ? center+offset : r.x + (m.small() ? 56 : 85));
         EXPECT_GE(l.y, r.y);
         EXPECT_LE(l.y+l.h, r.y+r.h);
         EXPECT_GE(l.x, r.x+4);
@@ -142,13 +159,14 @@ TEST(TFT480, SelectorAndWireFilterCycle) {
       EXPECT_TRUE(s.hold);
       Bounds c;
       c.metrics = m;
-      wire(c, log, s.filter);
+      wire(c, log, s.filter, s.hold);
       int rows = j == All ? 4 : j == Request ? 3 : j == Advert ? 1 : 0;
       unsigned columns = m.vertical() ? 4 : 6;
-      EXPECT_EQ(c.labels.size(), columns*(1+rows) + (j != All));
+      ASSERT_EQ(c.labels.size(), columns*(1+rows) + 1 + (rows == 0));
       if (j == Request) {
-        EXPECT_EQ(c.labels.at(columns+2).value, "ANON_REQ");
-        EXPECT_EQ(c.labels.back().value, "3 REQ IN LAST 4");
+        EXPECT_EQ(c.labels.at(columns+3).value, "ANON_REQ");
+        EXPECT_EQ(c.labels.at(columns).value, m.vertical() ? "HELD 3/4" :
+                  m.small() ? "HELD / 3 OF 4" : "HELD  /  3 OF 4 PACKETS");
       }
       if (j == Group) EXPECT_EQ(c.labels.back().value, "NO GRP IN LAST 4");
     }
@@ -163,12 +181,35 @@ TEST(TFT480, FullFilteredLogLeavesRoomForSummary) {
     Bounds c;
     c.metrics = m;
     wire(c, log, Request);
-    auto n = std::to_string(m.wireRows());
-    ASSERT_EQ(c.labels.back().value, n+" REQ IN LAST "+n);
-    if (m.vertical()) continue;
-    auto snr = c.labels.at(9);
-    auto rssi = c.labels.at(10);
+    unsigned columns = m.vertical() ? 4 : 6;
+    EXPECT_EQ(m.wireRows(), m.vertical() ? (m.small() ? 10 : 14) : 7);
+    ASSERT_EQ(c.labels.size(), columns*(1+m.wireRows()) + 1);
+    if (m.vertical()) {
+      EXPECT_EQ(c.labels.at(columns).value, m.small() ? "LIVE 10/10" : "LIVE 14/14");
+      continue;
+    }
+    ASSERT_EQ(c.labels.at(6).value, m.small() ? "LIVE / 7 OF 7" : "LIVE  /  7 OF 7 PACKETS");
+    auto snr = c.labels.at(10);
+    auto rssi = c.labels.at(11);
     EXPECT_GE(rssi.x-snr.x-snr.w, 8);
+  }
+}
+
+TEST(TFT480, WireFilterUsesOnlyVisibleSnapshotAfterRotation) {
+  WireLog log;
+  log.push({nullptr, 0, true, 0, 1, 0, -90, Action::Received});
+  for (int i = 1; i <= 10; ++i)
+    log.push({nullptr, uint32_t(i), true, 4, 1, 0, -90, Action::Received});
+  for (auto m : profiles) {
+    Bounds c;
+    c.metrics = m;
+    wire(c, log, Request, true);
+    if (m.wireRows() > 10) {
+      EXPECT_EQ(c.labels.at(4).value, "HELD 1/11");
+      EXPECT_EQ(c.labels.at(7).value, "REQ");
+    } else {
+      EXPECT_EQ(c.labels.back().value, "NO REQ IN LAST " + std::to_string(m.wireRows()));
+    }
   }
 }
 
@@ -183,13 +224,13 @@ TEST(TFT480, CompactStatusKeepsUnitsAndCounts) {
   s.heapKB = 320;
   s.psramKB = 8192;
   s.neighbors = 31;
-  s.slots[4] = {"broker.example.org", "DOWN", 0, 252, true};
+  s.slots[4] = {"broker.local", "DOWN", 0, 252, true};
   status(c, s);
   std::string text;
   for (const auto& label : c.labels) text += label.value + " ";
   EXPECT_EQ(text.find('~'), std::string::npos);
   EXPECT_NE(text.find("-118dBm"), std::string::npos);
-  EXPECT_NE(text.find("MQ5 DOWN 4m12"), std::string::npos);
+  EXPECT_NE(text.find("MQ5 broker.local DOWN 4m12"), std::string::npos);
   EXPECT_NE(text.find("PSRAM 8192K NBR 31"), std::string::npos);
 }
 
@@ -219,15 +260,20 @@ TEST(TFT480, MixLegendAndPartialRedraw) {
     c.metrics = m;
     while (plan.pending()) plan.replayOne(c);
     int entries = 0;
+    std::string entry;
     for (auto& l : c.labels) {
       if (l.y < m.mixLegend() || l.y >= m.footer()) continue;
       EXPECT_LE(l.x+l.w, m.width-m.margin);
       EXPECT_LE(l.y+l.h, m.footer()-m.inset());
+      entry += l.value + " ";
+      if (l.value.back() != '%') continue;
+      EXPECT_EQ(entry.substr(0,3), abbreviation(stackOrder[entries]));
       unsigned count = 0, share = 0;
-      ASSERT_EQ(sscanf(l.value.c_str(), "%*3s %u %u%%", &count, &share), 2);
+      ASSERT_EQ(sscanf(entry.c_str(), "%*3s %u %u%%", &count, &share), 2);
       EXPECT_EQ(count, 240u);
       EXPECT_EQ(share, 13u);
       ++entries;
+      entry.clear();
     }
     EXPECT_EQ(entries, All);
     draw();
@@ -238,14 +284,15 @@ TEST(TFT480, MixLegendAndPartialRedraw) {
     draw();
     ASSERT_EQ(plan.regions(), 2);
     EXPECT_EQ(plan.region(0).y, m.plot(true).y);
-    EXPECT_EQ(plan.region(1).y, m.mixLegend()-2);
+    EXPECT_EQ(plan.region(1).y, m.mixLegend());
     EXPECT_EQ(plan.region(1).y+plan.region(1).h, m.footer()-m.inset());
     PacketMix large;
     large.total = large.counts[Group] = 9999;
     Bounds full;
     full.metrics = m;
     mixLegend(full, large);
-    EXPECT_NE(full.labels[Group].value.find("100%"), std::string::npos);
+    EXPECT_EQ(full.labels[4].value, "9999");
+    EXPECT_EQ(full.labels[5].value, "100%");
   }
 }
 
@@ -340,7 +387,7 @@ TEST(TFT480, WireWrapDelayedDecisionAndHold) {
   s.tab = 2;
   s.hold = true;
   frame(c, s);
-  wire(c, log);
+  wire(c, frozen, s.filter, s.hold);
 }
 
 TEST(TFT480, AllBrokerSlotsAndLongFields) {
@@ -435,6 +482,7 @@ TEST(TFT480, FullHistoryFitsAndPlotCanChangeAlone) {
   RenderPlan plan;
   Controls s;
   s.minutes = 60;
+  s.detail = true;  // Exercise all 239 segments of all three series.
   History h;
   Totals t;
   auto draw = [&] {
@@ -564,7 +612,8 @@ TEST(TFT480, PortraitFullHistoryWithHintFitsRenderPlan) {
   Controls controls;
   controls.minutes = 60;
   controls.show(Controls::Bright, 0);
-  for (auto m : {Metrics::portrait(), Metrics::compactPortrait()}) {
+  for (auto m : {Metrics::portrait(), Metrics::compactPortrait()}) for (bool detail : {false, true}) {
+    controls.detail = detail;
     RenderPlan plan;
     plan.orient(m);
     plan.start(0);
@@ -574,13 +623,23 @@ TEST(TFT480, PortraitFullHistoryWithHintFitsRenderPlan) {
     Bounds c;
     c.metrics = m;
     while (plan.pending()) plan.replayOne(c);
+    EXPECT_EQ(c.labels.at(4).value, "BRIGHT");
     for (const auto& label : c.labels) EXPECT_EQ(label.value.find('~'), std::string::npos);
   }
 }
 
 TEST(TFT480, RotationForcesFullFrameAndRebuildsSignatures) {
   struct Repaint : Bounds {
-    int cleared = 0;
+    int cleared = 0, keyRows[4] = {};
+    void keyBand(int x, int row, int rows) override {
+      Bounds::keyBand(x, row, rows);
+      ASSERT_GE(x, 0);
+      ASSERT_LT(x, metrics.width);
+      EXPECT_EQ(x % metrics.keyWidth(), 0);
+      int& nextRow = keyRows[x / metrics.keyWidth()];
+      EXPECT_EQ(row, nextRow);
+      nextRow += rows;
+    }
     void box(int x, int y, int w, int h, Color color, int radius) override {
       if (x == 0 && y == cleared && w == metrics.width && color == bezel && !radius)
         cleared += h;
@@ -605,7 +664,9 @@ TEST(TFT480, RotationForcesFullFrameAndRebuildsSignatures) {
       Repaint c;
       c.metrics = m;
       while (plan.pending()) plan.replayOne(c);
-      EXPECT_EQ(c.cleared, m.height);
+      EXPECT_EQ(c.cleared, m.keyTop());
+      ASSERT_EQ(c.keys.size(), 4u);
+      for (int rows : c.keyRows) EXPECT_EQ(rows, m.keys);
     }
   }
 }
@@ -637,6 +698,497 @@ TEST(TFT480, CalibratedTouchCornersAcrossQuarterTurns) {
       }
     }
   }
+}
+
+TEST(TFT480, CadenceAndTouchInspection) {
+  History h;
+  Totals t;
+  for (int i = 0; i <= 240; ++i) {
+    t.rx += i%5;
+    h.sample(i*15000, t);
+  }
+  for (auto m : profiles) for (int minutes : {20, 60}) {
+    Controls s;
+    s.minutes = minutes;
+    Plot rate(m, s, h);
+    EXPECT_EQ(rate.count, minutes);
+    EXPECT_EQ(rate.stride, 4);
+    EXPECT_EQ(rate.x16(0), m.right()*16);
+    EXPECT_EQ(rate.x16(rate.count-1), m.left()*16);
+    EXPECT_EQ(s.tap(m.margin, 25, true, m), Controls::Update);
+    EXPECT_TRUE(s.detail);
+    Plot detail(m, s, h);
+    EXPECT_EQ(detail.count, 4*minutes);
+    EXPECT_EQ(detail.peak, rate.peak);
+    for (int i = 0; i < detail.count; ++i) {
+      int x = (detail.x16(i)+8)/16;
+      int snapped = detail.index(x);
+      if (m.small() && m.vertical() && minutes == 60) {
+        // Adjacent quarter-minute samples can share one physical pixel.
+        EXPECT_EQ((detail.x16(snapped)+8)/16, x);
+      } else {
+        EXPECT_EQ(snapped, i);
+      }
+    }
+    EXPECT_EQ(s.tap(0, m.top(), true, m), Controls::Update);
+    EXPECT_EQ(s.inspectX, m.left());
+    EXPECT_TRUE(s.drag(true, m.width, m));
+    EXPECT_EQ(s.inspectX, m.right());
+    EXPECT_TRUE(s.drag(false, 0, m));
+    EXPECT_EQ(s.inspectX, -1);
+    for (int tab : {0, 1}) {
+      Controls trace;
+      trace.tab = tab;
+      int edge = m.legend();
+      EXPECT_EQ(trace.tap(m.left(), edge-1, true, m), Controls::Update);
+      EXPECT_EQ(trace.inspectX, m.left());
+      EXPECT_EQ(trace.tap(m.left(), edge, true, m), Controls::Ignore);
+      EXPECT_EQ(trace.inspectX, -1);
+    }
+    // The last two rows of the wide header hit padding overlap the plot.
+    int bottom = m.action().y + m.action().h + 5;
+    EXPECT_EQ(s.tap(m.action().x, bottom, true, m), Controls::Update);
+    EXPECT_NE(s.minutes, minutes);
+    EXPECT_EQ(s.inspectX, -1);
+    s.tap(m.selector().x, bottom, true, m);
+    EXPECT_TRUE(s.mix);
+    EXPECT_EQ(Plot(m, s, h).stride, 4);
+    EXPECT_EQ(s.tap(m.margin, m.top(), true, m), Controls::Ignore);
+  }
+}
+
+TEST(TFT480, ActualCoverageAndGap) {
+  History h;
+  Totals t;
+  h.sample(0, t);
+  t.rx = 3;
+  h.sample(20000, t);
+  EXPECT_EQ(h.window(0,4).elapsedMs, 20000u);
+  Controls s;
+  Bounds c;
+  graph(c, s, h, 20, "Station");
+  EXPECT_EQ(c.labels.front().value, "0-5 PKT  /  20 S OBSERVED");
+  EXPECT_EQ(c.labels[c.labels.size()-2].value, "PKT/20s 3");
+  h.sample(50001, t);
+  EXPECT_EQ(Plot(c.metrics, s, h).count, 0);
+  EXPECT_EQ(h.window(0,4).elapsedMs, 0u);
+}
+
+TEST(TFT480, WireSecondsAndSNRDoNotCancel) {
+  WireLog log;
+  log.push({nullptr, 4, false, 4, 1, 0, -100, Action::Duplicate});
+  RenderPlan plan;
+  plan.start(2);
+  wire(plan, log);
+  auto& row = log.rows[log.index(0)];
+  row.seconds = 5;
+  row.snrQ4 = 1;
+  plan.start(2);
+  wire(plan, log);
+  ASSERT_EQ(plan.regions(), 1);
+  Bounds out;
+  while (plan.pending()) plan.replayOne(out);
+  EXPECT_EQ(out.labels.at(1).value, "DUP");
+  EXPECT_EQ(out.labels.at(3).value, "+0.2");
+}
+
+TEST(TFT480, TrafficHourAndDenseMixRespectBudget) {
+  for (auto m : profiles) {
+    History h;
+    Totals t;
+    h.sample(0, t);
+    for (int i = 1; i <= 240; ++i) {
+      for (int type : {4, 5, 2, 3, 8, 0, 9}) h.received(type);
+      for (int j = 0; j < 50; ++j) h.received(6);
+      t.rx += 57;
+      t.fwd += i%6;
+      t.drop += i%5;
+      t.rxMs += (i%10)*125;
+      t.txMs += (i%7)*50;
+      h.sample(i*15000, t);
+    }
+    Controls s;
+    s.minutes = 60;
+    s.detail = true;
+    for (int tab : {0, 1}) for (bool mix : {false, true}) {
+      if (tab && mix) continue;
+      s.tab = tab;
+      s.mix = mix;
+      RenderPlan plan;
+      plan.metrics = m;
+      plan.start(s.tab);
+      frame(plan, s, Health::Degraded);
+      graph(plan, s, h, 3600, "Station");
+      ASSERT_TRUE(plan.valid());
+      Bounds out;
+      out.metrics = m;
+      while (plan.pending()) plan.replayOne(out);
+      plan.start(s.tab);
+      frame(plan, s, Health::Degraded);
+      graph(plan, s, h, 3600, "Station");
+      EXPECT_FALSE(plan.pending());
+      EXPECT_EQ(plan.regions(), 0);
+    }
+  }
+}
+
+TEST(TFT480, MixRoundsSharedBoundariesAndReportsTinyClasses) {
+  History h;
+  Totals t;
+  h.sample(0, t);
+  for (int i = 1; i <= 8; ++i) {
+    if (i == 1) h.received(4);
+    if (i > 4) for (int j = 0; j < 100; ++j) h.received(5);
+    h.sample(i*15000, t);
+  }
+  Controls s;
+  s.mix = true;
+  Bounds c;
+  Plot plot(c.metrics, s, h);
+  EXPECT_EQ(plot.peak, 400u);
+  EXPECT_EQ(plot.totals.total, 401u);
+  EXPECT_EQ(plot.y16(1)/16, c.metrics.bottom(true)-1);
+  mixLegend(c, plot.totals);
+  EXPECT_EQ(c.labels.at(4*3+2).value, "<1%");
+}
+
+// Pixel-level check for the PSRAM cursor cache. Render only the primitives
+// used by the dashboard and compare each update with a fresh frame.
+struct Display : Canvas {
+  std::vector<Color> buffer, saved;
+  int segments = 0;
+  Display(Metrics m) : buffer(m.width*m.height), saved(stripPixels) { metrics = m; }
+  void pixel(int x, int y, Color col, uint8_t coverage) override {
+    auto& value = buffer.at(y*metrics.width+x);
+    value = blend(value, col, coverage);
+  }
+  void box(int x, int y, int w, int h, Color col, int) override {
+    for (int j = y; j < y+h; ++j)
+      for (int i = x; i < x+w; ++i) pixel(i, j, col, 255);
+  }
+  void dot(int x, int y, int radius, Color col) override {
+    for (int j = -radius; j <= radius; ++j)
+      for (int i = -radius; i <= radius; ++i)
+        if (i*i+j*j <= radius*radius) pixel(x+i, y+j, col, 255);
+  }
+  void line(int x, int y, int x2, int y2, Color col) override {
+    ASSERT_EQ(y, y2);
+    if (x2 < x) std::swap(x, x2);
+    box(x, y, x2-x+1, 1, col, 0);
+  }
+  void trace(int x, int y, int x2, int y2, Color col, int flags) override {
+    if (y < metrics.legend()*16) ++segments;
+    Canvas::trace(x, y, x2, y2, col, flags);
+  }
+  void backdrop(Rect r, bool save) override {
+    for (int j = 0; j < r.h; ++j)
+      for (int i = 0; i < r.w; ++i) {
+        auto& src = buffer.at((r.y+j)*metrics.width+r.x+i);
+        auto& dst = saved.at((r.y+j-metrics.header)*r.w+i);
+        if (save) dst = src;
+        else src = dst;
+      }
+  }
+};
+
+TEST(TFT480, InspectRestoresPlotWithoutReplayingTraces) {
+  History h;
+  Totals t;
+  h.sample(0, t);
+  for (int i = 1; i <= 240; ++i) {
+    t.rx += (i/5)%12;
+    t.fwd += (i/16)%3;
+    t.drop += (i/8)%2;
+    t.rxMs += (i/10)%12 * 130;
+    h.received(i%12);
+    h.sample(i*15000, t);
+  }
+  for (auto m : profiles) {
+    RenderPlan plan;
+    plan.metrics = m;
+    Display out(m);
+    Controls s;
+    auto draw = [&](int x, bool moved) {
+      s.inspectX = x;
+      out.segments = 0;
+      plan.start(s.tab);
+      frame(plan, s);
+      graph(plan, s, h, 3600, "Station");
+      ASSERT_TRUE(plan.valid());
+      auto before = out.buffer;
+      while (plan.pending()) plan.replayOne(out);
+      if (moved) EXPECT_EQ(out.segments, 0);
+      for (int i = 0; i < plan.regions(); ++i) {
+        auto r = plan.region(i);
+        ASSERT_GE(r.x, 0);
+        ASSERT_LE(r.x+r.w, m.width);
+        ASSERT_LE(r.y+r.h, m.height);
+        if (moved && r.y == m.header) {
+          EXPECT_EQ(r.w, 45);
+          EXPECT_EQ(r.h, m.plot().h);
+        }
+        for (int j = r.y; j < r.y+r.h; ++j)
+          memcpy(&before[j*m.width+r.x], &out.buffer[j*m.width+r.x], r.w*sizeof(Color));
+      }
+      EXPECT_TRUE(before == out.buffer) << "Changed pixels outside dirty rectangles";
+      Display fresh(m);
+      frame(fresh, s);
+      graph(fresh, s, h, 3600, "Station");
+      EXPECT_TRUE(fresh.buffer == out.buffer) << "at " << x << " width " << m.width;
+    };
+    for (int tab : {0, 1}) for (int minutes : {20, 60}) for (bool detail : {false, true}) {
+      s.tab = tab;
+      s.minutes = minutes;
+      s.detail = detail;
+      draw(-1, false);
+      for (int x : {m.left(), m.left()+4, m.width/2-11, m.width/2+16, m.right(), -1})
+        draw(x, true);
+      if (!tab) {
+        s.mix = true;
+        draw(-1, false);
+        s.mix = false;
+        draw(-1, false);
+        EXPECT_FALSE(plan.chrome);
+        draw(m.width/2, true);
+      }
+    }
+  }
+}
+
+TEST(TFT480, PortraitChartHasOneFixedViewport) {
+  History h;
+  Totals t;
+  h.sample(0, t);
+  for (int i = 1; i <= 240; ++i) {
+    t.rx += 2;
+    t.rxMs += 800;
+    h.received(4);
+    h.received(5);
+    h.sample(i*15000, t);
+  }
+  for (auto m : {Metrics::portrait(), Metrics::compactPortrait()}) {
+    const int seam = m.small() ? 166 : 262;
+    const int axis = seam-(m.small() ? 7 : 9);
+    for (int mode : {0, 1, 2}) for (int minutes : {20, 60}) for (bool detail : {false, true}) {
+      Controls s;
+      s.tab = mode == 1;
+      s.mix = mode == 2;
+      s.minutes = minutes;
+      s.detail = detail;
+      Plot p(m, s, h);
+      auto area = m.plot(p.mix);
+      EXPECT_EQ(area.x, m.margin/2);
+      EXPECT_EQ(area.w, m.width-m.margin);
+      EXPECT_EQ(area.y, m.header);
+      EXPECT_EQ(area.y+area.h, seam);
+      EXPECT_EQ(p.y16(0), 16*axis);
+      EXPECT_EQ(p.y16(p.peak), 16*m.top());
+      EXPECT_EQ(m.mixLegend(), seam);
+      EXPECT_EQ(m.legend(), seam);
+      EXPECT_LE(area.h*45, Canvas::stripPixels);
+      EXPECT_EQ(s.tap(m.left(), seam-1, true, m), p.mix ? Controls::Ignore : Controls::Update);
+      EXPECT_EQ(s.tap(m.left(), seam, true, m), Controls::Ignore);
+    }
+  }
+}
+
+TEST(TFT480, PortraitLegendUsesFixedRowsAndUpdatesWindowWithoutTraffic) {
+  for (auto m : {Metrics::portrait(), Metrics::compactPortrait()}) {
+    Bounds b;
+    b.metrics = m;
+    mixLegend(b, PacketMix{});
+    ASSERT_EQ(b.labels.size(), 24u);
+    for (int i = 0; i < 8; ++i) {
+      const auto& label = b.labels[i*3];
+      const auto& count = b.labels[i*3+1];
+      const auto& share = b.labels[i*3+2];
+      EXPECT_EQ(label.y, m.legend()+(m.small() ? 16 : 27)*(i/2)+(m.small() ? 0 : 5));
+      EXPECT_EQ(label.y, count.y);
+      EXPECT_EQ(label.y, share.y);
+      EXPECT_EQ(label.x, m.mixGroups().start(i%2)+m.legendLabelOffset());
+      EXPECT_EQ(share.x+share.w, m.mixGroups().end(i%2));
+      EXPECT_EQ(count.x+count.w, m.mixGroups().end(i%2)-36);
+    }
+    Controls s;
+    s.tab = 1;
+    History h;
+    Totals t;
+    h.sample(0, t);
+    RenderPlan plan;
+    plan.orient(m);
+    for (unsigned now : {0u, 15000u, 30000u, 45000u, 60000u}) {
+      if (now) h.sample(now, t);
+      plan.start(s.tab);
+      frame(plan, s);
+      graph(plan, s, h, 60, "Station");
+      ASSERT_TRUE(plan.valid());
+      b.labels.clear();
+      while (plan.pending()) plan.replayOne(b);
+      const auto duration = now ? std::to_string(now/1000)+".0s" : "--";
+      int seen = 0;
+      for (const auto& l : b.labels) {
+        if (l.y < m.legend() || l.y >= m.footer()) continue;
+        ASSERT_LT(seen, 6);
+        EXPECT_EQ(l.y+9*(l.h/16), m.traceMid(seen/2));
+        if (seen == 5) EXPECT_EQ(l.value, duration);
+        ++seen;
+      }
+      EXPECT_EQ(seen, 6);
+    }
+  }
+}
+
+TEST(TFT480, CenteredScaleAndLegendRails) {
+  for (auto m : profiles) {
+    EXPECT_EQ(m.left() + m.right(), m.width);
+    EXPECT_EQ((m.right() - m.left()) % 4, 0);
+    History h;
+    Totals t;
+    h.sample(0, t);
+    t.rx = 267;
+    t.rxMs = 15000;
+    t.txMs = 1140;
+    h.sample(15000, t);
+    for (int tab : {0, 1}) {
+      Controls s;
+      s.tab = tab;
+      Plot p(m, s, h);
+      Bounds b;
+      b.metrics = m;
+      traceLegend(b, p, h.window(0, 4));
+      const bool duration = m.vertical() && p.air;
+      ASSERT_EQ(b.labels.size(), 2u*p.channels() + (duration ? 2 : 0));
+      if (duration) {
+        EXPECT_EQ(b.labels[4].value, "WINDOW");
+        EXPECT_EQ(b.labels[5].value, "15.0s");
+        EXPECT_EQ(b.labels[4].x, b.labels.front().x);
+        EXPECT_EQ(b.labels[5].x+b.labels[5].w, m.bodyRight());
+        EXPECT_EQ(b.labels[5].y+9, m.traceMid(2));
+      }
+      int pitch = b.labels[2].x - b.labels[0].x;
+      for (int i = 0; i < p.channels(); ++i) {
+        const auto& label = b.labels[2*i];
+        const auto& value = b.labels[2*i+1];
+        // Ink in the 8x16 bitmap capitals and digits spans rows 4 through 13.
+        EXPECT_EQ(label.y + 9, value.y + 9*(value.h/16));
+        if (m.vertical()) {
+          EXPECT_EQ(pitch, 0);
+          EXPECT_GE(value.y, m.legend());
+          if (i) EXPECT_GT(label.y, b.labels[2*i-2].y);
+        }
+        EXPECT_EQ(label.x, b.labels.front().x + pitch*i);
+        EXPECT_GE(value.x - (label.x + label.w), 8);
+        EXPECT_EQ(value.x+value.w, m.width-m.margin-(p.channels()-1-i)*pitch);
+      }
+    }
+  }
+}
+
+TEST(TFT480, LongWireRowsAndStatusColumns) {
+  for (auto m : profiles) {
+    WireLog log;
+    log.push({nullptr, (m.small() ? 100u : 10000u)*3600-1, false, 10, 63, -128, -127, Action::Duplicate});
+    Bounds b;
+    b.metrics = m;
+    wire(b, log);
+    size_t columns = m.vertical() ? 4 : 6;
+    ASSERT_EQ(b.labels.size(), 2*columns+1);
+    for (size_t i = columns+2; i < b.labels.size(); ++i)
+      EXPECT_GE(b.labels[i].x - b.labels[i-1].x - b.labels[i-1].w, 8) << b.labels[i].value;
+    EXPECT_EQ(b.labels.back().x+b.labels.back().w, m.width-m.margin);
+    EXPECT_EQ(b.labels.back().value, m.vertical() ? "-127" : "63");
+
+    Status s;
+    s.synced = s.wifi = true;
+    s.ssid = "NETWORK";
+    s.ip = "255.255.255.255";
+    s.slots[5] = {"Broker", "UP", UINT32_MAX};
+    Bounds out;
+    out.metrics = m;
+    status(out, s);
+    int anchors = 0;
+    bool fullCounter = false;
+    for (auto& l : out.labels) {
+      if (l.value == s.ip || l.value.find("BW") == 0 || l.value.find("PSRAM") == 0) {
+        if (!m.vertical()) {
+          EXPECT_EQ(l.x, m.small() ? 120 : 184);
+        } else if (l.value.find("PSRAM") == 0) {
+          EXPECT_EQ(l.x+l.w, m.bodyRight());
+        } else {
+          EXPECT_EQ(l.x, m.margin);
+        }
+        ++anchors;
+      }
+      if (l.value == (m.small() ? "P4294967295" : "PUB 4294967295")) {
+        EXPECT_EQ(l.x+l.w, m.width-m.margin);
+        fullCounter = true;
+      }
+    }
+    EXPECT_EQ(anchors, 3);
+    EXPECT_TRUE(fullCounter);
+  }
+}
+
+TEST(TFT480, CompactFooterHoldsFiveDigitCounters) {
+  Bounds out;
+  out.metrics = Metrics::compact();
+  History h;
+  Totals t;
+  h.sample(0, t);
+  for (int i = 1; i <= 240; ++i) {
+    t.rx += 51;
+    t.crc += 42;
+    h.sample(i*15010, t);
+  }
+  Controls s;
+  graph(out, s, h, 3602, "Station");
+  auto n = out.labels.size();
+  ASSERT_GE(n, 3u);
+  EXPECT_EQ(out.labels[n-2].value, "PKT/60m 12240");
+  EXPECT_EQ(out.labels[n-1].value, "CRC/60m 10080");
+}
+
+TEST(TFT480, CompactScaleSeparatesUnitAndCadence) {
+  History h;
+  Totals t;
+  h.sample(0, t);
+  t.rx = 12345;
+  h.sample(17000, t);
+  for (auto m : {Metrics::wide(), Metrics::compact()}) {
+    Controls s;
+    Bounds out;
+    out.metrics = m;
+    graph(out, s, h, UINT32_MAX, "Station");
+    EXPECT_NE(out.labels[0].value.find("12345"), std::string::npos);
+    EXPECT_NE(out.labels[0].value.find("17"), std::string::npos);
+    for (auto& l : out.labels) EXPECT_EQ(l.value.find('~'), std::string::npos);
+  }
+  for (int i = 2; i <= 5; ++i) h.sample(2000+i*15000, t);
+  Controls s;
+  s.detail = true;
+  s.inspectX = Metrics::compact().right();
+  Bounds out;
+  out.metrics = Metrics::compact();
+  graph(out, s, h, 77, "Station");
+  EXPECT_EQ(out.labels.front().value, "0-12345/MIN  15S");
+  EXPECT_EQ(out.labels[out.labels.size()-2].value, "NOW");
+}
+
+TEST(TFT480, CompactFullWidthFooterUsesSharedInterval) {
+  History h;
+  Totals t;
+  h.sample(0, t);
+  t.rx = t.crc = UINT32_MAX;
+  h.sample(15000, t);
+  Controls s;
+  Bounds out;
+  out.metrics = Metrics::compact();
+  Plot p(out.metrics, s, h);
+  graphFooter(out, s, p, h, UINT32_MAX, "Station", 0);
+  ASSERT_EQ(out.labels.size(), 3u);
+  EXPECT_EQ(out.labels[0].value, "LAST 15s");
+  EXPECT_EQ(out.labels[1].value, "RX 4294967295");
+  EXPECT_EQ(out.labels[2].value, "CRC 4294967295");
 }
 
 int main(int argc, char** argv) {

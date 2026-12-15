@@ -14,6 +14,7 @@ void UITask::onBegin() { display.running = true; }
 
 void UITask::onOrientationChanged(uint8_t q) {
   controls.pressedKey = -1;
+  controls.inspectX = -1;
   retry = false;
   display.canvas.orient(tft480::Metrics::forRotation(q));
 }
@@ -48,7 +49,7 @@ void UITask::renderHome() {
       packets.dirty = false;
     }
     lastWire = millis();
-    tft480::wire(canvas, visible, controls.filter);
+    tft480::wire(canvas, visible, controls.filter, controls.hold);
   }
   if (controls.tab == 3) drawStatus(canvas);
 }
@@ -138,6 +139,11 @@ void UITask::pollInput(unsigned long now) {
       if (result == tft480::Controls::Wake) wakeDisplay();
       if (result != tft480::Controls::Ignore) invalidateFrame();
     }
+  }
+  // Debounce release too, so brief touch noise cannot end an inspection.
+  if (controls.inspectX >= 0 && (!display.isOn() || !display.dashboard || !taps.isTouched() || down)) {
+    if (controls.drag(down && display.isOn() && display.dashboard, x, display.canvas.metrics))
+      invalidateFrame();
   }
   if (display.isOn() && display.dashboard &&
       controls.held(now, down, x, y, display.canvas.metrics)) {
