@@ -3,12 +3,18 @@
 namespace tft480 {
 struct Rect { int x, y, w, h; };
 
-// Landscape profiles use the same 8x16 cell. Reflow columns and reduce
+// All profiles use the same 8x16 cell. Reflow columns and reduce
 // decoration on the smaller display so text stays at native resolution.
 struct Metrics {
   int width, height, margin, header, keys, row, dataScale;
   static Metrics wide() { return {480, 320, 16, 56, 64, 18, 2}; }
   static Metrics compact() { return {320, 240, 8, 42, 40, 16, 1}; }
+  static Metrics portrait() { return {320, 480, 12, 56, 60, 18, 2}; }
+  static Metrics compactPortrait() { return {240, 320, 8, 42, 44, 16, 1}; }
+  static Metrics forRotation(int q) { return q & 1 ? portrait() : wide(); }
+  static int panelRotation(int base, int q) { return (base & 4) | ((base + q) & 3); }
+  bool vertical() const { return height > width; }
+  int messageZoom() const { return vertical() ? 2 : 3; }
   bool small() const { return dataScale == 1; }
   int bodyWidth() const { return width - 2*margin; }
   int keyTop() const { return height - keys; }

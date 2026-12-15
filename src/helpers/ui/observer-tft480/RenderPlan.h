@@ -29,6 +29,10 @@ class RenderPlan : public Canvas {
   }
 
 public:
+  void orient(Metrics layout) {
+    metrics = layout;
+    start(-1);  // Force all signatures to be rewritten even on a half turn.
+  }
   void start(int screen) {
     chrome = tab != screen || overflow;
     tab = screen;

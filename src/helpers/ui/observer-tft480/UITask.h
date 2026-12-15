@@ -20,6 +20,7 @@ class UITask : public ObserverUITask {
   const char* version = "";
   int (*neighborCount)() = nullptr;
   bool retry = false;
+  void onOrientationChanged(uint8_t q) override;
   void onBegin() override;
   tft480::Status snapshot;
   uint32_t lastHealth = 0;

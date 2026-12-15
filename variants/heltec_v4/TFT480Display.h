@@ -69,20 +69,21 @@ public:
   bool dashboard = false;
   bool running = false;
   int pendingRotation = -1;
+  void* messageStorage = nullptr;
   bool messageStarted = false;
   ColorVal messageBg = 0;
   void beginMessage() {
     if (messageStarted) return;
     messageStarted = true;
     LGFXDisplay::startFrame(tft480::bezel);
-    buffer.fillRoundRect(1, 1, width()-2, height()-2, 2, tft480::edge);
-    buffer.fillRoundRect(2, 2, width()-4, height()-4, 1, messageBg);
+    buffer.fillRoundRect(1, 1, buffer.width()-2, buffer.height()-2, 2, tft480::edge);
+    buffer.fillRoundRect(2, 2, buffer.width()-4, buffer.height()-4, 1, messageBg);
   }
 
   explicit TFT480Display(TFT480Device& device) : LGFXDisplay(480, 320, device) {}
 
   bool begin() {
-    static_assert(TFT480_ROTATION & 1, "Use a landscape rotation: 1, 3, 5 or 7");
+    static_assert(TFT480_ROTATION & 1, "The build orientation must start in landscape");
     pinMode(PIN_TOUCH480_CS, OUTPUT);
     digitalWrite(PIN_TOUCH480_CS, HIGH);
     if (!display->init()) {
@@ -90,13 +91,14 @@ public:
       return false;
     }
     display->setColorDepth(16);
-    setFlipped(false);
-    buffer.setPsram(true);
+    // Both orientations keep 160 logical columns for shared messages.
+    messageStorage = ps_malloc((160*240+1)*sizeof(tft480::Color));
     buffer.setColorDepth(16);
-    if (!canvas.begin() || !buffer.createSprite(width(), height())) {
+    if (!canvas.begin() || !messageStorage) {
       Serial.println("TFT480: sprite allocation failed");
       return false;
     }
+    setQuarterTurns(0);
     Serial.printf("TFT480: free heap %u, PSRAM %u after sprites\n", ESP.getFreeHeap(), ESP.getFreePsram());
     UIColor::window_bkg = tft480::black;
     UIColor::primary_txt = tft480::white;
@@ -106,7 +108,7 @@ public:
     return true;
   }
 
-  // The shared observer renders boot, setup and power messages at 3x.
+  // The shared observer renders boot, setup and power messages at 3x landscape or 2x portrait.
   // Home uses native pixels. Clear the smaller sprite only for messages.
   void startFrame(ColorVal bg = UIColor::window_bkg) override {
     dashboard = false;
@@ -118,18 +120,25 @@ public:
     beginMessage();
     LGFXDisplay::setColor(color);
   }
-  // Center the shared 64-row layouts in the 106-row boot sprite.
+  int messageTop() const { return (buffer.height()-64)/2; }
   void setCursor(int x, int y) override {
     beginMessage();
-    LGFXDisplay::setCursor(x == 0 ? 4 : x, y + 20);
+    LGFXDisplay::setCursor(x == 0 ? 4 : x, y + messageTop());
+  }
+  // Shared screens center against the native display width.
+  void drawTextCentered(int mid, int y, const char* text) override {
+    DisplayDriver::drawTextCentered(mid/canvas.metrics.messageZoom(), y, text);
   }
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override {
-    LGFXDisplay::drawXbm(x, y + 20, bits, w, h);
+    LGFXDisplay::drawXbm(x - (width()-buffer.width())/2, y + messageTop(), bits, w, h);
   }
   void endFrame() override {
     if (!dashboard) {
       if (running) canvas.showMessage(buffer);
-      else LGFXDisplay::endFrame();  // before the mesh loop starts
+      else {
+        int zoom = canvas.metrics.messageZoom();
+        buffer.pushRotateZoom(display, display->width()/2, display->height()/2, 0, zoom, zoom);
+      }
     }
   }
   bool releaseBus() {
@@ -162,10 +171,18 @@ public:
     return true;
   }
 
-  void setFlipped(bool flipped) override {
+  uint8_t supportedQuarterTurns() const override { return 0b1111; }
+  bool setQuarterTurns(uint8_t q) override {
+    if (q > 3) return false;
+    auto layout = tft480::Metrics::forRotation(q);
+    setLogicalSize(layout.width, layout.height);
+    buffer.setBuffer(messageStorage, width()/layout.messageZoom(), height()/layout.messageZoom());
+    messageStarted = false;
     canvas.invalidate();
-    pendingRotation = TFT480_ROTATION ^ (flipped ? 2 : 0);
+    // convertRawXY composes this panel rotation with TOUCH480_ROTATION.
+    pendingRotation = tft480::Metrics::panelRotation(TFT480_ROTATION, q);
     releaseBus();
+    return true;
   }
   void turnOn() override {
     _isOn = true;

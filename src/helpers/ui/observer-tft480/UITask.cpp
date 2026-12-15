@@ -12,6 +12,12 @@ void UITask::received(const void* key, uint8_t type, uint8_t hops, int8_t snr, i
 
 void UITask::onBegin() { display.running = true; }
 
+void UITask::onOrientationChanged(uint8_t q) {
+  controls.pressedKey = -1;
+  retry = false;
+  display.canvas.orient(tft480::Metrics::forRotation(q));
+}
+
 void UITask::loop() {
   uint32_t started = micros();
   display.releaseBus();

@@ -8,6 +8,7 @@
 namespace tft480 {
 class SpriteCanvas : public Canvas {
   LGFX_Sprite image;
+  void* pixelsStorage = nullptr;
   RenderPlan* plan = nullptr;
   LGFX_Sprite* message = nullptr;
 
@@ -36,9 +37,10 @@ class SpriteCanvas : public Canvas {
     Pixel* dest = tiles[fill];
     for (int y = 0; y < tile.h; ++y) {
       if (message) {
-        int sy = (tile.y+y-1)/UI_ZOOM;
+        int zoom = metrics.messageZoom();
+        int sy = (tile.y+y-(metrics.height-source.height()*zoom)/2)/zoom;
         for (int x = 0; x < tile.w; ++x)
-          *dest++ = sy < source.height() ? pixels[sy*source.width()+x/UI_ZOOM] : lgfx::swap565_t();
+          *dest++ = sy < source.height() ? pixels[sy*source.width()+(tile.x+x)/zoom] : lgfx::swap565_t();
       } else {
         auto src = pixels + (tile.y+y)*metrics.width + tile.x;
         for (int x = 0; x < tile.w; ++x) *dest++ = src[x];
@@ -58,12 +60,22 @@ public:
       if (!mem) return false;
       p = new (mem) Pixel[tilePixels];
     }
-    image.setPsram(true);
+    // DMA reads only the staging tiles. Rebind the same PSRAM allocation
+    // with a different stride, even if the previous tile is still in flight.
+    pixelsStorage = ps_malloc((metrics.width*metrics.height+1)*sizeof(Color));
+    if (!pixelsStorage) return false;
     image.setColorDepth(16);
-    if (!image.createSprite(metrics.width, metrics.height)) return false;
+    orient(metrics);
     image.setFont(&fonts::AsciiFont8x16);
     image.setTextWrap(false);
     return true;
+  }
+
+  void orient(Metrics layout) {
+    metrics = layout;
+    image.setBuffer(pixelsStorage, metrics.width, metrics.height);
+    plan->orient(layout);
+    invalidate();
   }
 
   RenderPlan& start(int tab) {
