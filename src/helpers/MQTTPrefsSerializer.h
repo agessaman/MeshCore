@@ -464,16 +464,19 @@ class MQTTPrefsSerializer : public ConfigSerializer {
 
   class DisplayPrefs : public ConfigSerializer {
     MQTTPrefs* _prefs;
-    int32_t _timeout_s, _flip;
-    bool _seen_timeout = false, _seen_flip = false;
+    int32_t _timeout_s, _flip, _rotate;
+    bool _seen_timeout = false, _seen_flip = false, _seen_rotate = false;
   protected:
     void structure() override {
       defStrict("timeout_s", _timeout_s, _seen_timeout);
+      // Older v1 readers skip rotate and still need the half-turn bit.
       defStrict("flip", _flip, _seen_flip);
+      defStrict("rotate", _rotate, _seen_rotate);
     }
   public:
     explicit DisplayPrefs(MQTTPrefs* prefs)
-        : _prefs(prefs), _timeout_s(prefs->display_timeout_secs), _flip(prefs->display_flip) {}
+        : _prefs(prefs), _timeout_s(prefs->display_timeout_secs),
+          _flip((prefs->display_rotate & 2) != 0), _rotate(prefs->display_rotate) {}
     void apply(bool* repaired) {
       if (_timeout_s < 0 || _timeout_s > DISPLAY_TIMEOUT_MAX_SECS) {
         _timeout_s = DISPLAY_TIMEOUT_DEFAULT_SECS;
@@ -481,7 +484,15 @@ class MQTTPrefsSerializer : public ConfigSerializer {
       }
       if (_flip < 0 || _flip > 1) { _flip = 0; *repaired = true; }
       _prefs->display_timeout_secs = static_cast<uint16_t>(_timeout_s);
-      _prefs->display_flip = static_cast<uint8_t>(_flip);
+      if (!_seen_rotate && _seen_flip) _rotate = _flip * 2;
+      if (_rotate < 0 || _rotate > 3) {
+        _rotate = 0;
+        *repaired = true;
+      }
+      const int32_t legacy_flip = (_rotate & 2) != 0;
+      if (_seen_flip && _flip != legacy_flip) *repaired = true;
+      _flip = legacy_flip;
+      _prefs->display_rotate = static_cast<uint8_t>(_rotate);
     }
   };
 

@@ -68,6 +68,7 @@ class ObserverConfig {
   ObserverCallbacks* _callbacks;
   uint8_t* _ota_channel;
   MQTTPrefs _mqtt_prefs;
+  uint8_t _display_turns = 0;  // no observer display registered
   // Points at a per-command snapshot only while an observer setter is running.
   // persistObserverPrefs() uses it to undo RAM mutations when flash commit fails.
   const MQTTPrefs* _observer_prefs_rollback = nullptr;
@@ -95,6 +96,7 @@ public:
   void loadMQTTPrefs(FILESYSTEM* fs, MQTTPrefsAtomicStore::LegacyUpgradeGate* legacy_upgrade);
   bool saveMQTTPrefs(FILESYSTEM* fs);
 
+  void setDisplayTurns(uint8_t mask) { _display_turns = mask; }
   MQTTPrefs* prefs() { return &_mqtt_prefs; }
   const MQTTPrefs* prefs() const { return &_mqtt_prefs; }
   bool isHeld() const { return _mqtt_prefs_hold; }

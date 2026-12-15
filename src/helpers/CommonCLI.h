@@ -503,6 +503,7 @@ public:
   // Observer config (MQTT/WiFi/timezone/SNMP/alert), persisted to /mqtt.json.
   // Exposed so the app can hand it to MQTTBridge/AlertReporter, which read these
   // fields directly (they no longer live in NodePrefs).
+  void setDisplayTurns(uint8_t mask) { _observer.setDisplayTurns(mask); }
   MQTTPrefs* getObserverPrefs() const { return const_cast<ObserverConfig&>(_observer).prefs(); }
   bool saveObserverPrefs(FILESYSTEM* fs) { return _observer.saveMQTTPrefs(fs); }
 #endif

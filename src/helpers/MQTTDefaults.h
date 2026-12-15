@@ -117,7 +117,7 @@ static inline void applyMQTTDefaults(MQTTPrefs* prefs) {
   prefs->mqtt_neighbors_interval = MQTT_NEIGHBORS_DEFAULT_INTERVAL_MS;
 
   prefs->display_timeout_secs = DISPLAY_TIMEOUT_DEFAULT_SECS;
-  prefs->display_flip = 0;
+  prefs->display_rotate = 0;
   prefs->network_setup_complete = 0;
   // Keep the poll channel's existing settings when saving observer preferences.
   prefs->poll_interval_min = MQTT_POLL_INTERVAL_DEFAULT;

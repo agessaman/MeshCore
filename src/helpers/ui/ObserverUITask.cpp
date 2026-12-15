@@ -42,16 +42,14 @@ static const uint8_t meshcore_logo [] PROGMEM = {
 };
 
 
-// Applies `display.flip` when it changes, forcing a complete repaint because
-// the panel's existing contents are now the wrong way up.
-void ObserverUITask::applyDisplayFlip() {
+void ObserverUITask::applyDisplayRotation() {
 #ifdef WITH_MQTT_BRIDGE
-  if (_observer_prefs == NULL || _observer_prefs->display_flip == _flip_seen) return;
-  _flip_seen = _observer_prefs->display_flip;
-  _display->setFlipped(_flip_seen != 0);
-  // Logged unconditionally: this is persisted config, so it survives a reflash
-  // and is otherwise invisible when someone is chasing a wrong orientation.
-  Serial.printf("Display: flip %s\n", _flip_seen ? "on (rotated 180)" : "off");
+  if (!_observer_prefs) return;
+  const uint8_t requested = _observer_prefs->display_rotate;
+  uint8_t applied;
+  if (!_rotation.apply(*_display, requested, applied)) return;
+  Serial.printf("Display: requested %d degrees, showing %d degrees\n", requested * 90, applied * 90);
+  onOrientationChanged(applied);
   invalidateFrame();
 #endif
 }
@@ -95,7 +93,7 @@ void ObserverUITask::begin(NodePrefs* node_prefs, const char* build_date, const 
   _node_prefs = node_prefs;
   _role_label = role_lbl;
   _display->turnOn();
-  applyDisplayFlip();
+  applyDisplayRotation();
   onBegin();   // after turnOn(): a panel re-init can reset peripherals sharing its reset line
   invalidateFrame();
 
@@ -304,6 +302,7 @@ void ObserverUITask::loop() {
   pollInput(millis());
 
   if (_display->isOn()) {
+    applyDisplayRotation();
     if (millisReached(millis(), _next_refresh)) {
       bool redraw = true;
 #ifdef DISPLAY_REDRAW_ON_CHANGE
@@ -327,7 +326,6 @@ void ObserverUITask::loop() {
     // `_auto_off` is only armed on activity, so a timeout changed at runtime has
     // to restart the countdown here - otherwise 0 -> 60 blanks instantly off a
     // boot-time deadline, and 60 -> 3600 still blanks at the old 60 s mark.
-    applyDisplayFlip();
     unsigned long timeout = displayTimeoutMillis();
     if (timeout != _timeout_seen) {
       _timeout_seen = timeout;

@@ -341,6 +341,7 @@ public:
 #endif
 
 #ifdef WITH_MQTT_BRIDGE
+  void setDisplayTurns(uint8_t mask) { _cli.setDisplayTurns(mask); }
   MQTTPrefs* getObserverPrefs() { return _cli.getObserverPrefs(); }
 #endif
 

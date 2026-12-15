@@ -59,7 +59,8 @@ public:
   void turnOff() override;
   void clear() override;
   void startFrame(ColorVal bkg = UIColor::window_bkg) override;
-  void setFlipped(bool flipped) override;
+  uint8_t supportedQuarterTurns() const override { return 0x05; } // 0 and 180
+  bool setQuarterTurns(uint8_t q) override;
   void setTextSize(int sz) override;
   void setColor(ColorVal c) override;
   void setCursor(int x, int y) override;
