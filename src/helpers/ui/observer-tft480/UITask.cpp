@@ -30,7 +30,7 @@ void UITask::renderHome() {
 
 void UITask::drawStatus() {
   tft480::Status s;
-  s.fault = radio_driver.receiveFault || (dispatcher->getErrFlags() &
+  s.fault = radio_driver.hasReceiveFault() || (dispatcher->getErrFlags() &
             (ERR_EVENT_CAD_TIMEOUT | ERR_EVENT_STARTRX_TIMEOUT | ERR_EVENT_RADIO_WATCHDOG));
   s.floor = radio_driver.getNoiseFloor();
   s.freq = _node_prefs->freq;
@@ -75,7 +75,7 @@ void UITask::pollInput(unsigned long now) {
     }
     totals.rxMs = dispatcher->getReceiveAirTime();
     totals.txMs = dispatcher->getTotalAirTime();
-    totals.crc = radio_driver.crcErrors;
+    totals.crc = radio_driver.getCrcErrors();
     history.sample(now, totals);
     if (display.dashboard && controls.tab < 2) invalidateFrame();
   }
@@ -86,9 +86,9 @@ void UITask::pollInput(unsigned long now) {
   int x = 0, y = 0;
   if (taps.update(now, display.sample(x, y))) {
     extendAutoOff();
-    if (!display.isOn()) wakeDisplay();
-    else if (display.dashboard) {
-      auto result = controls.tap(x, y, true);
+    if (!display.isOn() || display.dashboard) {
+      auto result = controls.tap(x, y, display.isOn());
+      if (result == tft480::Controls::Wake) wakeDisplay();
       if (result == tft480::Controls::Sleep) display.turnOff();
       if (result != tft480::Controls::Ignore) invalidateFrame();
     }

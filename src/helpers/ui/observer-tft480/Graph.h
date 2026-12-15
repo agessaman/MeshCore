@@ -37,10 +37,10 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   uint32_t peak = air ? 10 : 5;
   char buf[64];
   for (int i = 0; i < n; ++i) {
-    Totals v = history.window(i, 4);
+    Window v = history.window(i, 4);
     if (air) {
-      if (v.rxMs > peak) peak = v.rxMs;
-      if (v.txMs > peak) peak = v.txMs;
+      if (v.rxPermille > peak) peak = v.rxPermille;
+      if (v.txPermille > peak) peak = v.txPermille;
     } else {
       if (v.rx > peak) peak = v.rx;
       if (v.fwd > peak) peak = v.fwd;
@@ -59,8 +59,8 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   if (n <= 0) c.text(152, 118, muted, "COLLECTING FIRST SAMPLE");
   int last[3] = {}, prevX = 0;
   for (int i = n-1; i >= 0; --i) {
-    Totals v = history.window(i, 4);
-    uint32_t values[] = {air ? v.rxMs : v.rx, air ? v.txMs : v.fwd, v.drop};
+    Window v = history.window(i, 4);
+    uint32_t values[] = {air ? v.rxPermille : v.rx, air ? v.txPermille : v.fwd, v.drop};
     int x = 456 - i*438/points;
     for (int j = 0; j < (air ? 2 : 3); ++j) {
       int y = 176 - values[j]*100/peak;
@@ -69,7 +69,7 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     }
     prevX = x;
   }
-  Totals current = history.window(0, 4);
+  Window current = history.window(0, 4);
   for (int j = 0; j < (air ? 2 : 3); ++j) {
     if (n > 0) {
       c.dot(456, last[j], 5, colors[j]);
@@ -78,7 +78,7 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
     int x = 18 + j*(air ? 224 : 150);
     c.text(x, 195, colors[j], names[j]);
     if (n <= 0) strcpy(buf, "--");
-    else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txMs : current.rxMs)/10.0);
+    else if (air) snprintf(buf, sizeof(buf), "%.1f%%", (j ? current.txPermille : current.rxPermille)/10.0);
     else snprintf(buf, sizeof(buf), "%lu", (unsigned long)(j == 0 ? current.rx : j == 1 ? current.fwd : current.drop));
     c.text(x + 46, 186, white, buf, 2);
   }
@@ -89,7 +89,7 @@ inline void graph(Canvas& c, const Controls& s, const History& history, uint32_t
   } else {
     char up[20];
     uptime(up, sizeof(up), seconds);
-    Totals hour = history.window(0, 240);
+    Window hour = history.window(0, 240);
     snprintf(buf, sizeof(buf), "UP %s", up);
     c.field(18, 227, 17, muted, buf);
     snprintf(buf, sizeof(buf), "PKT/1H %lu", (unsigned long)hour.rx);

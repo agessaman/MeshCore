@@ -16,6 +16,10 @@ protected:
   PhysicalLayer* _radio;
   mesh::MainBoard* _board;
   uint32_t n_recv, n_sent, n_recv_errors;
+#ifdef OBSERVER_TFT480
+  uint32_t crcErrors = 0;
+  bool receiveFault = false;
+#endif
   int16_t _noise_floor, _threshold;
   bool _cad_enabled;
   uint16_t _num_floor_samples;
@@ -76,8 +80,8 @@ public:
 
   uint32_t getPacketsRecv() const { return n_recv; }
 #ifdef OBSERVER_TFT480
-  uint32_t crcErrors = 0;
-  bool receiveFault = false;
+  uint32_t getCrcErrors() const { return crcErrors; }
+  bool hasReceiveFault() const { return receiveFault; }
 #endif
   uint32_t getPacketsRecvErrors() const override { return n_recv_errors; }
   uint32_t getPacketsSent() const { return n_sent; }

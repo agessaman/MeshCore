@@ -86,8 +86,8 @@ TEST(TFT480, RollingWindowsAcrossMillisWrap) {
   EXPECT_EQ(minute.rx, 16u);
   EXPECT_EQ(minute.fwd, 4u);
   EXPECT_EQ(minute.drop, 8u);
-  EXPECT_EQ(minute.rxMs, 100u);
-  EXPECT_EQ(minute.txMs, 10u);
+  EXPECT_EQ(minute.rxPermille, 100u);
+  EXPECT_EQ(minute.txPermille, 10u);
   for (int tab : {0, 1}) {
     Controls s;
     s.tab = tab;

@@ -70,13 +70,21 @@ public:
   explicit TFT480Display(TFT480Device& device) : LGFXDisplay(480, 320, device) {}
 
   bool begin() {
+    static_assert(TFT480_ROTATION & 1, "Use a landscape rotation: 1, 3, 5 or 7");
     pinMode(PIN_TOUCH480_CS, OUTPUT);
     digitalWrite(PIN_TOUCH480_CS, HIGH);
-    if (!display->init()) return false;
+    if (!display->init()) {
+      Serial.println("TFT480: panel initialization failed");
+      return false;
+    }
     setFlipped(false);
     buffer.setPsram(true);
     buffer.setColorDepth(16);
-    if (!canvas.begin() || !buffer.createSprite(width(), height())) return false;
+    if (!canvas.begin() || !buffer.createSprite(width(), height())) {
+      Serial.println("TFT480: sprite allocation failed");
+      return false;
+    }
+    Serial.printf("TFT480: free heap %u, PSRAM %u after sprites\n", ESP.getFreeHeap(), ESP.getFreePsram());
     UIColor::window_bkg = 0;
     UIColor::primary_txt = 0xEF7D;
     UIColor::corp_blue = 0x07B4;
@@ -90,6 +98,13 @@ public:
     dashboard = false;
     LGFXDisplay::startFrame(bg);
   }
+  // Center the shared 64-row layouts in the 106-row boot sprite.
+  void setCursor(int x, int y) override {
+    LGFXDisplay::setCursor(x == 0 ? 4 : x, y + 20);
+  }
+  void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override {
+    LGFXDisplay::drawXbm(x, y + 20, bits, w, h);
+  }
   void endFrame() override {
     if (!dashboard) {
       canvas.invalidate();
@@ -97,7 +112,10 @@ public:
     }
   }
   void flush() { if (_isOn) canvas.flush(*display); }
-  void dim(bool low) { display->setBrightness(low ? 40 : 200); }
+  void dim(bool low) {
+    uint8_t value = low ? 40 : 200;
+    if (display->getBrightness() != value) display->setBrightness(value);
+  }
   bool sample(int& x, int& y) {
     lgfx::touch_point_t pt;
     if (!display->getTouchRaw(&pt)) return false;
@@ -115,7 +133,7 @@ public:
 
   void setFlipped(bool flipped) override {
     canvas.invalidate();
-    display->setRotation((TFT480_ROTATION + (flipped ? 2 : 0)) & 3);
+    display->setRotation(TFT480_ROTATION ^ (flipped ? 2 : 0));
   }
   void turnOn() override {
     _isOn = true;

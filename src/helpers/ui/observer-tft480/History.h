@@ -6,6 +6,10 @@ struct Totals {
   uint32_t rx = 0, fwd = 0, drop = 0, crc = 0, rxMs = 0, txMs = 0;
 };
 
+struct Window {
+  uint32_t rx = 0, fwd = 0, drop = 0, crc = 0, rxPermille = 0, txPermille = 0;
+};
+
 // Sample cumulative counters even while asleep. Subtracting endpoints gives
 // rolling one-minute rates and hour totals without resetting shared stats.
 class History {
@@ -26,9 +30,9 @@ public:
     samples[head] = {now, totals};
     if (count < capacity) ++count;
   }
-  Totals window(int offset, int span) const {
-    Totals result;
-    if (offset >= count - 1) return result;
+  Window window(int offset, int span) const {
+    Window result;
+    if (offset < 0 || span <= 0 || offset >= count - 1) return result;
     const auto& end = ago(offset);
     const auto& start = ago(offset + span < count ? offset + span : count - 1);
     const auto& a = end.totals;
@@ -39,8 +43,8 @@ public:
     result.crc = a.crc - b.crc;
     // Normalize airtime to tenths of one percent over actual elapsed time.
     uint32_t elapsed = end.time - start.time;
-    result.rxMs = (uint64_t)(a.rxMs - b.rxMs) * 1000 / elapsed;
-    result.txMs = (uint64_t)(a.txMs - b.txMs) * 1000 / elapsed;
+    result.rxPermille = (uint64_t)(a.rxMs - b.rxMs) * 1000 / elapsed;
+    result.txPermille = (uint64_t)(a.txMs - b.txMs) * 1000 / elapsed;
     return result;
   }
 };
