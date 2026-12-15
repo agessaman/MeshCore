@@ -1,5 +1,7 @@
 #include "UITask.h"
 #include "target.h"
+#include "Status.h"
+#include <WiFi.h>
 #include <helpers/bridges/MQTTBridge.h>
 
 void UITask::received(const void* key, uint8_t type, uint8_t hops, int8_t snr, int16_t rssi) {
@@ -22,7 +24,38 @@ void UITask::renderHome() {
     lastWire = millis();
     tft480::wire(display.canvas, visible);
   }
+  if (controls.tab == 3) drawStatus();
   display.canvas.queue();
+}
+
+void UITask::drawStatus() {
+  tft480::Status s;
+  s.fault = radio_driver.receiveFault || (dispatcher->getErrFlags() &
+            (ERR_EVENT_CAD_TIMEOUT | ERR_EVENT_STARTRX_TIMEOUT | ERR_EVENT_RADIO_WATCHDOG));
+  s.floor = radio_driver.getNoiseFloor();
+  s.freq = _node_prefs->freq;
+  s.bw = _node_prefs->bw;
+  s.sf = _node_prefs->sf;
+  s.wifi = WiFi.status() == WL_CONNECTED;
+  String ssid = WiFi.SSID(), ip = WiFi.localIP().toString();
+  s.ssid = ssid.c_str();
+  s.ip = ip.c_str();
+  s.rssi = WiFi.RSSI();
+  s.synced = MQTTBridge::displayNtpSynced();
+  static_assert(RUNTIME_MQTT_SLOTS <= 6, "Status fits six brokers");
+  for (int i = 0; i < RUNTIME_MQTT_SLOTS && _observer_prefs; ++i) {
+    const char* preset = _observer_prefs->mqtt_slot_preset[i];
+    if (!*preset || !strcmp(preset, MQTT_PRESET_NONE)) continue;
+    auto& slot = s.slots[i];
+    slot.name = !strcmp(preset, MQTT_PRESET_CUSTOM) ? _observer_prefs->mqtt_slot_host[i] : preset;
+    slot.state = MQTTBridge::displaySlotState(i, slot.published);
+  }
+  s.heapKB = ESP.getFreeHeap()/1024;
+  s.psramKB = ESP.getFreePsram()/1024;
+  s.neighbors = neighborCount();
+  s.version = version;
+  s.seconds = esp_timer_get_time()/1000000;
+  tft480::status(display.canvas, s);
 }
 
 void UITask::onButtonClick() {

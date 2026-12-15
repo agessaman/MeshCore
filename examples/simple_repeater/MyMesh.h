@@ -330,6 +330,13 @@ public:
   const char* getBuildDate() override { return FIRMWARE_BUILD_DATE; }
   const char* getRole() override { return "repeater"; }
   const char* getNodeName() { return _prefs.node_name; }
+#ifdef OBSERVER_TFT480
+  int displayNeighborCount() const {
+    int count = 0;
+    for (const auto& entry : neighbours) if (entry.heard_timestamp) ++count;
+    return count;
+  }
+#endif
   NodePrefs* getNodePrefs() {
     return &_prefs;
   }

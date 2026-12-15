@@ -3537,8 +3537,29 @@ bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload
     }
     return false;
   }
+#ifdef OBSERVER_TFT480
+  _display_published[index].fetch_add(1, std::memory_order_relaxed);
+#endif
   return true;
 }
+
+#ifdef OBSERVER_TFT480
+bool MQTTBridge::displayNtpSynced() {
+  auto b = s_mqtt_bridge_instance;
+  return b && b->_initialized && b->_ntp_synced;
+}
+
+// As in getSlotCounts, never dereference a client during task-side teardown.
+const char* MQTTBridge::displaySlotState(int index, uint32_t& published) {
+  auto b = s_mqtt_bridge_instance;
+  if (!b || !b->_initialized || index < 0 || index >= RUNTIME_MQTT_SLOTS) return "DOWN";
+  published = b->_display_published[index].load(std::memory_order_relaxed);
+  const auto& slot = b->_slots[index];
+  if (!slot.enabled || slot.circuit_breaker_tripped) return "DOWN";
+  if (slot.connected) return "UP";
+  return slot.reconnect_backoff ? "BACKOFF" : "DOWN";
+}
+#endif
 
 bool MQTTBridge::publishToAllSlots(const char* topic, const char* payload, size_t payload_len, bool retained, uint8_t qos) {
   bool published = false;

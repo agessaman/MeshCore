@@ -17,14 +17,23 @@ class UITask : public ObserverUITask {
   tft480::WireLog packets, visible;
   uint32_t lastWire = 0;
   uint32_t localBase = 0;
+  const char* version = "";
+  int (*neighborCount)() = nullptr;
+  void drawStatus();
 
   void renderHome() override;
   void pollInput(unsigned long now) override;
   void onButtonClick() override;
-  uint32_t homeSignature(uint32_t signature) override { return signature; }
+  uint32_t homeSignature(uint32_t signature) override {
+    return controls.tab == 3 ? signature ^ (millis()/2000) : signature;
+  }
 
 public:
-  void attach(mesh::Dispatcher* source) { dispatcher = source; }
+  void attach(mesh::Dispatcher* source, const char* firmware, int (*count)()) {
+    dispatcher = source;
+    version = firmware;
+    neighborCount = count;
+  }
   void received(const void* key, uint8_t type, uint8_t hops, int8_t snr, int16_t rssi);
   void routed(const void* key, bool forwarded, bool duplicate) {
     packets.resolve(key, forwarded ? tft480::Action::Forward :

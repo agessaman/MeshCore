@@ -233,6 +233,9 @@ private:
   bool _raw_enabled;
   bool _rx_enabled;
   uint8_t _tx_mode;  // 0=off, 1=all TX, 2=self-advert only
+#ifdef OBSERVER_TFT480
+  std::atomic<uint32_t> _display_published[RUNTIME_MQTT_SLOTS]{};
+#endif
   unsigned long _last_status_publish;
   unsigned long _status_interval;
 
@@ -890,6 +893,8 @@ public:
   bool isSlotEnabledAndAttempted(int slot_index) const;
   const char* getSlotPresetName(int slot_index) const;
 #ifdef OBSERVER_TFT480
+  static bool displayNtpSynced();
+  static const char* displaySlotState(int index, uint32_t& published);
   // Use a private Timezone instance: toLocal updates a mutable DST cache.
   static uint32_t displayLocalTime(const char* zone, uint32_t epoch) {
     TimeChangeRule dst, standard;

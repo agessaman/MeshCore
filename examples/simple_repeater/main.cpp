@@ -128,7 +128,7 @@ void setup() {
     ui_task.setObserverPrefs(the_mesh.getObserverPrefs());
 #endif
 #ifdef OBSERVER_TFT480
-    ui_task.attach(&the_mesh);
+    ui_task.attach(&the_mesh, FIRMWARE_VERSION, [] { return the_mesh.displayNeighborCount(); });
 #endif
     ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #ifdef DISPLAY_ACTIVITY_DASHBOARD

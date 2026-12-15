@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
-#include <helpers/ui/observer-tft480/Canvas.h>
+#include <helpers/ui/observer-tft480/Status.h>
+#include <helpers/ui/observer-tft480/Wire.h>
 #include <vector>
 #include <string>
 
@@ -65,13 +66,6 @@ TEST(TFT480, FrameBounds) {
   }
 }
 
-int main(int argc, char** argv) {
-  ::testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-}
-
-#include <helpers/ui/observer-tft480/Graph.h>
-
 TEST(TFT480, RollingWindowsAcrossMillisWrap) {
   History h;
   Totals t;
@@ -106,8 +100,6 @@ TEST(TFT480, RollingWindowsAcrossMillisWrap) {
   }
 }
 
-#include <helpers/ui/observer-tft480/Wire.h>
-
 TEST(TFT480, WireWrapDelayedDecisionAndHold) {
   WireLog log;
   int keys[9] = {};
@@ -128,4 +120,36 @@ TEST(TFT480, WireWrapDelayedDecisionAndHold) {
   s.hold = true;
   frame(c, s);
   wire(c, log);
+}
+
+TEST(TFT480, AllBrokerSlotsAndLongFields) {
+  Bounds c;
+  Controls controls;
+  controls.tab = 3;
+  controls.dim = true;
+  frame(c, controls);
+  Status s;
+  s.version = s.ssid = "Long strings stay within their respective fields";
+  s.wifi = s.fault = true;
+  s.rssi = -120;
+  s.ip = "255.255.255.255";
+  s.floor = -128;
+  s.sf = 12;
+  s.bw = 500;
+  s.freq = 923.125;
+  s.seconds = UINT32_MAX;
+  s.neighbors = 50;
+  s.heapKB = 320;
+  s.psramKB = 2048;
+  for (auto& b : s.slots) {
+    b.name = s.version;
+    b.state = "BACKOFF";
+    b.published = UINT32_MAX;
+  }
+  status(c, s);
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
 }
