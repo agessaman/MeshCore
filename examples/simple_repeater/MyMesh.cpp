@@ -668,6 +668,9 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 }
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+#ifdef OBSERVER_TFT480
+  ui_task.received();
+#endif
 #ifdef DISPLAY_ACTIVITY_DASHBOARD
   // Valid parsed RF packet: the only event the dashboard's window counts.
   _activity.recordPacket(millis(), (uint16_t)len, _radio->getEstAirtimeFor(len),
@@ -794,7 +797,16 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
   } else {
     recv_pkt_region = NULL;
   }
+#ifdef OBSERVER_TFT480
+  auto tables = static_cast<SimpleMeshTables*>(getTables());
+  uint32_t before = tables->getNumDirectDups() + tables->getNumFloodDups();
+  auto action = Mesh::onRecvPacket(pkt);
+  ui_task.routed(action != ACTION_RELEASE && action != ACTION_MANUAL_HOLD,
+                 before != tables->getNumDirectDups() + tables->getNumFloodDups());
+  return action;
+#else
   return Mesh::onRecvPacket(pkt);
+#endif
 }
 
 void MyMesh::onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const mesh::Identity &sender,

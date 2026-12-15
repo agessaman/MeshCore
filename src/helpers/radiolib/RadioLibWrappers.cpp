@@ -140,6 +140,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
         MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
         len = 0;
         n_recv_errors++;
+#ifdef OBSERVER_TFT480
+        if (err == RADIOLIB_ERR_CRC_MISMATCH) ++crcErrors;
+#endif
       } else {
       //  Serial.print("  readData() -> "); Serial.println(len);
         n_recv++;
@@ -155,6 +158,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
 
   if (state != STATE_RX) {
     int err = _radio->startReceive();
+#ifdef OBSERVER_TFT480
+    receiveFault = err != RADIOLIB_ERR_NONE;
+#endif
     if (err == RADIOLIB_ERR_NONE) {
       state = STATE_RX;
     } else {

@@ -63,6 +63,14 @@ void setup() {
 #endif
 
   if (!radio_init()) {
+#ifdef OBSERVER_TFT480
+    if (display_ready) {
+      display.startFrame();
+      display.setCursor(4, 20);
+      display.print("Radio init failed!");
+      display.endFrame();
+    }
+#endif
     MESH_DEBUG_PRINTLN("Radio init failed!");
     halt();
   }
@@ -118,6 +126,9 @@ void setup() {
 #ifdef WITH_MQTT_BRIDGE
     the_mesh.setDisplayTurns(display.supportedQuarterTurns());
     ui_task.setObserverPrefs(the_mesh.getObserverPrefs());
+#endif
+#ifdef OBSERVER_TFT480
+    ui_task.attach(&the_mesh);
 #endif
     ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #ifdef DISPLAY_ACTIVITY_DASHBOARD

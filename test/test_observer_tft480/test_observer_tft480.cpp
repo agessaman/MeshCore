@@ -69,3 +69,39 @@ int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+#include <helpers/ui/observer-tft480/Graph.h>
+
+TEST(TFT480, RollingWindowsAcrossMillisWrap) {
+  History h;
+  Totals t;
+  uint32_t now = 0xfffffff0;
+  for (int i = 0; i < 260; ++i) {
+    h.sample(now, t);
+    h.sample(now + 500, t);
+    t.rx += 4;
+    t.fwd += 1;
+    t.drop += 2;
+    t.rxMs += 1500;
+    t.txMs += 150;
+    now += 15000;
+  }
+  EXPECT_EQ(h.size(), 241);
+  EXPECT_EQ(h.window(0, 240).rx, 960u);
+  auto minute = h.window(0, 4);
+  EXPECT_EQ(minute.rx, 16u);
+  EXPECT_EQ(minute.fwd, 4u);
+  EXPECT_EQ(minute.drop, 8u);
+  EXPECT_EQ(minute.rxMs, 100u);
+  EXPECT_EQ(minute.txMs, 10u);
+  for (int tab : {0, 1}) {
+    Controls s;
+    s.tab = tab;
+    for (int minutes : {20, 60}) {
+      s.minutes = minutes;
+      Bounds c;
+      frame(c, s);
+      graph(c, s, h, UINT32_MAX, "Ridgeline North station with very long name");
+    }
+  }
+}

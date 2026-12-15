@@ -4,6 +4,9 @@
 void UITask::renderHome() {
   display.dashboard = true;
   tft480::frame(display.canvas, controls);
+  if (controls.tab < 2) {
+    tft480::graph(display.canvas, controls, history, esp_timer_get_time()/1000000, _node_prefs->node_name);
+  }
   display.canvas.queue();
 }
 
@@ -15,6 +18,14 @@ void UITask::onButtonClick() {
 
 void UITask::pollInput(unsigned long now) {
   display.flush();
+  if (dispatcher && (!history.size() || now - lastSample >= 15000)) {
+    lastSample = now;
+    totals.rxMs = dispatcher->getReceiveAirTime();
+    totals.txMs = dispatcher->getTotalAirTime();
+    totals.crc = radio_driver.crcErrors;
+    history.sample(now, totals);
+    if (display.dashboard && controls.tab < 2) invalidateFrame();
+  }
   if (now - lastPoll < 30) return;
   lastPoll = now;
   int x = 0, y = 0;
