@@ -6,7 +6,7 @@ namespace tft480 {
 // One pending frame, owned by the mesh loop. Copy transient strings now,
 // then play the drawing operations over as many loop passes as necessary.
 class RenderPlan : public Canvas {
-  enum Kind : uint8_t { Box, Line, Dot, Text, Trace, KeyBand, Ring, Backdrop };
+  enum Kind : uint8_t { Box, Line, Dot, Text, Trace, KeyBand, Ring, Backdrop, Stipple };
   struct Op {
     Kind kind;
     uint8_t arg;
@@ -102,6 +102,11 @@ public:
     previousSample = sample;
     return r.w != 0;
   }
+  void stipple(Rect r, Color col) override {
+    const int rows = 512/r.w;
+    for (int y = 0; y < r.h; y += rows)
+      add(Stipple, r.x, r.y+y, r.w, r.h-y < rows ? r.h-y : rows, col);
+  }
   void keyBand(int left, int row, int rows) override {
     // Yield between bands, even on a full dashboard redraw.
     for (int i = 0; i < rows; i += 8)
@@ -126,6 +131,7 @@ public:
     const Op& op = ops[next++];
     switch (op.kind) {
       case Box: out.box(op.x, op.y, op.a, op.b, op.color, op.arg); break;
+      case Stipple: out.stipple({op.x, op.y, op.a, op.b}, op.color); break;
       case Backdrop: out.backdrop({op.x, op.y, op.a, op.b}, op.arg); break;
       case KeyBand: out.keyBand(op.x, op.y, op.a); break;
       case Ring: out.ring(op.x, op.y, op.a, op.b, op.color); break;

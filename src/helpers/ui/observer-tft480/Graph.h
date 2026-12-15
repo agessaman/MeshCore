@@ -7,8 +7,7 @@ inline void uptime(char* buf, size_t size, uint32_t seconds) {
   snprintf(buf, size, "%luh %02lum", (unsigned long)(seconds / 3600), (unsigned long)(seconds / 60 % 60));
 }
 
-constexpr Color mixColors[All] = {green, rgb(0xffd461), rgb(0x7e9cef), salmon, rgb(0xdfc6f3),
-                                  blue, rgb(0xf593c9), rgb(0x999ca6)};
+constexpr Color mixColors[All] = {green, 0xFEC7, 0x64BF, salmon, 0xE6FF, blue, 0xFB58, muted};
 constexpr Bucket stackOrder[All] = {TracePacket, Group, Other, TextMessage, Advert, Request, Ack, Path};
 constexpr Color pens[] = {green, blue, salmon};
 
@@ -28,7 +27,11 @@ inline void mixLegend(Canvas& c, const PacketMix& window) {
     int y = m.mixTop(j/m.mixColumns());
     const int end = x + groups.span;
     const int offset = m.vertical() ? m.legendLabelOffset() : m.small() ? 0 : 10;
-    if (offset) c.box(x, y+4, m.vertical() ? m.legendSwatchWidth()-2 : 5, 10, mixColors[type]);
+    if (offset) {
+      int width = m.vertical() ? m.legendSwatchWidth()-2 : 5;
+      if (type == Other) c.stipple({x, y+4, width, 10}, muted);
+      else c.box(x, y+4, width, 10, mixColors[type]);
+    }
     c.text(x+offset, y, mixColors[type], abbreviation(type));
     c.plainField(end-68, y, 4, white, number, true);
     c.plainField(end-32, y, 4, muted, percent, true);
@@ -101,15 +104,39 @@ struct Plot {
     for (int i = 0; i < count; ++i) {
       auto bar = h.mix(i*4, 4);
       int x = boundary(i+1), width = boundary(i)-x-1;
-      int y = m.bottom(true);
+      int heights[All] = {};
+      int rounded = 0, extra = -1;
       uint32_t sum = 0;
-      // Round shared boundaries, never enforce a minimum per category.
+      // Round cumulative boundaries first. Charge separators and invisible
+      // classes to the tallest remaining segments, preserving the total.
       for (Bucket type : stackOrder) {
         if (!bar.counts[type]) continue;
         sum += bar.counts[type];
-        int next = m.bottom(true) - int((uint64_t(sum)*(m.bottom(true)-m.top())+peak/2)/peak);
-        if (next < y) c.box(x, next, width, y-next, mixColors[type]);
-        y = next;
+        int next = int((uint64_t(sum)*(m.bottom(true)-m.top())+peak/2)/peak);
+        heights[type] = next-rounded;
+        rounded = next;
+        ++extra;
+        if (!heights[type]) {
+          heights[type] = 1;
+          ++extra;
+        }
+      }
+      while (extra-- > 0) {
+        Bucket largest = stackOrder[0];
+        for (Bucket type : stackOrder)
+          if (heights[type] > heights[largest]) largest = type;
+        // Below 2*n-1 pixels only the minimum visible stack fits.
+        if (heights[largest] <= 1) break;
+        --heights[largest];
+      }
+      int y = m.bottom(true);
+      for (Bucket type : stackOrder) {
+        int height = heights[type];
+        if (!height) continue;
+        y -= height;
+        if (type == Other) c.stipple({x, y, width, height}, muted);
+        else c.box(x, y, width, height, mixColors[type]);
+        --y;
       }
     }
   }

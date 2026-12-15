@@ -891,6 +891,41 @@ struct Display : Canvas {
   }
 };
 
+TEST(TFT480, MixPreservesTinySegmentsGapsAndStipple) {
+  for (auto m : profiles) {
+    History h;
+    h.sample(0, {});
+    for (int type : {9, 5, 6, 2, 4, 0, 3, 8}) h.received(type);
+    for (int i = 0; i < 392; ++i) h.received(4);
+    h.sample(15000, {});
+    Controls s;
+    s.mix = true;
+    s.minutes = 60;
+    Display out(m);
+    RenderPlan plan;
+    plan.orient(m);
+    plan.start(0);
+    frame(plan, s);
+    graph(plan, s, h, 15, "");
+    ASSERT_TRUE(plan.valid());
+    while (plan.pending()) plan.replayOne(out);
+    int y = m.bottom(true);
+    for (Bucket type : stackOrder) {
+      if (y != m.bottom(true)) {
+        --y;
+        for (int x : {m.right()-3, m.right()-2}) EXPECT_EQ(out.buffer[y*m.width+x], black);
+      }
+      int height = type == Advert ? m.bottom(true)-m.top()-14 : 1;
+      while (height--) {
+        --y;
+        for (int x : {m.right()-3, m.right()-2})
+          EXPECT_EQ(out.buffer[y*m.width+x], type == Other && ((x+y)&1) ? black : mixColors[type]);
+      }
+    }
+    EXPECT_EQ(y, m.top());
+  }
+}
+
 TEST(TFT480, LegendMatchesFreshAcrossFirstSampleAndGap) {
   for (auto m : profiles) for (int tab : {0, 1}) {
     Controls s;

@@ -57,6 +57,11 @@ struct Canvas {
   virtual void pixel(int x, int y, Color col, uint8_t coverage) {
     if (coverage >= 128) box(x, y, 1, 1, col);
   }
+  virtual void stipple(Rect r, Color col) {
+    for (int y = r.y; y < r.y+r.h; ++y)
+      for (int x = r.x+((r.x+y)&1); x < r.x+r.w; x += 2)
+        pixel(x, y, col, 255);
+  }
   virtual void keyBand(int left, int row, int rows) {
     const Rect cap = metrics.keyFace();
     for (int y = row; y < row+rows; ++y)
