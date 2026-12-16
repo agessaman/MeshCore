@@ -10,6 +10,7 @@
 #ifdef WITH_MQTT_BRIDGE
 #include "CommonCLI.h"   // StrHelper and shared CLI helpers
 #include "OtaChannel.h"
+#include "ui/OtaDisplayStatus.h"
 #include "TxtDataHelpers.h"
 #include "AlertReporter.h"  // for alertReporterBannedChannelMatch[Hex]()
 #include "MQTTObserverValidation.h"  // pure input validators (host-testable)
@@ -1454,6 +1455,9 @@ bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, cha
         // Update is DEFERRED so this ack goes out over the mesh before the flash
         // blocks the loop and reboots (the app loop runs it shortly).
         if (_callbacks->beginDeferredOtaUpdate()) {
+#if OTA_DISPLAY_FEEDBACK
+          OtaDisplay::begin(OtaDisplay::Source::Manifest);
+#endif
           if (target[0]) {
             snprintf(reply, 160, "Updating to %s; reboots when done (~30s offline). Check 'ver' after.", target);
           } else {

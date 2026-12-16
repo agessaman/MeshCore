@@ -7,7 +7,7 @@
 #include <vector>
 
 // A DisplayDriver that records physical-pixel draw calls instead of pushing
-// them at a panel, reproducing the two real ST7789LCDDisplay coordinate and
+// them at a panel, reproducing the 128x64 OLED and both ST7789LCDDisplay coordinate and
 // text-metric profiles:
 //
 //   portrait  (ST7789_PORTRAIT_PROFILE)  240x320, DisplayViewport mapping,
@@ -20,7 +20,7 @@
 // as an out-of-bounds op.
 class MockDisplay : public DisplayDriver {
 public:
-  enum Mode { PORTRAIT, LANDSCAPE };
+  enum Mode { PORTRAIT, LANDSCAPE, OLED };
 
   struct Op {
     enum Kind { FILL, RECT, TEXT } kind;
@@ -36,8 +36,8 @@ public:
 
   std::vector<Op> ops;
 
-  int panelWidth() const { return _mode == PORTRAIT ? 240 : 320; }
-  int panelHeight() const { return _mode == PORTRAIT ? 320 : 240; }
+  int panelWidth() const { return _mode == OLED ? 128 : (_mode == PORTRAIT ? 240 : 320); }
+  int panelHeight() const { return _mode == OLED ? 64 : (_mode == PORTRAIT ? 320 : 240); }
 
   void reset() { ops.clear(); }
 
@@ -85,6 +85,7 @@ public:
 
   uint16_t getTextWidth(const char* str) override {
     if (!str) return 0;
+    if (_mode == OLED) return strlen(str) * 6 * _size;
     int n = (int)strlen(str);
     int scale = physicalScale(_size);
     if (_mode == PORTRAIT) {
@@ -105,17 +106,18 @@ private:
   ColorVal _color;
   int _size, _cx, _cy;
 
-  float xScale() const { return _mode == PORTRAIT ? (240.0f / 128.0f) : 2.5f; }
+  float xScale() const { return (float)panelWidth() / 128; }
 
   int physicalScale(int logical) const {
+    if (_mode == OLED) return logical;
     return _mode == PORTRAIT ? logical * 2 : (int)(uint8_t)(logical * 2.5f);
   }
 
   int mapX(int x) const {
-    return _mode == PORTRAIT ? (int)((int32_t)x * 240 / 128) : (int)(x * 2.5f);
+    return x * panelWidth() / 128;
   }
   int mapY(int y) const {
-    return _mode == PORTRAIT ? (int)((int32_t)y * 320 / 64) : (int)(y * 3.75f);
+    return y * panelHeight() / 64;
   }
   int spanX(int x, int w) const { return mapX(x + w) - mapX(x); }
   int spanY(int y, int h) const { return mapY(y + h) - mapY(y); }
