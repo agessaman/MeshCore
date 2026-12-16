@@ -228,8 +228,16 @@ public:
         int max_name_width = display.width() - timestamp_width - 1;
 
         char filtered_recent_name[sizeof(a->name)];
-        display.translateUTF8ToBlocks(filtered_recent_name, a->name, sizeof(filtered_recent_name));
-        display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+        if (display.usesPixelLabels()) {
+          display.setCursor(0, y);
+          display.printLabel(a->name, max_name_width);
+        } else
+#endif
+        {
+          display.translateUTF8ToBlocks(filtered_recent_name, a->name, sizeof(filtered_recent_name));
+          display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
+        }
         display.setCursor(display.width() - timestamp_width - 1, y);
         display.print(tmp);
       }

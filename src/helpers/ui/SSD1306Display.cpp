@@ -1,3 +1,4 @@
+#include "emoji/OledLabel.h"
 #include "SSD1306Display.h"
 
 bool SSD1306Display::i2c_probe(TwoWire& wire, uint8_t addr) {
@@ -84,6 +85,21 @@ void SSD1306Display::setCursor(int x, int y) {
 void SSD1306Display::print(const char* str) {
   display.print(str);
 }
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+uint16_t SSD1306Display::getLabelWidth(const char* text) {
+  int pitch = getTextWidth("M");
+  return Emoji::OledLabel<10>::measure(text, [pitch](char) { return pitch; });
+}
+
+void SSD1306Display::printLabel(const char* text, int pixels) {
+  Emoji::printOled(display, text, pixels, _color);
+}
+
+void SSD1306Display::printWordWrap(const char* text, int pixels) {
+  Emoji::printOled(display, text, pixels, _color, true);
+}
+#endif
 
 void SSD1306Display::fillRect(int x, int y, int w, int h) {
   display.fillRect(x, y, w, h, _color);

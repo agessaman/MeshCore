@@ -316,9 +316,25 @@ public:
     display.setTextSize(1);
     display.setColor(UIColor::title_txt);
     char filtered_name[sizeof(_node_prefs->node_name)];
-    display.translateUTF8ToBlocks(filtered_name, _node_prefs->node_name, sizeof(filtered_name));
-    display.setCursor(0, 2);
-    display.print(filtered_name);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    if (display.usesPixelLabels()) {
+      int available = display.width() - 30;
+      if (board.isExternalPowered()) available -= 9;
+      #ifdef PIN_BUZZER
+      if (_task->isBuzzerQuiet()) available -= 9;
+      #endif
+      #if UI_HAS_JOYSTICK
+      if (_task->isLocked()) available -= 9;
+      #endif
+      display.setCursor(0, 2);
+      display.printLabel(_node_prefs->node_name, available);
+    } else
+#endif
+    {
+      display.translateUTF8ToBlocks(filtered_name, _node_prefs->node_name, sizeof(filtered_name));
+      display.setCursor(0, 2);
+      display.print(filtered_name);
+    }
 
     // battery voltage
     renderBatteryIndicator(display, _task->getBattMilliVolts());
@@ -464,8 +480,16 @@ public:
         int max_name_width = display.width() - timestamp_width - 1;
 
         char filtered_recent_name[sizeof(a->name)];
-        display.translateUTF8ToBlocks(filtered_recent_name, a->name, sizeof(filtered_recent_name));
-        display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+        if (display.usesPixelLabels()) {
+          display.setCursor(0, y);
+          display.printLabel(a->name, max_name_width);
+        } else
+#endif
+        {
+          display.translateUTF8ToBlocks(filtered_recent_name, a->name, sizeof(filtered_recent_name));
+          display.drawTextEllipsized(0, y, max_name_width, filtered_recent_name);
+        }
         display.setCursor(display.width() - timestamp_width - 1, y);
         display.print(tmp);
         y += 11;
@@ -670,8 +694,16 @@ public:
         }
         int snr_width = display.getTextWidth(snr_s);
         int max_name_width = display.width() - snr_width - 1;
-        display.translateUTF8ToBlocks(filtered_name, name, sizeof(filtered_name));
-        display.drawTextEllipsized(0, y, max_name_width, filtered_name);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+        if (display.usesPixelLabels()) {
+          display.setCursor(0, y);
+          display.printLabel(name, max_name_width);
+        } else
+#endif
+        {
+          display.translateUTF8ToBlocks(filtered_name, name, sizeof(filtered_name));
+          display.drawTextEllipsized(0, y, max_name_width, filtered_name);
+        }
         display.setCursor(display.width() - snr_width - 1, y);
         display.print(snr_s);
       }
@@ -839,14 +871,28 @@ public:
     display.setCursor(0, 14);
     display.setColor(UIColor::secondary_txt);
     char filtered_origin[sizeof(p->origin)];
-    display.translateUTF8ToBlocks(filtered_origin, p->origin, sizeof(filtered_origin));
-    display.print(filtered_origin);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    if (display.usesPixelLabels()) {
+      display.printLabel(p->origin);
+    } else
+#endif
+    {
+      display.translateUTF8ToBlocks(filtered_origin, p->origin, sizeof(filtered_origin));
+      display.print(filtered_origin);
+    }
 
     display.setCursor(0, 25);
     display.setColor(UIColor::primary_txt);
     char filtered_msg[sizeof(p->msg)];
-    display.translateUTF8ToBlocks(filtered_msg, p->msg, sizeof(filtered_msg));
-    display.printWordWrap(filtered_msg, display.width());
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    if (display.usesPixelLabels()) {
+      display.printWordWrap(p->msg, display.width());
+    } else
+#endif
+    {
+      display.translateUTF8ToBlocks(filtered_msg, p->msg, sizeof(filtered_msg));
+      display.printWordWrap(filtered_msg, display.width());
+    }
 
     return display.isEink() ? 10000 : 1000; // 10 s for eink
   }

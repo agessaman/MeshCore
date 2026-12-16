@@ -258,13 +258,26 @@ void UITask::renderCurrScreen() {
     _display->setCursor(0, 0);
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    _display->printLabel(_node_prefs->node_name);
+#else
     _display->print(_node_prefs->node_name);
+#endif
 
     _display->setCursor(0, 12);
     _display->setColor(UIColor::secondary_txt);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    _display->printLabel(_origin, _display->width() - 28);
+#else
     _display->print(_origin);
+#endif
     _display->setCursor(0, 24);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    if (_display->usesPixelLabels()) _display->printWordWrap(_msg, _display->width());
+    else _display->print(_msg);
+#else
     _display->print(_msg);
+#endif
 
     _display->setCursor(_display->width() - 28, 9);
     _display->setTextSize(2);
@@ -289,7 +302,11 @@ void UITask::renderCurrScreen() {
     _display->setCursor(0, 0);
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    _display->printLabel(_node_prefs->node_name, _display->width() - 30);
+#else
     _display->print(_node_prefs->node_name);
+#endif
 
     // battery voltage
     renderBatteryIndicator(_board->getBattMilliVolts());

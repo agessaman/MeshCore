@@ -35,6 +35,7 @@
   * - Finish _putc with drawLogBuffer when running display
   */
 
+#include "emoji/OledLabel.h"
 #include "OLEDDisplay.h"
 
 OLEDDisplay::OLEDDisplay() {
@@ -616,6 +617,23 @@ uint16_t OLEDDisplay::drawStringInternal(int16_t xMove, int16_t yMove, const cha
   return charCount;
 }
 
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+uint16_t OLEDDisplay::getLabelWidth(const char* text) {
+  return Emoji::OledLabel<10>::measure(text, [&](char c) { return getStringWidth(&c, 1); });
+}
+
+void OLEDDisplay::printLabel(int x, int y, const char* text, int pixels, bool wrap) {
+  if (pixels < 0 || pixels > width() - x) pixels = width() - x;
+  auto alignment = textAlignment;
+  setTextAlignment(TEXT_ALIGN_LEFT);
+  Emoji::OledLabel<10>::render(text, x, y, pixels, pgm_read_byte(fontData + HEIGHT_POS),
+      [&](char c) { return getStringWidth(&c, 1); },
+      [&](int px, int py, char c) { drawStringInternal(px, py, &c, 1, getStringWidth(&c, 1), false); },
+      [&](int px, int py) { setPixel(px, py); }, wrap);
+  setTextAlignment(alignment);
+}
+#endif
 
 uint16_t OLEDDisplay::drawString(int16_t xMove, int16_t yMove, const String &strUser) {
   uint16_t lineHeight = pgm_read_byte(fontData + HEIGHT_POS);

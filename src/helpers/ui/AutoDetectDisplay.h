@@ -24,6 +24,12 @@ public:
   void setColor(ColorVal c) override { _impl->setColor(c); }
   void setCursor(int x, int y) override { _impl->setCursor(x, y); }
   void print(const char* str) override { _impl->print(str); }
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  bool usesPixelLabels() const override { return true; }
+  uint16_t getLabelWidth(const char* text) override { return _impl->getLabelWidth(text); }
+  void printLabel(const char* text, int pixels = -1) override { _impl->printLabel(text, pixels); }
+  void printWordWrap(const char* text, int pixels) override { _impl->printWordWrap(text, pixels); }
+#endif
   void fillRect(int x, int y, int w, int h) override { _impl->fillRect(x, y, w, h); }
   void drawRect(int x, int y, int w, int h) override { _impl->drawRect(x, y, w, h); }
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override { _impl->drawXbm(x, y, bits, w, h); }

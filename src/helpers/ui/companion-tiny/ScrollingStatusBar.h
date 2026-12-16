@@ -85,7 +85,11 @@ public:
     );
 
     display.setTextSize(1);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    _text_width = display.getLabelWidth(_status);
+#else
     _text_width = display.getTextWidth(_status);
+#endif
     _next_update = millis() + STATUS_BAR_UPDATE_MS;
     _needs_redraw = true;
   }
@@ -113,7 +117,11 @@ public:
     // static text: no scrolling needed
     if (_text_width <= _display_width) {
       display.setCursor(0, 0);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+      display.printLabel(_status, _text_width);
+#else
       display.print(_status);
+#endif
       _needs_redraw = false;
       return;
     }
@@ -121,7 +129,11 @@ public:
     int x = _scroll_x;
     do {
       display.setCursor(x, 0);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+      display.printLabel(_status, _text_width);
+#else
       display.print(_status);
+#endif
       x += _text_width;
     } while (x < _display_width);
 

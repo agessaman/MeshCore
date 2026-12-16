@@ -97,6 +97,12 @@ public:
     _u8g2.drawStr(_cursorX, _cursorY, str);
   }
 
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  bool usesPixelLabels() const override { return true; }
+  uint16_t getLabelWidth(const char* text) override;
+  void printLabel(const char* text, int pixels = -1) override;
+#endif
+
   void fillRect(int x, int y, int w, int h) override {
     _u8g2.drawBox(x, y, w, h);
   }

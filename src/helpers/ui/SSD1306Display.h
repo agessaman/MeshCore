@@ -48,6 +48,12 @@ public:
   void setColor(ColorVal c) override;
   void setCursor(int x, int y) override;
   void print(const char* str) override;
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  bool usesPixelLabels() const override { return true; }
+  uint16_t getLabelWidth(const char* text) override;
+  void printLabel(const char* text, int pixels = -1) override;
+  void printWordWrap(const char* text, int pixels) override;
+#endif
   void fillRect(int x, int y, int w, int h) override;
   void drawRect(int x, int y, int w, int h) override;
   void drawXbm(int x, int y, const uint8_t* bits, int w, int h) override;

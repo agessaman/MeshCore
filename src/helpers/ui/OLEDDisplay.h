@@ -248,6 +248,11 @@ class OLEDDisplay : public Stream {
     // Draws a string at the given location, returns how many chars have been written
     uint16_t drawString(int16_t x, int16_t y, const String &text);
 
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    uint16_t getLabelWidth(const char* text);
+    void printLabel(int x, int y, const char* text, int pixels = -1, bool wrap = false);
+#endif
+
     // Draws a formatted string (like printf) at the given location
     void drawStringf(int16_t x, int16_t y, char* buffer, String format, ... );
 

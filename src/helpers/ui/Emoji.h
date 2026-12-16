@@ -62,7 +62,8 @@ struct Cluster {
 inline bool regional(uint32_t cp) { return cp >= 0x1f1e6 && cp <= 0x1f1ff; }
 
 // Call with p < end. Joined emoji use the first base that starts the sequence.
-inline Cluster next(const char*& p, const char* end) {
+template<bool Glyphs>
+inline Cluster nextCluster(const char*& p, const char* end) {
   uint32_t base = decode(p, end);
   bool pair = regional(base);
   bool compound = false;
@@ -84,7 +85,11 @@ inline Cluster next(const char*& p, const char* end) {
     pair = false;
   }
   if (base < 128) return {-1, static_cast<char>(!compound && base >= 32 && base <= 126 ? base : '?')};
-  return {lookup(base), '?'};
+  return {Glyphs ? lookup(base) : -1, '?'};
+}
+
+inline Cluster next(const char*& p, const char* end) {
+  return nextCluster<true>(p, end);
 }
 
 inline size_t measure(const char* p, const char* end) {
@@ -108,6 +113,37 @@ inline Fit truncate(const char* p, const char* end, size_t cells) {
     size_t width = next(q, end).cells();
     if (width > cells) break;
     cells -= width;
+    p = q;
+  }
+  return {p, dots};
+}
+
+// Set Advance to zero to measure unsupported emoji as a single question mark.
+template<size_t Advance, class CharWidth>
+size_t measurePixels(const char* p, const char* end, CharWidth width) {
+  size_t pixels = 0;
+  while (p < end) {
+    Cluster c = nextCluster<(Advance != 0)>(p, end);
+    pixels += c.id < 0 ? width(c.ascii) : Advance;
+  }
+  return pixels;
+}
+
+template<size_t Advance, class CharWidth>
+Fit truncatePixels(const char* p, const char* end, size_t pixels, CharWidth width) {
+  if (measurePixels<Advance>(p, end, width) <= pixels) return {end, 0};
+  size_t dot = width('.');
+  size_t dots = 0;
+  while (dots < 3 && dot && dot <= pixels) {
+    pixels -= dot;
+    ++dots;
+  }
+  while (p < end) {
+    const char* q = p;
+    Cluster c = nextCluster<(Advance != 0)>(q, end);
+    size_t step = c.id < 0 ? width(c.ascii) : Advance;
+    if (step > pixels) break;
+    pixels -= step;
     p = q;
   }
   return {p, dots};

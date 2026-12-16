@@ -96,7 +96,11 @@ long UITask::renderCurrScreen() {
     _display->setCursor(0, 0);
     _display->setTextSize(1);
     _display->setColor(UIColor::primary_txt);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    _display->printLabel(_node_prefs->node_name);
+#else
     _display->print(_node_prefs->node_name);
+#endif
 
     // freq / sf
     _display->setCursor(0, 20);

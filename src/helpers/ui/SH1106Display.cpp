@@ -1,3 +1,4 @@
+#include "emoji/OledLabel.h"
 #include "SH1106Display.h"
 #include <Adafruit_GrayOLED.h>
 #include "Adafruit_SH110X.h"
@@ -99,6 +100,21 @@ void SH1106Display::print(const char *str)
 {
   display.print(str);
 }
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+uint16_t SH1106Display::getLabelWidth(const char* text) {
+  int pitch = getTextWidth("M");
+  return Emoji::OledLabel<10>::measure(text, [pitch](char) { return pitch; });
+}
+
+void SH1106Display::printLabel(const char* text, int pixels) {
+  Emoji::printOled(display, text, pixels, _color);
+}
+
+void SH1106Display::printWordWrap(const char* text, int pixels) {
+  Emoji::printOled(display, text, pixels, _color, true);
+}
+#endif
 
 void SH1106Display::fillRect(int x, int y, int w, int h)
 {
