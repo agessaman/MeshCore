@@ -29,6 +29,7 @@ Stdlib only; no pip install.
 
 import argparse
 import copy
+import hmac
 import json
 import os
 import re
@@ -162,6 +163,7 @@ class State:
         # latched at AP start, like WebConfigServer::_initial_setup
         self.initial_setup = args.setup and self.cfg["wifi"]["ssid"] == ""
         self.start = time.time()
+        self.challenges = {}
         self.session = None            # cookie token when logged in (LAN mode)
         self.batch = {"state": "idle"}
         self.cli = {"state": "idle"}   # deferred CLI sequence, see /api/cli
@@ -855,6 +857,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/":
             return self._serve_index()
+        if path == "/api/login":
+            nonce = secrets.token_hex(16).upper()
+            with ST.lock:
+                if len(ST.challenges) >= 2:
+                    ST.challenges.pop(next(iter(ST.challenges)))
+                ST.challenges[nonce] = time.monotonic() + 60
+            return self._json(200, {"nonce": nonce})
         if path == "/api/status":
             return self._json(200, ST.status_json(ST.is_authed(self.headers)))
         if path == "/api/presets":
@@ -934,7 +943,16 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._read_body() or b"{}")
         except ValueError:
             return self._json(400, {"error": "bad request"})
-        if body.get("password") != ADMIN_PASSWORD:
+        if not isinstance(body, dict) or "password" in body:
+            return self._json(400, {"error": "reload the page to log in"})
+        nonce, proof = body.get("nonce"), body.get("proof")
+        if not isinstance(nonce, str) or not isinstance(proof, str):
+            return self._json(400, {"error": "bad request"})
+        with ST.lock:
+            expires = ST.challenges.pop(nonce, 0)
+        msg = ("WebConfig login v1:" + nonce).encode()
+        expected = hmac.digest(ADMIN_PASSWORD.encode(), msg, "sha256").hex().upper()
+        if time.monotonic() >= expires or not hmac.compare_digest(expected.encode(), proof.encode()):
             return self._json(401, {"error": "wrong password"})
         ST.session = secrets.token_hex(16)
         return self._json(200, {"ok": True},

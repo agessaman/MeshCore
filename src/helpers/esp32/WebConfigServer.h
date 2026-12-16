@@ -31,6 +31,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <helpers/WebConfigBatch.h>
+#include <helpers/WebConfigLogin.h>
 
 class AsyncWebServer;
 class AsyncWebServerRequest;
@@ -175,6 +176,7 @@ private:
   uint32_t _await_last = 0;
 
   // LAN-mode session (single slot; new login evicts the old session)
+  WebConfigLogin _login;
   uint8_t _session_secret[32] = {0};
   uint32_t _session_generation = 0;
   char _session_token[33] = {0};
