@@ -9,6 +9,9 @@
 #include <helpers/MQTTPollRouting.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#ifdef NETWORK_ETHERNET_ONLY
+#include <bootloader_random.h>
+#endif
 #include <math.h>
 #include <helpers/poll/PollControlPlan.h>
 #include <helpers/poll/PollPacketCodec.h>
@@ -379,7 +382,16 @@ void RepeaterPoller::flush() {
 // The mesh RNG is Arduino random(), a seeded software PRNG once randomSeed() ran; keys need the hardware one.
 class PollKeyRng : public mesh::RNG {
  public:
-  void random(uint8_t* dest, size_t sz) override { esp_fill_random(dest, sz); }
+  void random(uint8_t* dest, size_t sz) override {
+#ifdef NETWORK_ETHERNET_ONLY
+    // No Wi-Fi/BT radio ever runs here, so esp_fill_random needs the SAR ADC entropy source.
+    bootloader_random_enable();
+    esp_fill_random(dest, sz);
+    bootloader_random_disable();
+#else
+    esp_fill_random(dest, sz);
+#endif
+  }
 };
 #endif
 
