@@ -126,7 +126,8 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 
 Fresh installs use `analyzer-us` in slot 1, `analyzer-eu` in slot 2, and `none` in 3-6.
 
-- **With PSRAM:** all six slots can be active.
+- **With PSRAM:** up to five of the six slots can be active at once on the poll channel
+  (dev and production builds allow all six).
 - **Without PSRAM:** at most two TLS slots (`wss://` or `mqtts://`); each needs about 40 KB
   of internal heap. Extra slots show as `(inactive)` in `get mqtt.status` and stay saved,
   so they activate if the settings move to a PSRAM board.
@@ -190,7 +191,7 @@ a value saved by the repeater stays in `/mqtt.json`).
 150 contacts and a 32-message offline queue so the contact table, WiFi and TLS fit in
 internal RAM (about 50 KB free with both slots up and the app connected). PSRAM boards
 (V4, Xiao S3 WIO, Waveshare S3 LR1121) keep the normal companion limits (350 contacts)
-and five active slots (repeaters on PSRAM boards allow six), with the companion's
+and five active slots (as do repeaters on the poll channel), with the companion's
 contact table in PSRAM.
 
 ## CLI Commands
