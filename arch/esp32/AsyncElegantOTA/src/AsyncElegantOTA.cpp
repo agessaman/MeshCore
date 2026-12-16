@@ -1,5 +1,4 @@
 #include <AsyncElegantOTA.h>
-#include "OtaUploadPolicy.h"
 
 AsyncElegantOtaClass AsyncElegantOTA;
 
@@ -52,18 +51,18 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
             }
         }
         const bool owner = _uploadRequest == request;
-        const bool busy = _uploadRequest || Update.isRunning() ||
-                          _restartPending.load(std::memory_order_acquire);
-        const int status = OtaUploadPolicy::completionStatus(owner, busy, _uploadCommitted, Update.hasError());
-        if (owner) releaseUpload();
+        const int status = OtaUploadPolicy::completionStatus(owner, uploadBusy(), _uploadCommitted, Update.hasError());
         if (status == 409) return request->send(status, "text/plain", "OTA already running");
         if (status == 400) return request->send(status, "text/plain", "OTA upload not accepted");
-        if (status != 200) return request->send(status, "text/plain", "FAIL");
+        if (status != 200) {
+            OtaUploadPolicy::Completion::post(*this, status);
+            return request->send(status, "text/plain", "FAIL");
+        }
 
         AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "OK");
         response->addHeader("Connection", "close");
         response->addHeader("Access-Control-Allow-Origin", "*");
-        armDeferredRestart();
+        OtaUploadPolicy::Completion::post(*this, status);
         // Finished request records delivery and leaves the update alone.
         request->onDisconnect([this]() {
             _restartClientClosed.store(true, std::memory_order_release);
@@ -79,8 +78,7 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
         }
 
         if (!index) {
-            if (_uploadRequest || Update.isRunning() ||
-                _restartPending.load(std::memory_order_acquire)) {
+            if (uploadBusy()) {
                 return request->send(409, "text/plain", "OTA already running");
             }
             if (_progress) _progress(UploadEvent::Start, 0);
@@ -119,13 +117,8 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
             _uploadRequest = request;
             request->client()->setRxTimeout(UPLOAD_IDLE_TIMEOUT_SECONDS);
             request->onDisconnect([this, request]() {
-                if (_uploadRequest != request) return;
-                const bool running = Update.isRunning();
-                releaseUpload();
-                if (running) {
-                    if (_progress) _progress(UploadEvent::Disconnected, 0);
-                    Serial.println("OTA: abandoned upload aborted");
-                }
+                OtaUploadPolicy::Completion::disconnect(*this, _uploadRequest == request,
+                                                        _uploadCommitted, Update.isRunning());
             });
         }
 
@@ -151,8 +144,21 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
     });
 }
 
+bool AsyncElegantOtaClass::uploadBusy() const {
+    return OtaUploadPolicy::busy(_uploadRequest, Update.isRunning(), _restartPending.load(std::memory_order_acquire));
+}
+
+void AsyncElegantOtaClass::publishFailure() {
+    if (_progress) _progress(UploadEvent::Failed, 0);
+}
+
+void AsyncElegantOtaClass::publishDisconnect() {
+    if (_progress) _progress(UploadEvent::Disconnected, 0);
+    Serial.println("OTA: abandoned upload aborted");
+}
+
 void AsyncElegantOtaClass::releaseUpload() {
-    if (Update.isRunning()) Update.abort();
+    if (!_uploadCommitted && Update.isRunning()) Update.abort();
     _uploadRequest = nullptr;
     _uploadCommitted = false;
 }
@@ -161,8 +167,8 @@ void AsyncElegantOtaClass::releaseUpload() {
 void AsyncElegantOtaClass::loop() {
 }
 
-void AsyncElegantOtaClass::armDeferredRestart() {
-    _restartClientClosed.store(false, std::memory_order_relaxed);
+void AsyncElegantOtaClass::armDeferredRestart(bool clientClosed) {
+    _restartClientClosed.store(clientClosed, std::memory_order_relaxed);
     _restartArmedMs.store(millis(), std::memory_order_relaxed);
     _restartPending.store(true, std::memory_order_release);
 }

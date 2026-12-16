@@ -6,6 +6,7 @@
 #include "Arduino.h"
 #include "stdlib_noniso.h"
 #include <atomic>
+#include "OtaUploadPolicy.h"
 
 #if defined(ESP8266)
     #include "ESP8266WiFi.h"
@@ -53,8 +54,12 @@ class AsyncElegantOtaClass{
         std::atomic<bool> _restartClientClosed{false};
         std::atomic<uint32_t> _restartArmedMs{0};
 
+        bool uploadBusy() const;
+        friend struct OtaUploadPolicy::Completion;
+        void publishFailure();
+        void publishDisconnect();
         void releaseUpload();
-        void armDeferredRestart();
+        void armDeferredRestart(bool clientClosed);
 
         String getID();
 
