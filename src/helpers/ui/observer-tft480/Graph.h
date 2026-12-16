@@ -261,7 +261,7 @@ inline void graphFooter(Canvas& c, const Controls& s, const Plot& p, const Histo
                         uint32_t seconds, const char* node, int at) {
   const auto& m = c.metrics;
   const bool inspect = s.inspectX >= 0 && p.count && !p.mix;
-  char center[40] = {}, left[32] = {}, right[28] = {};
+  char center[40] = {}, left[61] = {}, right[28] = {};
   if (inspect) {
     unsigned long age = h.window(0, at*p.stride).elapsedMs/1000;
     strcpy(left, "INSPECT");
@@ -270,6 +270,8 @@ inline void graphFooter(Canvas& c, const Controls& s, const Plot& p, const Histo
     strcpy(right, p.air ? "UTIL" : "PACKETS");
   } else if (p.air) {
     strcpy(right, m.small() ? "OBSERVER" : "REPEATER / OBSERVER");
+    const int cells = m.vertical() ? 2*(m.bodyWidth()/16) : m.bodyWidth()/8-int(strlen(right))-2;
+    copyCells(left, cells, node);
   } else {
     auto hour = h.window(0, 240);
     char up[20], span[14];
@@ -294,15 +296,14 @@ inline void graphFooter(Canvas& c, const Controls& s, const Plot& p, const Histo
       snprintf(right, sizeof(right), "CRC %lu", (unsigned long)hour.crc);
     }
   }
-  const char* label = !inspect && p.air ? node : left;
-  auto sig = DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, label);
+  auto sig = DisplayFrameSignature::append(DisplayFrameSignature::INITIAL, left);
   sig = DisplayFrameSignature::append(DisplayFrameSignature::append(sig, center), right);
   Rect bounds = {m.margin, m.footer(), m.bodyWidth(), m.vertical() ? m.row+16 : 16};
   if (!c.changed(bounds, sig)) return;
   if (!c.chrome) c.box(bounds.x, bounds.y, bounds.w, bounds.h, black);
   if (m.vertical()) {
     const int half = m.bodyWidth()/16;
-    c.plainField(m.margin, m.footer(), 2*half, muted, label);
+    c.text(m.margin, m.footer(), muted, left);
     if (center[0]) c.plainField(m.margin, m.footer()+m.row, half, white, center);
     if (!inspect && p.air) c.plainField(m.margin, m.footer()+m.row, 2*half, muted, right);
     else c.plainField(m.bodyRight()-half*8, m.footer()+m.row, half, muted, right, true);
@@ -312,13 +313,13 @@ inline void graphFooter(Canvas& c, const Controls& s, const Plot& p, const Histo
     // 38 cells. The longer CRC prefix needs one more cell at UINT32_MAX.
     const int endCells = strlen(right) > 13 ? 14 : 13;
     const int last = m.bodyRight()-8*endCells;
-    c.plainField(m.margin, m.footer(), 23-endCells, muted, label);
+    c.plainField(m.margin, m.footer(), 23-endCells, muted, left);
     c.plainField(last-14*8, m.footer(), 13, white, center, true);
     c.plainField(last, m.footer(), endCells, muted, right, true);
     return;
   }
-  int leftCells = !inspect && p.air ? m.bodyWidth()/8-int(strlen(right))-2 : m.bodyWidth()/24;
-  c.plainField(m.margin, m.footer(), leftCells, muted, label);
+  if (!inspect && p.air) c.text(m.margin, m.footer(), muted, left);
+  else c.plainField(m.margin, m.footer(), m.bodyWidth()/24, muted, left);
   int n = int(strlen(center)), limit = m.bodyWidth()/24;
   if (n > limit) n = limit;
   if (n) c.plainField(m.width/2-4*n, m.footer(), n, white, center);

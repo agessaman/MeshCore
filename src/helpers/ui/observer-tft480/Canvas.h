@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Emoji.h"
 #include "Metrics.h"
 #include "PixelFont.h"
 #include "KeySurface.h"
@@ -33,9 +34,49 @@ inline Color blend(Color a, Color b, uint8_t coverage) {
   return Color(pair | (pair >> 16));
 }
 
-// Write up to 'cells' glyphs and a terminator. Packet names have a byte
-// count and may contain NUL. Ordinary strings mark clipped fields with '~'.
+// Canvas::text and RenderPlan store one byte per cluster. Printable ASCII
+// stays literal and the high bit tags a two-cell emoji index.
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+inline Emoji::Cluster unpackCell(uint8_t code) {
+  return code >= 128 ? Emoji::Cluster{code - 128, '?'} : Emoji::Cluster{-1, char(code)};
+}
+#endif
+
+inline int fitPacked(char* text, int cells, bool more = false) {
+  int width = 0;
+  if (cells <= 0) { *text = 0; return 0; }
+  while (*text) {
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    int advance = unpackCell(*text).cells();
+#else
+    int advance = 1;
+#endif
+    // Reserve one cell for '~' only if this isn't the last cluster.
+    if (width + advance + (more || text[1]) > cells) {
+      *text++ = '~';
+      *text = 0;
+      return width + 1;
+    }
+    width += advance;
+    ++text;
+  }
+  return width;
+}
+
+// The byte-count form packs an unterminated packet name (including NULs).
+// Wire Inspector fits the complete role/name label after assembly.
 inline int copyCells(char* out, int cells, const char* text, int bytes = -1) {
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  static_assert(Emoji::glyphCount <= 128, "Packed TFT glyph ID exceeds seven bits");
+  const char* end = text + (bytes < 0 ? strlen(text) : size_t(bytes));
+  int n = 0;
+  while (n < cells && text < end) {
+    auto cluster = Emoji::next(text, end);
+    out[n++] = cluster.id < 0 ? cluster.ascii : char(128 + cluster.id);
+  }
+  out[n] = 0;
+  return fitPacked(out, cells, text < end);
+#else
   int n = 0, i = 0;
   while (n < cells && (bytes < 0 ? text[i] != 0 : i < bytes)) {
     uint8_t ch = text[i++];
@@ -44,6 +85,7 @@ inline int copyCells(char* out, int cells, const char* text, int bytes = -1) {
   if (bytes < 0 && n && text[i]) out[n-1] = '~';
   out[n] = 0;
   return n;
+#endif
 }
 
 inline uint32_t fieldSignature(const char* text, uint32_t style) {
@@ -104,6 +146,19 @@ struct Canvas {
   virtual void line(int x, int y, int x2, int y2, Color color) = 0;
   virtual void text(int x, int y, Color color, const char* value, int scale = 1) {
     while (*value) {
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+      auto cluster = unpackCell(*value);
+      if (cluster.id >= 0) {
+        ++value;
+        Emoji::draw(cluster.id, color, [&](int dx, int dy, Color ink) {
+          for (int i = 0; i < scale; ++i)
+            for (int j = 0; j < scale; ++j)
+              pixel(x+dx*scale+j, y+dy*scale+i, ink, 255);
+        });
+        x += 8*cluster.cells()*scale;
+        continue;
+      }
+#endif
       x = glyph(*value++, x, y, scale, [&](int dx, int dy, int w, int h) {
         for (int i = 0; i < h; ++i)
           for (int j = 0; j < w; ++j) pixel(dx+j, dy+i, color, 255);

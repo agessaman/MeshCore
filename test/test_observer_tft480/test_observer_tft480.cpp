@@ -36,7 +36,8 @@ struct Bounds : Canvas {
     dot(x2,y2,0,col);
   }
   void text(int x, int y, Color, const char* value, int scale) override {
-    int w = strlen(value)*8*scale, h = 16*scale;
+    int w = 0, h = 16*scale;
+    for (const char* p = value; *p; ++p) w += (uint8_t(*p) >= 128 ? 16 : 8)*scale;
     EXPECT_GE(x, metrics.inset());
     EXPECT_LE(x+w, metrics.width-metrics.inset()) << value;
     // A 2x title uses its own blank rows as the top inset.
@@ -1600,6 +1601,103 @@ TEST(TFT480, WirePowerGesturesAndTabExit) {
   s.tap(x, y, true, m, 5000);
   EXPECT_FALSE(s.inspecting());
 }
+
+TEST(TFT480, PacketNameStopsAtByteCountAndRecoversAfterMalformedInput) {
+  uint8_t data[112] = {};
+  data[100] = 0x82;
+  memcpy(data+101, "A\0🙉\xf0" "B\xe2\x82\xac", 11);
+  // The last codepoint is incomplete inside the declared payload.
+  auto info = wirePayload(PAYLOAD_TYPE_ADVERT, data, 110);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  ASSERT_GE(Emoji::lookup(0x1f649), 0);
+  EXPECT_EQ(std::string(info.text), std::string("REPEATER  /  A?") + char(128+Emoji::lookup(0x1f649)) + "?B?");
+#else
+  EXPECT_STREQ(info.text, "REPEATER  /  A???B?");
+#endif
+}
+
+TEST(TFT480, FittedSignaturesIgnoreHiddenSuffixes) {
+  RenderPlan plan;
+  auto update = [&](const char* value) {
+    plan.start(3);
+    plan.field(16, 84, 6, white, value);
+    return plan.regions();
+  };
+  EXPECT_EQ(update("🙉ABCDEF"), 1);
+  EXPECT_EQ(update("🙉ABCDXYZ"), 0);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  EXPECT_EQ(update("🙉️ABCDXYZ"), 0);
+  EXPECT_EQ(update("🙈ABCDXYZ"), 1);
+#else
+  EXPECT_EQ(update("🙈ABCDXYZ"), 0);
+#endif
+  Controls s;
+  s.tab = 1;
+  History h;
+  for (auto m : {Metrics::wide(), Metrics::portrait()}) {
+    plan.orient(m);
+    Plot plot(m, s, h);
+    std::string name(50, 'A');
+    plan.start(s.tab);
+    graphFooter(plan, s, plot, h, 0, name.c_str(), 0);
+    name += "🙉";
+    plan.start(s.tab);
+    graphFooter(plan, s, plot, h, 0, name.c_str(), 0);
+    EXPECT_EQ(plan.regions(), 0);
+  }
+}
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+TEST(TFT480, ClipOnlyWholeClustersAndAlignByCells) {
+  char buf[61];
+  EXPECT_EQ(copyCells(buf, 0, "🙉"), 0);
+  EXPECT_STREQ(buf, "");
+  EXPECT_EQ(copyCells(buf, 2, "A🙉"), 2);
+  EXPECT_STREQ(buf, "A~");
+  EXPECT_EQ(copyCells(buf, 3, "A🙉Z"), 2);
+  EXPECT_STREQ(buf, "A~");
+  EXPECT_EQ(copyCells(buf, 3, "A🙉‍🐵"), 3);
+  EXPECT_EQ(strlen(buf), 2u);
+  EXPECT_EQ(copyCells(buf, 3, "A🦄Z"), 3);
+  EXPECT_STREQ(buf, "A?Z");
+  std::string dense;
+  for (int i = 0; i < 30; ++i) dense += "🙉️";
+  EXPECT_EQ(copyCells(buf, 60, dense.c_str()), 60);
+  EXPECT_EQ(strlen(buf), 30u);
+
+  for (auto m : profiles) {
+    Bounds out;
+    out.metrics = m;
+    RenderPlan plan;
+    plan.orient(m);
+    plan.start(3);
+    char label[] = "A🙉";
+    plan.field(16, 64, 6, white, label, true, 2);
+    label[0] = 'Z';
+    plan.field(16, 100, 3, white, "A🙉Z", true);
+    ASSERT_TRUE(plan.valid());
+    while (plan.pending()) plan.replayOne(out);
+    ASSERT_EQ(out.labels.size(), 2u);
+    EXPECT_EQ(out.labels[0].x, 16+3*16);
+    EXPECT_EQ(out.labels[0].value.front(), 'A');
+    EXPECT_EQ(out.labels[1].x, 24);
+    EXPECT_EQ(out.labels[1].value, "A~");
+  }
+}
+
+TEST(TFT480, EmojiPixelsScaleAndPreserveTransparentBackground) {
+  for (int scale : {1, 2, 3}) {
+    Display actual(Metrics::wide()), expected(Metrics::wide());
+    actual.field(8, 12, 5, amber, "🙉A", true, scale);
+    int x = 8+2*8*scale;
+    Emoji::draw(Emoji::lookup(0x1f649), amber, [&](int dx, int dy, Color col) {
+      expected.box(x+dx*scale, 12+dy*scale, scale, scale, col, 0);
+    });
+    expected.text(x+16*scale, 12, amber, "A", scale);
+    EXPECT_EQ(actual.buffer, expected.buffer);
+  }
+}
+#endif
 
 TEST(TFT480, WireNamesAreBoundedAndOpaquePayloadsStayOpaque) {
   uint8_t data[MAX_PACKET_PAYLOAD] = {0x0f, 0xe2, 0x10, 0xfa};

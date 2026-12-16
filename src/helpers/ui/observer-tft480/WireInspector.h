@@ -168,19 +168,18 @@ inline void wireSummary(Canvas& c, const WireLayout& layout, const PacketRow& ro
   c.box(left, pathY-6, m.bodyWidth(), 1, divider);
   auto info = wirePayload(layout.unsupportedTrace() ? PAYLOAD_TYPE_RAW_CUSTOM : row.type,
                           raw.bytes+layout.data, raw.size-layout.data);
-  int infoCells = strlen(info.text);
-  if (infoCells > 26) infoCells = 26;
+  int infoCells = fitPacked(info.text, tall ? m.bodyWidth()/8 : 26);
   wirePath(c, layout, pathY, m.bodyWidth()/8 - (tall ? 0 : infoCells+2));
   if (tall) {
     c.box(left, 237, m.bodyWidth(), 1, divider);
     c.text(left, 245, muted, info.label);
-    c.plainField(left, 267, m.bodyWidth()/8, white, info.text);
+    c.text(left, 267, white, info.text);
     c.text(left, 306, muted, "FRAME");
     snprintf(buf, sizeof(buf), "%u BYTES", raw.size);
     c.plainField(right-80, 306, 10, white, buf, true);
   } else {
-    c.plainField(right-infoCells*8, pathY+18, infoCells,
-                 row.type == PAYLOAD_TYPE_ADVERT ? white : blue, info.text, true);
+    c.text(right-infoCells*8, pathY+18,
+           row.type == PAYLOAD_TYPE_ADVERT ? white : blue, info.text);
   }
 
   // A dense strip has no room for gaps. Alternate ink to retain a cell per byte.

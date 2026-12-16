@@ -107,7 +107,11 @@ static_assert(sizeof(glyphRows) == 1520, "ASCII cell table");
 template<class Fill>
 int glyph(unsigned char code, int x, int y, int scale, Fill fill) {
     const auto& rows = glyphRows[code >= 32 && code <= 126 ? code - 32 : '?' - 32];
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+    const int k = scale;
+#else
     const int k = scale == 2 ? 2 : 1;
+#endif
     for (int j = 0; j < 16; ++j)
         for (int i = 0; i < 8; ++i)
             if (rows[j] & (0x80 >> i))
