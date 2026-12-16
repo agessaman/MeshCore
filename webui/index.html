@@ -747,16 +747,23 @@ function loginProof(password,nonce){
   return hex.toUpperCase();
 }
 
-$("#login-form").addEventListener("submit",function(ev){
-  ev.preventDefault();
-  var btn=$("#login-btn");btn.disabled=true;$("#login-err").textContent="";
-  var password=$("#login-pwd").value;
-  api("/api/login").then(function(challenge){
+function loginAttempt(password,retries){
+  return api("/api/login").then(function(challenge){
     if(!/^[0-9A-F]{32}$/.test(challenge.nonce))throw new Error("Reload the login page");
     return fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({nonce:challenge.nonce,proof:loginProof(password,challenge.nonce)})});
   })
   .then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})
+  .then(function(x){ // 409: the challenge went stale (another tab, idle page); fetch a fresh one once
+    return x.s===409&&x.j.retry&&retries>0?loginAttempt(password,retries-1):x;
+  });
+}
+$("#login-form").addEventListener("submit",function(ev){
+  ev.preventDefault();
+  var btn=$("#login-btn");btn.disabled=true;$("#login-err").textContent="";
+  if(typeof TextEncoder==="undefined"){btn.disabled=false;
+    $("#login-err").textContent="This browser is too old to log in. Use a current browser.";return}
+  loginAttempt($("#login-pwd").value,1)
   .then(function(x){
     btn.disabled=false;
     if(x.s===200){st.authed=true;$("#login-pwd").value="";enterApp()}

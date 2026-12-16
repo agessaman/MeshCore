@@ -859,10 +859,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._serve_index()
         if path == "/api/login":
             nonce = secrets.token_hex(16).upper()
+            if ST.setup_mode:
+                return self._json(200, {"ok": True})
             with ST.lock:
+                now = time.monotonic()
+                for n in [n for n, exp in ST.challenges.items() if exp <= now]:
+                    del ST.challenges[n]
                 if len(ST.challenges) >= 2:
-                    ST.challenges.pop(next(iter(ST.challenges)))
-                ST.challenges[nonce] = time.monotonic() + 60
+                    ST.challenges.pop(min(ST.challenges, key=ST.challenges.get))
+                ST.challenges[nonce] = now + 60
             return self._json(200, {"nonce": nonce})
         if path == "/api/status":
             return self._json(200, ST.status_json(ST.is_authed(self.headers)))
@@ -952,7 +957,9 @@ class Handler(BaseHTTPRequestHandler):
             expires = ST.challenges.pop(nonce, 0)
         msg = ("WebConfig login v1:" + nonce).encode()
         expected = hmac.digest(ADMIN_PASSWORD.encode(), msg, "sha256").hex().upper()
-        if time.monotonic() >= expires or not hmac.compare_digest(expected.encode(), proof.encode()):
+        if time.monotonic() >= expires:
+            return self._json(409, {"error": "login expired, try again", "retry": True})
+        if not hmac.compare_digest(expected.encode(), proof.encode()):
             return self._json(401, {"error": "wrong password"})
         ST.session = secrets.token_hex(16)
         return self._json(200, {"ok": True},

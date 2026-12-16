@@ -538,6 +538,10 @@ void WebConfigServer::tick(uint32_t now) {
     return;
   }
   if (_mode == MODE_OFF) return;
+  {
+    WCLock lock(_mux);
+    _login.expire(now);
+  }
 
   if (!_board_cmds_probed) probeBoardCommands();
 
@@ -700,8 +704,11 @@ void WebConfigServer::drainBatch(uint32_t now) {
   // Wi-Fi onboarding is recorded by the stored SSID; only Ethernet LAN setup needs the marker.
   if (_initial_setup && _admin_pwd_set && _batch_all_ok && _mode == MODE_LAN) {
     if (_cb->onInitialSetupComplete()) {
+      // Under _mux: handleLogin picks the credential from these two fields.
+      WCLock lock(_mux);
       _initial_setup = false;
       _setup_code[0] = 0;
+      _login.clear();
     } else {
       _batch_all_ok = false;
     }
@@ -960,7 +967,14 @@ void WebConfigServer::handleLogin(AsyncWebServerRequest* req) {
   const char* expected = _initial_setup ? _setup_code : _prefs->password;
   const size_t expected_size = _initial_setup ? sizeof(_setup_code)
                                                : sizeof(_prefs->password);
-  if (!_login.verify(now, nonce, proof, expected, expected_size)) {
+  const WebConfigLogin::Result result =
+      _login.verify(now, nonce, proof, expected, expected_size, !_initial_setup);
+  if (result == WebConfigLogin::Stale) {
+    // Not counted toward the lockout: a second tab or an idle page can cause it.
+    req->send(409, "application/json", "{\"error\":\"login expired, try again\",\"retry\":true}");
+    return;
+  }
+  if (result != WebConfigLogin::Ok) {
     if (++_login_fails >= 5) {
       _login_lock_until = now + 30000;
       if (_login_lock_until == 0) _login_lock_until = 1;
