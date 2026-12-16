@@ -12,7 +12,7 @@
 #include "PollPolicy.h"
 #include "PollTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint32_t kReregisterEverySec = 6UL * 3600UL;
 static const uint32_t kUnsupportedRetrySec = 6UL * 3600UL;
@@ -158,4 +158,4 @@ static inline uint8_t chooseKeyForMode(uint8_t mode, bool has_device, bool conse
   return chooseKey(s, have_shared_key, now);
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

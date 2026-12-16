@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 // Prefix of RepeaterStats (examples/simple_repeater/MyMesh.h), in struct order.
 // Bytes that are not present stay zero. has_uptime is set only when that
@@ -258,4 +258,4 @@ static inline uint8_t copyLppWithoutGps(const uint8_t* data, size_t len, uint8_t
   return (uint8_t)n;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

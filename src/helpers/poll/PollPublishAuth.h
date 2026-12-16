@@ -6,7 +6,7 @@
 #include <ctype.h>
 #include <stdint.h>
 
-namespace poll {
+namespace mesh_poll {
 
 enum PublishAuthorization : uint8_t {
   PUBLISH_SEND = 0,
@@ -34,4 +34,4 @@ static inline uint8_t authorizePublish(bool explicit_slot, uint32_t authorized_g
   return PUBLISH_SEND;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

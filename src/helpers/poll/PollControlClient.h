@@ -12,7 +12,7 @@
 
 #include "PollControlTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint32_t kControlConnectMs = 5000;
 // mbedTLS checks its limit only between handshake steps, and one step that
@@ -49,6 +49,6 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
 // Wipes private key material from res.
 void wipeControlResult(ControlResult& res);
 
-}  // namespace poll
+}  // namespace mesh_poll
 
 #endif  // WITH_REPEATER_POLL

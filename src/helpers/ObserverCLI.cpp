@@ -324,7 +324,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
       return PollSetResult::Done;
     }
     // A blank URL is local mode: readings go to poll.slot and the key never leaves the device.
-    const bool local = !poll::pollUrlHasScheme(prefs->poll_url);
+    const bool local = !mesh_poll::pollUrlHasScheme(prefs->poll_url);
     if (local && prefs->poll_slot == 0) {
       strcpy(reply, "Error: set poll.url, or poll.slot for local mode");
     } else if (prefs->poll_slot > RUNTIME_MQTT_SLOTS) {
@@ -357,7 +357,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
     memcpy(url, raw, n);
     url[n] = '\0';
     bool changed = false;
-    if (!poll::normalizePollUrl(url, &changed)) {
+    if (!mesh_poll::normalizePollUrl(url, &changed)) {
       strcpy(reply, "Error: url must start with http:// or https://");
       return PollSetResult::Done;
     }
@@ -376,7 +376,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
       prefs->poll_slot = 0;   // polling stays on; the policy's broker hosts may pick a slot
       strcpy(reply, "OK");
       // Local mode has no policy to pick one.
-      if (!poll::pollUrlHasScheme(prefs->poll_url)) pollNoteCleared(prefs, "poll.slot", reply);
+      if (!mesh_poll::pollUrlHasScheme(prefs->poll_url)) pollNoteCleared(prefs, "poll.slot", reply);
       return PollSetResult::Changed;
     }
     int slot = 0;
@@ -393,7 +393,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
     bool extra = false;
     int minutes = 0;
     if (!pollCopyWord(pollValue(config, "poll.interval"), word, sizeof(word), &extra) || extra ||
-        !pollParseUnsigned(word, &minutes) || !poll::pollIntervalValid(minutes)) {
+        !pollParseUnsigned(word, &minutes) || !mesh_poll::pollIntervalValid(minutes)) {
       snprintf(reply, 160, "Error: interval must be %u-%u minutes",
                (unsigned)MQTT_POLL_INTERVAL_MIN, (unsigned)MQTT_POLL_INTERVAL_MAX);
       return PollSetResult::Done;
@@ -407,7 +407,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
     bool extra = false;
     int hours = 0;
     if (!pollCopyWord(pollValue(config, "poll.status"), word, sizeof(word), &extra) || extra ||
-        !pollParseUnsigned(word, &hours) || !poll::pollStatusHoursValid(hours)) {
+        !pollParseUnsigned(word, &hours) || !mesh_poll::pollStatusHoursValid(hours)) {
       strcpy(reply, "Error: status hours must be 1, 3, 6, 12, or 24");
       return PollSetResult::Done;
     }
@@ -456,7 +456,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
     bool extra = false;
     int limit = 0;
     if (!pollCopyWord(pollValue(config, "poll.limit"), word, sizeof(word), &extra) || extra ||
-        !pollParseUnsigned(word, &limit) || !poll::pollLimitValid(limit)) {
+        !pollParseUnsigned(word, &limit) || !mesh_poll::pollLimitValid(limit)) {
       snprintf(reply, 160, "Error: limit must be 1-%u", (unsigned)MQTT_POLL_MAX_TARGETS);
       return PollSetResult::Done;
     }
@@ -514,28 +514,28 @@ static bool applyPollGet(const MQTTPrefs* prefs, ObserverCallbacks* cb,
 
 static bool pollRoomFor(ObserverCallbacks* cb, const char* key) {
   uint8_t pub[MQTT_POLL_PUBKEY_SIZE];
-  if (poll::parseTargetHex(key, pub, nullptr) != poll::TargetHex::Ok) return true;   // addTarget reports it
+  if (mesh_poll::parseTargetHex(key, pub, nullptr) != mesh_poll::TargetHex::Ok) return true;   // addTarget reports it
   return cb->repeaterPollRoomFor(pub);
 }
 
-static void pollKeyError(poll::TargetEdit edit, char* reply, bool full_key) {
+static void pollKeyError(mesh_poll::TargetEdit edit, char* reply, bool full_key) {
   switch (edit) {
-    case poll::TargetEdit::Duplicate:
+    case mesh_poll::TargetEdit::Duplicate:
       strcpy(reply, "Error: target already configured");
       break;
-    case poll::TargetEdit::Full:
+    case mesh_poll::TargetEdit::Full:
       strcpy(reply, "Error: target list is full");
       break;
-    case poll::TargetEdit::NotFound:
+    case mesh_poll::TargetEdit::NotFound:
       strcpy(reply, "Error: no matching target");
       break;
-    case poll::TargetEdit::Ambiguous:
+    case mesh_poll::TargetEdit::Ambiguous:
       strcpy(reply, "Error: ambiguous prefix");
       break;
-    case poll::TargetEdit::BadMode:
+    case mesh_poll::TargetEdit::BadMode:
       strcpy(reply, "Error: use auto, blank, hello, or set <password>");
       break;
-    case poll::TargetEdit::BadPassword:
+    case mesh_poll::TargetEdit::BadPassword:
       strcpy(reply, "Error: password must be 1-15 printable chars, no spaces");
       break;
     default:
@@ -1309,7 +1309,7 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
     if (poll_set == PollSetResult::Changed &&
         (was_enabled != (_mqtt_prefs.poll_enabled != 0) || was_consent != (_mqtt_prefs.poll_consent != 0) ||
          was_slot != _mqtt_prefs.poll_slot || memcmp(was_url, _mqtt_prefs.poll_url, sizeof(was_url)) != 0)) {
-      poll::invalidateControl();
+      mesh_poll::invalidateControl();
     }
 #endif
     if (poll_set == PollSetResult::NotMine) {
@@ -1330,18 +1330,18 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
 
 #if defined(WITH_MQTT_BRIDGE) && defined(WITH_REPEATER_POLL) && defined(POLL_TEST_CONTROL_CLI)
 // Run a single control session in bench builds.
-static poll::ControlResult* s_bench_ctl = nullptr;
+static mesh_poll::ControlResult* s_bench_ctl = nullptr;
 static bool s_bench_ctl_have = false;
 
 static char benchRoleChar(uint8_t role) {
   switch (role) {
-    case poll::OWNER_ROLE_POLLING: return 'P';
-    case poll::OWNER_ROLE_INDEPENDENT: return 'I';
-    case poll::OWNER_ROLE_STANDBY: return 'S';
-    case poll::OWNER_ROLE_EXCLUDED: return 'X';
-    case poll::OWNER_ROLE_PAUSED: return 'Z';
-    case poll::OWNER_ROLE_DISABLED: return 'D';
-    case poll::OWNER_ROLE_ABSENT: return 'A';
+    case mesh_poll::OWNER_ROLE_POLLING: return 'P';
+    case mesh_poll::OWNER_ROLE_INDEPENDENT: return 'I';
+    case mesh_poll::OWNER_ROLE_STANDBY: return 'S';
+    case mesh_poll::OWNER_ROLE_EXCLUDED: return 'X';
+    case mesh_poll::OWNER_ROLE_PAUSED: return 'Z';
+    case mesh_poll::OWNER_ROLE_DISABLED: return 'D';
+    case mesh_poll::OWNER_ROLE_ABSENT: return 'A';
     default: return '?';
   }
 }
@@ -1357,34 +1357,34 @@ static bool benchPollControlGet(const char* config, const MQTTPrefs* prefs,
     return true;
   }
   if (!s_bench_ctl) {
-    s_bench_ctl = static_cast<poll::ControlResult*>(
-        heap_caps_calloc(1, sizeof(poll::ControlResult), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!s_bench_ctl) s_bench_ctl = static_cast<poll::ControlResult*>(calloc(1, sizeof(poll::ControlResult)));
+    s_bench_ctl = static_cast<mesh_poll::ControlResult*>(
+        heap_caps_calloc(1, sizeof(mesh_poll::ControlResult), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!s_bench_ctl) s_bench_ctl = static_cast<mesh_poll::ControlResult*>(calloc(1, sizeof(mesh_poll::ControlResult)));
     if (!s_bench_ctl) {
       strcpy(reply, "> no memory");
       return true;
     }
   }
   if (bridge->takePollControlResult(*s_bench_ctl)) {
-    poll::wipeControlResult(*s_bench_ctl);   // the bench shows only the public half
+    mesh_poll::wipeControlResult(*s_bench_ctl);   // the bench shows only the public half
     s_bench_ctl_have = true;
   }
 
   if (queue) {
-    poll::ControlRequest* req =
-        static_cast<poll::ControlRequest*>(calloc(1, sizeof(poll::ControlRequest)));
+    mesh_poll::ControlRequest* req =
+        static_cast<mesh_poll::ControlRequest*>(calloc(1, sizeof(mesh_poll::ControlRequest)));
     if (!req) {
       strcpy(reply, "> no memory");
       return true;
     }
     strncpy(req->url, prefs->poll_url, sizeof(req->url) - 1);
-    req->epoch = poll::controlEpoch();
-    memcpy(req->observer_pub, self_pub, poll::kPubKeySize);
-    req->want = poll::WANT_OWNERS | poll::WANT_POLICY | poll::WANT_SHARED_KEY;
+    req->epoch = mesh_poll::controlEpoch();
+    memcpy(req->observer_pub, self_pub, mesh_poll::kPubKeySize);
+    req->want = mesh_poll::WANT_OWNERS | mesh_poll::WANT_POLICY | mesh_poll::WANT_SHARED_KEY;
     for (int i = 0; i < (int)(sizeof(prefs->poll_targets) / sizeof(prefs->poll_targets[0])) &&
-                    req->target_count < poll::kMaxTargets; i++) {
-      if (poll::targetIsEmpty(prefs->poll_targets[i])) continue;
-      memcpy(req->targets[req->target_count++], prefs->poll_targets[i], poll::kPubKeySize);
+                    req->target_count < mesh_poll::kMaxTargets; i++) {
+      if (mesh_poll::targetIsEmpty(prefs->poll_targets[i])) continue;
+      memcpy(req->targets[req->target_count++], prefs->poll_targets[i], mesh_poll::kPubKeySize);
     }
     const bool ok = bridge->requestPollControl(*req);
     free(req);
@@ -1396,13 +1396,13 @@ static bool benchPollControlGet(const char* config, const MQTTPrefs* prefs,
     strcpy(reply, "> no result yet");
     return true;
   }
-  const poll::ControlResult& r = *s_bench_ctl;
-  char roles[3 * poll::kMaxTargets + 1];
+  const mesh_poll::ControlResult& r = *s_bench_ctl;
+  char roles[3 * mesh_poll::kMaxTargets + 1];
   size_t n = 0;
-  for (uint8_t i = 0; i < poll::kMaxTargets; i++) {
+  for (uint8_t i = 0; i < mesh_poll::kMaxTargets; i++) {
     if (!r.owners[i].present && i > 0 && !r.owners_ok) break;
     roles[n++] = r.owners[i].present ? benchRoleChar(r.owners[i].role) : '-';
-    if (r.owners[i].present && r.owners[i].role == poll::OWNER_ROLE_STANDBY) {
+    if (r.owners[i].present && r.owners[i].role == mesh_poll::OWNER_ROLE_STANDBY) {
       roles[n++] = (char)('0' + (r.owners[i].standby_rank % 10));
     }
   }
@@ -2025,7 +2025,7 @@ bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply)
       strcpy(reply, "Error: usage poll list");
       return true;
     }
-    if (!poll::formatTargetList(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, reply, 160)) {
+    if (!mesh_poll::formatTargetList(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, reply, 160)) {
       strcpy(reply, "Error: poll list too long");
     }
     return true;
@@ -2043,7 +2043,7 @@ bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply)
       strcpy(reply, "Error: usage poll clear");
       return true;
     }
-    poll::clearTargets(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw);
+    mesh_poll::clearTargets(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw);
     strcpy(reply, "OK");
     changed = true;
   } else if (strcmp(verb, "add") == 0) {
@@ -2053,7 +2053,7 @@ bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply)
       // A shorter word is a neighbor key prefix; it must name exactly one heard neighbor.
       uint8_t pub[MQTT_POLL_PUBKEY_SIZE];
       matches = _callbacks->resolveRepeaterPollPrefix(key, pub);
-      if (matches == 1) poll::formatTargetHex(pub, key);
+      if (matches == 1) mesh_poll::formatTargetHex(pub, key);
     }
     if (!word_ok) {
       strcpy(reply, "Error: key must be 64 hex chars or a neighbor prefix");
@@ -2064,9 +2064,9 @@ bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply)
     } else if (!pollRoomFor(_callbacks, key)) {
       strcpy(reply, "Error: no room left to keep removed targets' admin stops; clear one with poll enable <key>");
     } else {
-      const poll::TargetEdit edit =
-          poll::addTarget(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw, key);
-      if (edit == poll::TargetEdit::Ok) {
+      const mesh_poll::TargetEdit edit =
+          mesh_poll::addTarget(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw, key);
+      if (edit == mesh_poll::TargetEdit::Ok) {
         strcpy(reply, "OK");
         changed = true;
       } else {
@@ -2077,9 +2077,9 @@ bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply)
     if (!pollCopyWord(arg, key, sizeof(key), &extra) || extra) {
       strcpy(reply, "Error: key must be hex");
     } else {
-      const poll::TargetEdit edit =
-          poll::removeTarget(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw, key);
-      if (edit == poll::TargetEdit::Ok) {
+      const mesh_poll::TargetEdit edit =
+          mesh_poll::removeTarget(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw, key);
+      if (edit == mesh_poll::TargetEdit::Ok) {
         strcpy(reply, "OK");
         changed = true;
       } else {
@@ -2100,23 +2100,23 @@ bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply)
         bool more = false;
         const bool word_ok =
             pollCopyWord(pollValue(mode_text, "set"), password, sizeof(password), &more) && !more;
-        const poll::TargetEdit edit =
-            word_ok ? poll::setTargetPassword(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode,
+        const mesh_poll::TargetEdit edit =
+            word_ok ? mesh_poll::setTargetPassword(_mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode,
                                               _mqtt_prefs.poll_pw, key, password)
-                    : poll::TargetEdit::BadPassword;
-        poll::detail::wipe(password, sizeof(password));
-        if (edit == poll::TargetEdit::Ok) {
+                    : mesh_poll::TargetEdit::BadPassword;
+        mesh_poll::detail::wipe(password, sizeof(password));
+        if (edit == mesh_poll::TargetEdit::Ok) {
           strcpy(reply, "OK");
           changed = true;
         } else {
           pollKeyError(edit, reply, false);
         }
-      } else if (!poll::parsePwMode(mode_text, &mode)) {
+      } else if (!mesh_poll::parsePwMode(mode_text, &mode)) {
         strcpy(reply, "Error: use auto, blank, hello, or set <password>");
       } else {
-        const poll::TargetEdit edit = poll::setTargetPwMode(
+        const mesh_poll::TargetEdit edit = mesh_poll::setTargetPwMode(
             _mqtt_prefs.poll_targets, _mqtt_prefs.poll_pw_mode, _mqtt_prefs.poll_pw, key, mode);
-        if (edit == poll::TargetEdit::Ok) {
+        if (edit == mesh_poll::TargetEdit::Ok) {
           strcpy(reply, "OK");
           changed = true;
         } else {

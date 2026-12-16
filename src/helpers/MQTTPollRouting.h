@@ -17,7 +17,7 @@ enum MQTTPollReadingKind : uint8_t {
   MQTT_POLL_READING_POLLKEY = 2,     // pollkey topic, retained observer/polling-key binding
 };
 
-static const size_t kMQTTPollReadingJsonMax = 1800;   // one reading with LPP hex and full stats (poll::kReadingJsonMax)
+static const size_t kMQTTPollReadingJsonMax = 1800;   // one reading with LPP hex and full stats (mesh_poll::kReadingJsonMax)
 
 // Publication type for a reading kind, or -1 for an unknown kind.
 static inline int mqttPollReadingPublication(uint8_t kind) {

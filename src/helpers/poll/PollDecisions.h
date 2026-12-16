@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint32_t kOwnersStaleS = 1800;
 static const uint32_t kStartupHoldS = 2UL * 600UL + 60UL;
@@ -69,7 +69,7 @@ struct Decision {
 };
 
 struct FreshnessInput {
-  uint8_t  role;             // poll::Role (poller or standby)
+  uint8_t  role;             // mesh_poll::Role (poller or standby)
   uint8_t  rank;             // standby rank
   uint32_t window_s;         // policyWindow(...)
   uint32_t grace_s;
@@ -247,4 +247,4 @@ static inline bool startupHold(bool community, bool has_url, uint32_t started_at
   return !(owners_ok_at > mark);
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

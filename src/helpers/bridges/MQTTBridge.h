@@ -482,11 +482,11 @@ private:
   // ->res; the MQTT task runs the session on a short-lived task of its own so a
   // slow server never stalls packet publishing. Allocated on first request.
   struct PollControlBox {
-    poll::ControlRequest req;
-    poll::ControlResult res;
+    mesh_poll::ControlRequest req;
+    mesh_poll::ControlResult res;
   };
   PollControlBox* _poll_ctl_box;
-  std::atomic<uint8_t> _poll_ctl_state;    // poll::ControlMailbox
+  std::atomic<uint8_t> _poll_ctl_state;    // mesh_poll::ControlMailbox
   MQTTPollSession* _poll_session;            // MQTT task only; the session in flight
   uint32_t _poll_ctl_seen_ms;              // MQTT task: first pass that saw REQUESTED, 0 = none
   uint32_t _poll_session_started_ms;       // MQTT task
@@ -500,7 +500,7 @@ private:
     bool automatic;               // false when the operator set poll.slot
     char host[kMQTTPollHostSize]; // broker that automatic selection matched
     uint32_t generation;          // snapshot generation that match was read from
-    std::atomic<uint8_t> state;   // poll::ClaimPublish
+    std::atomic<uint8_t> state;   // mesh_poll::ClaimPublish
     uint32_t session;             // slot session it must go out on, 0 = any
   };
   PollPublishBox _poll_claim;
@@ -889,17 +889,17 @@ public:
 #if defined(WITH_REPEATER_POLL)
   // Mesh loop only; none of these block. requestPollControl is refused while a
   // session is requested, running or its result is still untaken.
-  bool requestPollControl(const poll::ControlRequest& req);
-  bool takePollControlResult(poll::ControlResult& out);
+  bool requestPollControl(const mesh_poll::ControlRequest& req);
+  bool takePollControlResult(mesh_poll::ControlResult& out);
   // slot is 1-based. automatic carries the matched host; an operator slot does not.
   bool requestPublishPollClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                                const char* host, uint32_t generation);
-  uint8_t takePollClaimResult();   // poll::ClaimPublish; a final answer is returned once
+  uint8_t takePollClaimResult();   // mesh_poll::ClaimPublish; a final answer is returned once
   // One reading at a time, beside the claim; kind is an MQTTPollReadingKind.
   // A nonzero session holds it to that MQTT session of the slot (the one its polling-key binding went to).
   bool requestPublishPollReading(const char* json, size_t len, uint8_t slot, uint8_t kind,
                                  bool automatic, const char* host, uint32_t generation, uint32_t session = 0);
-  uint8_t takePollReadingResult(); // poll::ClaimPublish; a final answer is returned once
+  uint8_t takePollReadingResult(); // mesh_poll::ClaimPublish; a final answer is returned once
   // Drops the queued reading unless the MQTT task already took it; true when dropped or nothing was queued.
   bool cancelPollReading();
   // Sessions the slot's client has opened since boot (1-based slot; 0 when out of range).

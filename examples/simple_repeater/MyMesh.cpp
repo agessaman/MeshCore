@@ -676,8 +676,8 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 }
 
 #ifdef WITH_REPEATER_POLL
-uint32_t MyMesh::pollControlEpoch() { return poll::controlEpoch(); }
-void MyMesh::pollInvalidateControl() { poll::invalidateControl(); }
+uint32_t MyMesh::pollControlEpoch() { return mesh_poll::controlEpoch(); }
+void MyMesh::pollInvalidateControl() { mesh_poll::invalidateControl(); }
 #endif
 
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
@@ -2768,8 +2768,8 @@ void MyMesh::pollReadSettings(PollSettings& out) {
   out.requests = obs->poll_requests != 0;
   out.limit = obs->poll_limit;
   out.gps = obs->poll_gps != 0;
-  for (int i = 0; i < MQTT_POLL_MAX_TARGETS && out.count < poll::kMaxTargets; i++) {
-    if (poll::targetIsEmpty(obs->poll_targets[i])) continue;
+  for (int i = 0; i < MQTT_POLL_MAX_TARGETS && out.count < mesh_poll::kMaxTargets; i++) {
+    if (mesh_poll::targetIsEmpty(obs->poll_targets[i])) continue;
     memcpy(out.targets[out.count], obs->poll_targets[i], PUB_KEY_SIZE);
     out.pw_mode[out.count] = obs->poll_pw_mode[i];
     if (obs->poll_pw_mode[i] == MQTT_POLL_PW_CUSTOM) memcpy(out.pw[out.count], obs->poll_pw[i], sizeof(out.pw[0]));
@@ -2784,7 +2784,7 @@ void MyMesh::pollDiscardPassword(const uint8_t* pub) {
   MQTTPrefs* obs = _cli.getObserverPrefs();
   for (int i = 0; i < MQTT_POLL_MAX_TARGETS; i++) {
     if (memcmp(obs->poll_targets[i], pub, PUB_KEY_SIZE) != 0) continue;
-    if (poll::discardTargetPassword(obs->poll_pw_mode, obs->poll_pw, i)) _cli.saveObserverPrefs(_fs);
+    if (mesh_poll::discardTargetPassword(obs->poll_pw_mode, obs->poll_pw, i)) _cli.saveObserverPrefs(_fs);
     return;
   }
 }

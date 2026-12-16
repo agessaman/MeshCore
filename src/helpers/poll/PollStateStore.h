@@ -17,7 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint32_t kStateMagic = 0x54535052UL;   // "RPST"
 static const uint16_t kStateVersion = 2;
@@ -305,4 +305,4 @@ static inline uint8_t decodeDeviceKey(const uint8_t* in, size_t len, uint8_t* pu
   return STATE_OK;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

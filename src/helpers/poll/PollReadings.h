@@ -13,7 +13,7 @@
 #include "PollReplyParsers.h"
 #include "PollTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 // Plain values for ReadingFormat in PollPolicy.h: battery for v1, telemetry for
 // v2. Zero there means the encrypted-reply path, which publishes nothing.
@@ -514,4 +514,4 @@ static inline bool readingHoldDrop(ReadingHold& h, const uint8_t node[kPubKeySiz
 
 static inline void readingHoldClear(ReadingHold& h) { h.count = 0; }
 
-}  // namespace poll
+}  // namespace mesh_poll

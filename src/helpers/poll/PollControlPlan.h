@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint32_t kControlEveryS = 600;       // the plugin's policy and owners refresh
 static const uint32_t kControlTimeoutS = 180;     // a filed request the bridge never answered
@@ -119,4 +119,4 @@ static inline uint8_t gateInForce(const Policy& p, const SavedGate& saved, const
   return savedGate(saved, now);
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

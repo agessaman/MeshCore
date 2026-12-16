@@ -8,7 +8,7 @@
 
 #include "PollExchange.h"
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint32_t kDrillSettleMs = 10000;   // let the setperm take before the verifying login
 static const uint32_t kDrillGapMs = 8000;       // between verifying rounds
@@ -172,4 +172,4 @@ class PollAdminDrill {
   bool    held_guest_;
 };
 
-}  // namespace poll
+}  // namespace mesh_poll

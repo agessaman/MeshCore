@@ -572,24 +572,24 @@ public:
   const char* pollNodeName() override { return _prefs.node_name; }
   const char* pollFirmwareVersion() override { return FIRMWARE_VERSION; }
   void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) override { self_id.sign(sig, msg, (int)len); }
-  bool pollRequestControl(const poll::ControlRequest& req) override { return bridge && bridge->requestPollControl(req); }
+  bool pollRequestControl(const mesh_poll::ControlRequest& req) override { return bridge && bridge->requestPollControl(req); }
   uint32_t pollControlEpoch() override;
   void pollInvalidateControl() override;
-  bool pollTakeControlResult(poll::ControlResult& out) override { return bridge && bridge->takePollControlResult(out); }
+  bool pollTakeControlResult(mesh_poll::ControlResult& out) override { return bridge && bridge->takePollControlResult(out); }
   bool pollRequestClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                         const char* host, uint32_t generation) override {
     return bridge && bridge->requestPublishPollClaim(json, len, slot, automatic, host, generation);
   }
   void pollDiscardPassword(const uint8_t* pub) override;
-  uint8_t pollTakeClaimResult() override { return bridge ? bridge->takePollClaimResult() : (uint8_t)poll::CLAIM_NONE; }
+  uint8_t pollTakeClaimResult() override { return bridge ? bridge->takePollClaimResult() : (uint8_t)mesh_poll::CLAIM_NONE; }
   bool pollRequestReading(const char* json, size_t len, uint8_t slot, uint8_t kind, bool automatic,
                           const char* host, uint32_t generation, uint32_t session) override {
     return bridge && bridge->requestPublishPollReading(json, len, slot, kind, automatic, host, generation, session);
   }
-  uint8_t pollTakeReadingResult() override { return bridge ? bridge->takePollReadingResult() : (uint8_t)poll::CLAIM_NONE; }
+  uint8_t pollTakeReadingResult() override { return bridge ? bridge->takePollReadingResult() : (uint8_t)mesh_poll::CLAIM_NONE; }
   bool pollCancelReading() override { return !bridge || bridge->cancelPollReading(); }
   uint32_t pollSlotSession(uint8_t slot) override { return bridge ? bridge->pollSlotSession(slot) : 0; }
-  uint8_t pollSlotForHosts(const char hosts[][poll::kPolicyHostLen], uint8_t count, char* matched_host,
+  uint8_t pollSlotForHosts(const char hosts[][mesh_poll::kPolicyHostLen], uint8_t count, char* matched_host,
                            uint32_t* matched_gen) override {
     return bridge ? bridge->findPollSlotForHosts(hosts, count, matched_host, matched_gen) : 0;
   }

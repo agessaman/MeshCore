@@ -10,7 +10,7 @@
 
 #include "PollTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 // A link that missed twice in a row is treated as gone for now.
 static const uint8_t kNoReplyFastTries = 2;
@@ -235,4 +235,4 @@ static inline int pickDue(const TargetState* targets, const bool* due, uint8_t c
   return best;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

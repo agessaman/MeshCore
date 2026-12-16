@@ -27,7 +27,7 @@
 #include <helpers/poll/PollReplyParsers.h>
 #include <helpers/poll/PollStateStore.h>
 
-// pw_mode beyond poll::PasswordMode: the operator set a password of their own for the target.
+// pw_mode beyond mesh_poll::PasswordMode: the operator set a password of their own for the target.
 static const uint8_t kPollPwModeCustom = 3;
 
 // Operator settings, filled in one place by the host from /mqtt.json. Holds passwords: wipe a copy after use.
@@ -37,10 +37,10 @@ struct PollSettings {
   uint16_t interval_min;
   uint8_t  status_hours;
   uint8_t  count;                                       // packed: targets[0..count)
-  uint8_t  targets[poll::kMaxTargets][poll::kPubKeySize];
-  uint8_t  pw_mode[poll::kMaxTargets];                  // PasswordMode, or kPollPwModeCustom
-  char     pw[poll::kMaxTargets][poll::kCustomPasswordMax + 1];   // set only for a custom pw_mode
-  char     url[poll::kControlUrlMax];                   // CoreScope base URL, "" = none
+  uint8_t  targets[mesh_poll::kMaxTargets][mesh_poll::kPubKeySize];
+  uint8_t  pw_mode[mesh_poll::kMaxTargets];                  // PasswordMode, or kPollPwModeCustom
+  char     pw[mesh_poll::kMaxTargets][mesh_poll::kCustomPasswordMax + 1];   // set only for a custom pw_mode
+  char     url[mesh_poll::kControlUrlMax];                   // CoreScope base URL, "" = none
   uint8_t  slot;                                        // 1-based MQTT slot for the claim, 0 = unset
   bool     community;                                   // share polling with other observers
   bool     requests;
@@ -84,11 +84,11 @@ public:
   // Signs with the node key: the polling key registration, JSON claims and readings; the key never leaves.
   virtual void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) = 0;
   // The bridge's CoreScope hand-offs; none block, all refuse while the bridge is stopped or busy.
-  virtual bool pollRequestControl(const poll::ControlRequest& req) = 0;
-  // The control epoch (poll::controlEpoch); invalidating it voids every session filed before.
+  virtual bool pollRequestControl(const mesh_poll::ControlRequest& req) = 0;
+  // The control epoch (mesh_poll::controlEpoch); invalidating it voids every session filed before.
   virtual uint32_t pollControlEpoch() = 0;
   virtual void pollInvalidateControl() = 0;
-  virtual bool pollTakeControlResult(poll::ControlResult& out) = 0;
+  virtual bool pollTakeControlResult(mesh_poll::ControlResult& out) = 0;
   // automatic carries the matched host; an operator slot passes false and ignores host.
   virtual bool pollRequestClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                                 const char* host, uint32_t generation) = 0;
@@ -105,7 +105,7 @@ public:
   // Changes whenever the slot's MQTT client opens a new session.
   virtual uint32_t pollSlotSession(uint8_t slot) = 0;
   // 1-based slot whose broker matches, or 0. Optional outs receive that host and generation.
-  virtual uint8_t pollSlotForHosts(const char hosts[][poll::kPolicyHostLen], uint8_t count,
+  virtual uint8_t pollSlotForHosts(const char hosts[][mesh_poll::kPolicyHostLen], uint8_t count,
                                    char* matched_host, uint32_t* matched_gen) = 0;
 };
 
@@ -119,8 +119,8 @@ struct PollPacketSig {
 
 // The "may I poll this target now" inputs, from CoreScope's policy and owners.
 struct PollControl {
-  uint8_t  role;           // poll::Role
-  uint8_t  gate;           // poll::Gate
+  uint8_t  role;           // mesh_poll::Role
+  uint8_t  gate;           // mesh_poll::Gate
   uint32_t window_s;
   uint8_t  max_requests;
   bool     own_key;
@@ -160,7 +160,7 @@ public:
            (has_dev_ && memcmp(acl_pub_, dev_id_.pub_key, sizeof(acl_pub_)) == 0);
   }
   bool anyKey() const { return has_id_ || has_dev_; }
-  bool ownKeyInUse() const { return key_in_use_ == poll::KEY_OWN || key_in_use_ == poll::KEY_DEVICE; }
+  bool ownKeyInUse() const { return key_in_use_ == mesh_poll::KEY_OWN || key_in_use_ == mesh_poll::KEY_DEVICE; }
 
   // Saves a tag high-water mark that has not reached flash yet.
   void flush();
@@ -180,7 +180,7 @@ private:
   enum Note : uint8_t { NOTE_NONE = 0, NOTE_WAIT, NOTE_DUE, NOTE_CAP, NOTE_NOT_DIRECT, NOTE_ADMIN };
 
   // One slot more than the target list so an admin drill can finish on a target just removed.
-  static const uint8_t kSlots = poll::kMaxTargets + 1;
+  static const uint8_t kSlots = mesh_poll::kMaxTargets + 1;
   static const uint8_t kMaxPollTags = 4;
   static const uint8_t kEventQueue = 4;
 
@@ -198,12 +198,12 @@ private:
     uint32_t interval_s;
     uint32_t guest_answer_print;   // loginAnswerPrint of the last guest login answer taken
     uint32_t admin_answer_print;   // loginAnswerPrint of the last admin login answer taken
-    uint8_t  pub[poll::kPubKeySize];
+    uint8_t  pub[mesh_poll::kPubKeySize];
     uint8_t  secret[PUB_KEY_SIZE];
     bool     custom;       // the operator set a password for this target
-    char     custom_pw[poll::kCustomPasswordMax + 1];
-    uint8_t  access;       // poll::Access from the last answered login this boot
-    uint8_t  access_key;   // poll::ClaimKey that login presented: own key or a password
+    char     custom_pw[mesh_poll::kCustomPasswordMax + 1];
+    uint8_t  access;       // mesh_poll::Access from the last answered login this boot
+    uint8_t  access_key;   // mesh_poll::ClaimKey that login presented: own key or a password
   };
 
   struct Event {
@@ -223,31 +223,31 @@ private:
   bool     dev_blocked_ = false;  // its file is from a newer firmware: neither use nor overwrite it
   bool     legacy_unsaved_ = false;   // a retired key is still in the flash record: make no new key until it is not
   uint32_t dev_retry_ms_ = 0UL - 60000UL;
-  uint8_t  store_state_;   // poll::StateLoad of the last load
+  uint8_t  store_state_;   // mesh_poll::StateLoad of the last load
   uint8_t  recovered_from_;   // state file holding the newest record when it is not the main one
   uint32_t seq_;
   uint32_t key_created_at_;
   uint32_t tag_hw_;
   uint32_t tag_hw_saved_;
-  poll::SavedGate gate_;
-  poll::StoredTarget stored_[poll::kStoredTargets];   // per-key flags as written to flash, incl. removed targets
+  mesh_poll::SavedGate gate_;
+  mesh_poll::StoredTarget stored_[mesh_poll::kStoredTargets];   // per-key flags as written to flash, incl. removed targets
 
   // Targets
   Meta meta_[kSlots];
-  poll::TargetState states_[kSlots];
+  mesh_poll::TargetState states_[kSlots];
   uint8_t  count_;         // local and requested targets
   uint8_t  local_count_;
   bool     requests_;
   bool     url_https_;
   struct RequestStore {
-    poll::RequestTable table;
-    poll::RequestDelta delta;
-    uint8_t local[poll::kMaxTargets][poll::kPubKeySize];
+    mesh_poll::RequestTable table;
+    mesh_poll::RequestDelta delta;
+    uint8_t local[mesh_poll::kMaxTargets][mesh_poll::kPubKeySize];
   };
   RequestStore* requests_store_;
   union ControlScratch {
-    poll::ControlRequest request;
-    poll::ControlResult result;
+    mesh_poll::ControlRequest request;
+    mesh_poll::ControlResult result;
   };
   ControlScratch* control_scratch_;
   bool     enabled_;
@@ -265,8 +265,8 @@ private:
   uint8_t  run_mode_;                // reading mode when the run started
   bool     run_quick_;
   uint8_t  run_learned_before_;
-  poll::PollExchange exchange_;
-  poll::PollAdminDrill drill_;
+  mesh_poll::PollExchange exchange_;
+  mesh_poll::PollAdminDrill drill_;
   uint32_t poll_tags_[kMaxPollTags];
   uint8_t  poll_tag_count_;
   const mesh::Packet* inflight_;
@@ -297,8 +297,8 @@ private:
 
   // Readings for a JSON mode; allocated on first use, from PSRAM when there is some
   struct ReadingStore {
-    poll::Reading run;
-    poll::ReadingHold hold;
+    mesh_poll::Reading run;
+    mesh_poll::ReadingHold hold;
   };
   ReadingStore* readings_;
   char*    json_;           // a claim's or reading's JSON, built just before it is handed to the bridge
@@ -345,9 +345,9 @@ private:
   void restoreStored(uint8_t idx);
 
   void startPoll(uint8_t idx, bool scheduled);
-  void apply(poll::Step s);
-  poll::Step feed(uint8_t ev, bool flooded);
-  bool sendFor(const poll::Step& s);
+  void apply(mesh_poll::Step s);
+  mesh_poll::Step feed(uint8_t ev, bool flooded);
+  bool sendFor(const mesh_poll::Step& s);
   mesh::Packet* buildDatagram(uint8_t type, const mesh::LocalIdentity& sender, uint8_t idx,
                               const uint8_t* plain, size_t len);
   uint32_t nextTag();
@@ -360,7 +360,7 @@ private:
   void endRun();
   void abortRun(const char* why);
 
-  uint8_t readStateFile(const char* name, poll::StateRecord* out);
+  uint8_t readStateFile(const char* name, mesh_poll::StateRecord* out);
   void loadState();
   bool saveState(const char* why);
   bool promoteRecovered();
@@ -375,13 +375,13 @@ private:
   // CoreScope control
   enum CtlOutcome : uint8_t { CTL_NEVER = 0, CTL_DONE, CTL_NO_SESSION, CTL_TIMEOUT, CTL_TLS_SLOTS };
 
-  poll::Policy policy_;              // in use: the defaults, or the last 200 this boot
+  mesh_poll::Policy policy_;              // in use: the defaults, or the last 200 this boot
   bool     policy_answered_;         // a policy answer this boot chose a reading mode
   bool     gate_save_due_;           // the saved gate changed and is not on flash yet
-  uint8_t  gate_now_;                // poll::Gate as last worked out
-  poll::OwnerBrief owners_[kSlots];  // per slot; cleared when the owners reply lapses
+  uint8_t  gate_now_;                // mesh_poll::Gate as last worked out
+  mesh_poll::OwnerBrief owners_[kSlots];  // per slot; cleared when the owners reply lapses
   uint32_t owners_ok_at_;
-  poll::ClaimTiming claim_;
+  mesh_poll::ClaimTiming claim_;
   bool     claim_pending_;
   bool     claim_stale_;             // the pending claim was filed for a poll.url since replaced
   bool     claim_tried_;             // claim_tried_ms_ is set
@@ -391,21 +391,21 @@ private:
   uint32_t claim_pending_sig_;
   uint32_t claim_filed_ms_;
   uint32_t claim_sent_at_;           // last claim the bridge took this boot, 0 = none
-  poll::RegistrationState reg_;
+  mesh_poll::RegistrationState reg_;
   mesh::LocalIdentity shared_id_;    // CoreScope's shared key, when one was fetched
   bool     has_shared_;
   bool     shared_renew_failed_;     // a renewal of the expired shared key failed: it is no longer used
   uint32_t shared_at_;
-  uint8_t  key_in_use_;              // poll::KeyChoice
-  uint8_t  mode_;                    // poll::ReadingMode from the latest policy answer of this URL
+  uint8_t  key_in_use_;              // mesh_poll::KeyChoice
+  uint8_t  mode_;                    // mesh_poll::ReadingMode from the latest policy answer of this URL
   uint8_t  acl_pub_[8];              // the key the cached secrets and login state belong to; zero = the stored own key
   uint32_t started_at_;              // first tick with a synced clock
   uint32_t gated_at_;                // last time the gate was seen closed
   bool     url_set_;                 // url_ holds the poll.url the analyzer state belongs to
-  char     url_[poll::kControlUrlMax];   // compared whole: a new analyzer starts its state over
+  char     url_[mesh_poll::kControlUrlMax];   // compared whole: a new analyzer starts its state over
   bool     has_url_;
-  char     claim_url_[poll::kControlUrlMax];  // poll.url when its host can be claimed, else ""; claims parse it
-  bool     local_;                    // poll::localModeActive: no CoreScope, readings on poll.slot
+  char     claim_url_[mesh_poll::kControlUrlMax];  // poll.url when its host can be claimed, else ""; claims parse it
+  bool     local_;                    // mesh_poll::localModeActive: no CoreScope, readings on poll.slot
   bool     community_;
   uint8_t  slot_setting_;            // poll.slot as the operator set it, 0 = unset
   uint8_t  claim_slot_;              // in use: poll.slot, else the slot whose broker the policy names, else 0
@@ -416,12 +416,12 @@ private:
   uint32_t ctl_filed_ms_;
   uint32_t ctl_retry_ms_;            // a refused filing is tried again after this
   uint8_t  ctl_count_;               // targets in the pending request
-  int8_t   ctl_slot_[poll::kMaxTargets];
-  uint8_t  ctl_pfx_[poll::kMaxTargets][4];
+  int8_t   ctl_slot_[mesh_poll::kMaxTargets];
+  uint8_t  ctl_pfx_[mesh_poll::kMaxTargets][4];
   uint8_t  ctl_last_;                // CtlOutcome
   uint32_t ctl_last_at_;
   int16_t  ctl_status_[4];           // owners, policy, registration, shared key
-  uint8_t  skip_[kSlots];            // poll::SkipReason of the last decision
+  uint8_t  skip_[kSlots];            // mesh_poll::SkipReason of the last decision
   int8_t   now_idx_;                 // a `poll now` waiting on CoreScope, -1 = none
   uint8_t  now_pfx_[4];
   uint32_t now_ms_;
@@ -439,12 +439,12 @@ private:
     bool enabled;
     bool consent;
     bool local;
-    char url[poll::kControlUrlMax];
+    char url[mesh_poll::kControlUrlMax];
   } auth_;
   uint8_t  key_note_;
 
   const mesh::LocalIdentity& pollKey() const {
-    return key_in_use_ == poll::KEY_SHARED ? shared_id_ : key_in_use_ == poll::KEY_DEVICE ? dev_id_ : poll_id_;
+    return key_in_use_ == mesh_poll::KEY_SHARED ? shared_id_ : key_in_use_ == mesh_poll::KEY_DEVICE ? dev_id_ : poll_id_;
   }
   void initControl();
   void resetCorescope();
@@ -458,15 +458,15 @@ private:
   void takeControl(uint32_t now);
   void noSession(uint8_t outcome, uint32_t now);
   void sharedRenewalFailed(uint32_t now);
-  void applyControl(const poll::ControlResult& res, uint32_t now);
+  void applyControl(const mesh_poll::ControlResult& res, uint32_t now);
   void discardUnasked();
   void fileControl(uint32_t now, bool registering, bool want_shared);
   void copyUrl(char* out, size_t cap);
-  bool buildRegistration(poll::ControlRequest& req, uint32_t now);
-  bool signReading(char* scratch, uint8_t format, const poll::Reading& r, uint32_t now,
-                   uint8_t sig[poll::kReadingSigSize]);
-  bool signClaim(char* scratch, const poll::ClaimOptions& opts, const poll::ClaimNode* nodes, uint8_t count,
-                 uint32_t now, uint8_t sig[poll::kClaimSigSize]);
+  bool buildRegistration(mesh_poll::ControlRequest& req, uint32_t now);
+  bool signReading(char* scratch, uint8_t format, const mesh_poll::Reading& r, uint32_t now,
+                   uint8_t sig[mesh_poll::kReadingSigSize]);
+  bool signClaim(char* scratch, const mesh_poll::ClaimOptions& opts, const mesh_poll::ClaimNode* nodes, uint8_t count,
+                 uint32_t now, uint8_t sig[mesh_poll::kClaimSigSize]);
   void maybeFileControl(uint32_t now);
   void takeClaim(uint32_t now);
   void maybeClaim(uint32_t now);
@@ -474,10 +474,10 @@ private:
   bool claimBroker(char* host, uint32_t* gen);
   uint8_t readingFormat() const;
   char* jsonBuffer();
-  poll::ClaimOptions claimOptions() const;
+  mesh_poll::ClaimOptions claimOptions() const;
   bool ensureReadingStore();
-  void fillReading(const mesh::Packet* pkt, const poll::Reply& r, const poll::StatusReading* st,
-                   const poll::TelemetryReading* tl);
+  void fillReading(const mesh::Packet* pkt, const mesh_poll::Reply& r, const mesh_poll::StatusReading* st,
+                   const mesh_poll::TelemetryReading* tl);
   void dropReadings(const char* why);
   void takeReading();
   void maybePublishReading(uint32_t now);
@@ -498,13 +498,13 @@ private:
   void syncRequests();
   void dropRequests();
   void enforceRequests(uint32_t now);
-  void takeRequests(const poll::ControlResult& res, uint32_t now);
+  void takeRequests(const mesh_poll::ControlResult& res, uint32_t now);
   bool requestReady(uint8_t idx) const;
   void clearSlot(uint8_t idx);
   void spreadTargets();
   void scheduleTick(uint32_t now);
-  poll::CycleInput cycleInputFor(uint8_t idx, bool test, uint32_t now) const;
-  void noteSkip(uint8_t idx, const poll::Decision& d, uint32_t now);
+  mesh_poll::CycleInput cycleInputFor(uint8_t idx, bool test, uint32_t now) const;
+  void noteSkip(uint8_t idx, const mesh_poll::Decision& d, uint32_t now);
   void fmtControl(char* out, size_t cap, uint32_t now) const;
   bool policyCovers(uint8_t idx) const { return (policy_covered_ >> idx) & 1U; }
 };

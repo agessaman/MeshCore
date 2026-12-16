@@ -8,11 +8,9 @@
 
 #include "PollWipe.h"
 
-namespace poll {
+namespace mesh_poll {
 
 namespace detail {
-
-using mesh_poll::detail::wipe;
 
 static inline uint32_t rotr32(uint32_t x, uint32_t n) {
   return (x >> n) | (x << (32 - n));
@@ -455,4 +453,4 @@ inline bool sealPwEnvelope(const uint8_t secret[32], const uint8_t observer_pub[
   return true;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll
