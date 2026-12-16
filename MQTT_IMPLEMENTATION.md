@@ -1,7 +1,8 @@
 # MQTT Observer Firmware
 
-Observer firmware turns a MeshCore repeater or room server into an uplink that publishes
-the packets it hears to up to six MQTT brokers.
+Observer firmware turns a MeshCore repeater, room server or companion radio into an uplink
+that publishes the packets it hears to up to six MQTT brokers. For the companion build see
+[Companion Observer](#companion-observer).
 
 ## Quick Start Guide
 
@@ -138,6 +139,60 @@ RAK3112, Heltec Tracker v1.1/v2). Those builds cap the table at 20 entries and s
 7.4 KB of static DRAM (9.6 KB on room servers) plus up to 13 KB per publish, from the same
 heap TLS uses. Classic ESP32 builds leave it off.
 
+## Companion Observer
+
+The companion observer firmware is a companion radio and an MQTT observer in one image:
+the MeshCore app connects over WiFi (TCP port 5000) while heard packets go to the
+configured brokers. Builds: `heltec_v4_companion_observer_mqtt`,
+`heltec_v4_expansionkit_companion_observer_mqtt`, `Heltec_v3_companion_observer_mqtt`,
+`Xiao_S3_WIO_companion_observer_mqtt` and `Waveshare_S3_LR1121_companion_observer_mqtt`.
+Status messages carry `"role": "companion"`.
+
+**Configuring.** Observer commands (`set mqtt1.preset ...`, `set wifi.ssid ...`,
+`set wifi.pwd ...`, `set mqtt.iata ...`, `get mqtt.status`, ...) work from the USB
+serial console (115200 baud), from the app's CLI, and from remote admin by contacts
+allowed CLI access. WiFi credentials live in `/mqtt.json`; reboot after changing them.
+On first boot a WiFi SSID saved by the plain companion firmware is copied into
+`/mqtt.json` if it has none.
+
+**Switching between companion and repeater observer.** Both firmwares read the same
+`/mqtt.json` and identity, so after reflashing either way the node keeps its brokers,
+slots, IATA, WiFi, timezone and public key, and reconnects without setup. Node name
+and radio settings also carry over. Each firmware keeps its other settings in
+`/prefs.json` and drops keys it does not know when it saves (upstream behavior). After
+the companion has saved its settings, a repeater flashed back comes up with its
+role-specific settings at build defaults, **including the admin password
+(`password`)**, guest password, owner info, advert intervals and flood limits. Set the
+admin password again before relying on remote admin.
+
+Packet forwarding is one setting both firmwares share (`repeat.disable` in
+`/prefs.json`), with opposite defaults:
+
+- A companion flashed over a forwarding repeater starts with client repeat **on**. Turn
+  it off in the app's radio settings if the node should only observe.
+- A repeater flashed over a companion that saved its settings starts with forwarding
+  **off** unless client repeat was on. Run `set repeat on` after flashing back.
+
+Settings are only rewritten when something is changed, so a round trip with no changes
+on the companion side keeps every repeater setting.
+
+**OTA updates.** `ota check`, `ota update` and `ota branch prod|beta` work as on the
+repeater observer and only ever install companion observer builds. The update stops
+MQTT, flashes and reboots, so the app connection drops for about 30 seconds. The
+selected channel is saved in `/prefs.json` under the same key the repeater uses, so it
+carries over when reflashing between the two. The poll channel is not offered.
+
+**Not on the companion observer yet:** neighbors publication, SNMP, the
+web configuration portal, fault alerts and MQTT self-heal (`mqtt.selfheal` is refused;
+a value saved by the repeater stays in `/mqtt.json`).
+
+**Heltec V3 (no PSRAM):** two active broker slots, like the repeater observer, with
+150 contacts and a 32-message offline queue so the contact table, WiFi and TLS fit in
+internal RAM (about 50 KB free with both slots up and the app connected). PSRAM boards
+(V4, Xiao S3 WIO, Waveshare S3 LR1121) keep the normal companion limits (350 contacts)
+and five active slots (repeaters on PSRAM boards allow six), with the companion's
+contact table in PSRAM.
+
 ## CLI Commands
 
 Commands work over serial and over a remote admin login unless marked *serial only*.
@@ -160,9 +215,31 @@ Commands work over serial and over a remote admin login unless marked *serial on
 | `get/set mqttN.filter <all\|none\|list>` | Packet types sent to this slot |
 | `get/set mqttN.neighbors auto\|on\|off` | Neighbor snapshots for this slot; `auto` follows `mqtt.neighbors` (neighbors builds) |
 | `get mqttN.diag` | Last connection error and timing for the slot |
+| `mqttN recover` | Request one reconnect for this broker |
 
 Server and port apply only to `custom` slots. The username and password apply to
 `custom` and to presets that take per-device credentials (`inwmesh`, `mesh-chaun14`).
+
+#### Recover one broker
+
+If a single broker appears stuck, run `get mqtt1.diag`, then `mqtt1 recover`.
+Use the slot number of the affected broker. The immediate reply
+`> mqtt1: reconnect requested` confirms queuing. Check `get mqtt1.diag` again
+for `ok` and, with status enabled, a fresh `ack`. A normal disconnect can
+increment `dc`. A successful connection clears the last connection error.
+
+The slot may miss packets while reconnecting. Other slots keep their sessions.
+The command leaves Wi-Fi, Ethernet, saved preferences and forwarding alone.
+It can request one early retry during backoff or an open circuit breaker.
+JWT brokers get a freshly signed token. The usual spacing between TLS
+handshakes still applies.
+
+Repeated requests return `already queued` or `rate limited`. Allow 60 seconds
+between recovery attempts on the same slot. A slot that is starting, being
+reconfigured or waiting for a valid clock can report `not ready`. Check the
+bridge, link and slot configuration before retrying. A quarantined client
+cannot safely restart in place. A link change, shutdown or configuration
+change cancels outstanding work.
 
 #### Packet filters
 
@@ -506,6 +583,13 @@ period.
 | `memory` | Heap, internal RAM, largest free block, PSRAM |
 | `tls.bundletest <host[:port]>` | Test a TLS handshake against the built-in certificate bundle |
 
+When space permits, `get mqttN.diag` appends `ack:42s` for the age of the last
+confirmed QoS 1 status publish on this connection and `ato:3` for the number of
+sampled status publishes without an acknowledgment within 60 seconds since boot.
+A disconnect or disabling status clears the pending sample and age. Zero timeout
+counts are omitted. This is passive monitoring only. It sends no additional
+traffic and never forces a reconnect.
+
 ## MQTT Topics
 
 | Topic | Contents |
@@ -550,6 +634,7 @@ All timestamps are UTC with an explicit `+00:00` offset.
   "radio": "radio_info",
   "client_version": "meshcore/{firmware_version}",
   "repeat": "on|off",
+  "role": "repeater|room_server|companion",
   "stats": {
     "battery_mv": 4100,
     "uptime_secs": 3600,
@@ -567,7 +652,7 @@ All timestamps are UTC with an explicit `+00:00` offset.
 ```
 
 `stats` and its fields are omitted when no value is available. Packet counts are totals
-since boot.
+since boot. `role` names the firmware hosting the observer; older firmware omits it.
 
 After a panic, every status message for the rest of that boot also carries the record
 `get crash` prints, read from the flash core dump:

@@ -34,7 +34,9 @@ static_assert(kMQTTPollReadingJsonMax >= poll::kReadingJsonMax, "the reading box
 #endif
 
 #ifdef ESP_PLATFORM
+#ifndef NETWORK_ETHERNET_ONLY
 #include <esp_wifi.h>
+#endif
 #include <esp_tls_errors.h>  // not esp_tls.h: its sys/poll.h clashes with namespace poll
 #include <esp_random.h>
 #include <esp_heap_caps.h>
@@ -47,10 +49,10 @@ static_assert(kMQTTPollReadingJsonMax >= poll::kReadingJsonMax, "the reading box
 #endif
 
 // Effective MQTT origin: empty mqtt_origin follows node_name; otherwise mqtt_origin override (quotes stripped).
-static void applyEffectiveOrigin(const NodePrefs* np, const MQTTPrefs* obs, char* dest, size_t dest_size) {
-  if (!np || !obs || !dest || dest_size == 0) return;
+static void applyEffectiveOrigin(const char* node_name, const MQTTPrefs* obs, char* dest, size_t dest_size) {
+  if (!node_name || !obs || !dest || dest_size == 0) return;
   if (obs->mqtt_origin[0] == '\0') {
-    strncpy(dest, np->node_name, dest_size - 1);
+    strncpy(dest, node_name, dest_size - 1);
   } else {
     strncpy(dest, obs->mqtt_origin, dest_size - 1);
   }
@@ -107,17 +109,17 @@ const char* MQTTBridge::effectiveNtpPrimary(const MQTTPrefs* obs) {
 }
 
 void MQTTBridge::refreshOriginFromPrefs() {
-  if (!_prefs) return;
-  applyEffectiveOrigin(_prefs, _obs, _origin, sizeof(_origin));
+  if (!_host) return;
+  applyEffectiveOrigin(_host->getObserverNodeName(), _obs, _origin, sizeof(_origin));
 }
 
-void MQTTBridge::getEffectiveMqttOrigin(const NodePrefs* np, const MQTTPrefs* obs, char* buf, size_t buf_size) {
+void MQTTBridge::getEffectiveMqttOrigin(const char* node_name, const MQTTPrefs* obs, char* buf, size_t buf_size) {
   if (!buf || buf_size == 0) return;
-  if (!np || !obs) {
+  if (!node_name || !obs) {
     buf[0] = '\0';
     return;
   }
-  applyEffectiveOrigin(np, obs, buf, buf_size);
+  applyEffectiveOrigin(node_name, obs, buf, buf_size);
 }
 
 static bool isNetworkConfigValid(const MQTTPrefs* obs) {
@@ -518,14 +520,33 @@ bool MQTTBridge::getSlotStatusSnapshot(int slot_index, SlotStatusSnapshot* out) 
   return true;
 }
 
+bool MQTTBridge::getSlotCounts(int* connected, int* enabled) {
+  if (s_mqtt_bridge_instance == nullptr || !s_mqtt_bridge_instance->_initialized) return false;
+  const MQTTBridge* b = s_mqtt_bridge_instance;
+  int up = 0, on = 0;
+  for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
+    if (!b->_slots[i].enabled) continue;
+    on++;
+    if (b->_slots[i].connected) up++;
+  }
+  if (connected) *connected = up;
+  if (enabled) *enabled = on;
+  return true;
+}
+
+#ifndef MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM
+#define MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM 2
+#endif
+
 int MQTTBridge::getMaxActiveSlots() {
-  // Each WSS/TLS connection needs ~40KB for mbedTLS buffers. Without PSRAM even
-  // 3 concurrent connections would exhaust internal heap, so cap at 2; with
-  // PSRAM cap at 5 (6 configurable but 5 active max).
+  // Reserve internal TLS heap for polling on PSRAM boards.
+#ifndef MQTT_PSRAM_MAX_ACTIVE_SLOTS
+#define MQTT_PSRAM_MAX_ACTIVE_SLOTS 5
+#endif
 #if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
-  return psramFound() ? 5 : 2;
+  return psramFound() ? MQTT_PSRAM_MAX_ACTIVE_SLOTS : MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM;
 #else
-  return 2;
+  return MQTT_MAX_ACTIVE_SLOTS_NO_PSRAM;
 #endif
 }
 
@@ -570,6 +591,7 @@ const char* MQTTBridge::getSlotPresetName(int slot_index) const {
 // being compiled against: a framework bump that renumbers a reason or an
 // esp-tls error fails here instead of silently mislabelling it in the field.
 #ifdef ESP_PLATFORM
+#ifndef NETWORK_ETHERNET_ONLY
 static_assert(MQTTErrorLabels::kWifiNoApFound == WIFI_REASON_NO_AP_FOUND, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiAuthFail == WIFI_REASON_AUTH_FAIL, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiAssocFail == WIFI_REASON_ASSOC_FAIL, "wifi reason drift");
@@ -589,6 +611,7 @@ static_assert(MQTTErrorLabels::kWifiCipherSuiteRejected == WIFI_REASON_CIPHER_SU
 static_assert(MQTTErrorLabels::kWifiMissingAcks == WIFI_REASON_MISSING_ACKS, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiTimeout == WIFI_REASON_TIMEOUT, "wifi reason drift");
 static_assert(MQTTErrorLabels::kWifiInvalidPmkid == WIFI_REASON_INVALID_PMKID, "wifi reason drift");
+#endif
 
 static_assert(MQTTErrorLabels::kTlsCannotResolveHostname == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME, "esp-tls error drift");
 static_assert(MQTTErrorLabels::kTlsCannotCreateSocket == ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET, "esp-tls error drift");
@@ -611,6 +634,19 @@ const char* MQTTBridge::wifiReasonStr(uint8_t reason) {
 
 const char* MQTTBridge::tlsErrorStr(int32_t err) {
   return MQTTErrorLabels::tlsError(err);
+}
+
+// Called on the same CLI path as the slot diagnostics. Do not inspect a
+// client here: the bridge task can be replacing it on the other core.
+void MQTTBridge::requestSlotRecovery(int index, char* reply, size_t size) {
+  MQTTBridge* b = s_mqtt_bridge_instance;
+  if (!b || !b->isRunning() || b->_stop_requested.load()) {
+    snprintf(reply, size, "> mqtt%d: bridge not running", index + 1);
+    return;
+  }
+  const auto state = index >= 0 && index < RUNTIME_MQTT_SLOTS
+      ? b->_recovery[index].request() : MQTTSlotRecovery::State::Inactive;
+  snprintf(reply, size, "> mqtt%d: %s", index + 1, mqttRecoveryReply(state));
 }
 
 void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) {
@@ -658,7 +694,7 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
   // replyAppendf clamps pos on every call, so the chained appends below can't
   // walk past the reply buffer even if the accumulated text exceeds it (A1).
   // A non-default filter is the one healthy-looking reason for a slot to stop
-  // publishing, so it has to appear — but appended last. replyAppendf clamps at
+  // publishing, so it takes priority over optional ACK data. replyAppendf clamps at
   // the 160-byte reply, and an error tail (TLS + mbedTLS + errno + age) can
   // already reach ~117 chars, so putting the filter first would push the
   // operator's diagnostic detail off the end of a failing slot's line.
@@ -732,7 +768,7 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
     replyAppendf(buf, bufsize, &pos, ", cf:%lu", (unsigned long)cf);
   }
 
-  // Appended last so it never displaces connection diagnostics. replyAppendf
+  // Append after connection diagnostics. replyAppendf
   // clamps rather than overflows, but a clipped type list is worse than no
   // list: "…,13,14," parses as a real, different allowlist, and this is the
   // one line an operator reads to find out why a slot is quiet. So the exact
@@ -749,8 +785,12 @@ void MQTTBridge::formatSlotDiagReply(char* buf, size_t bufsize, int slot_index) 
       replyAppendf(buf, bufsize, &pos, ", filter:%u/16", (unsigned)allowed);
     }
     // Neither fits: the slot is reporting so much error detail that the filter
-    // is the least useful field on the line. Omit it rather than mislead.
+    // would not fit. Omit it rather than mislead.
   }
+  portENTER_CRITICAL(&b->_ack_mux);
+  const MQTTStatusAck ack = b->_acks[slot_index];
+  portEXIT_CRITICAL(&b->_ack_mux);
+  ack.append(buf, bufsize, millis(), b->_obs && b->_obs->mqtt_status_enabled);
 }
 
 // Bounded cooperative-stop timeout for end() (see MQTTLifecycle::Coordinator).
@@ -787,9 +827,10 @@ static inline uint32_t mqttStopTimeoutForSlots(int slots) {
 // ---------------------------------------------------------------------------
 // Constructor
 // ---------------------------------------------------------------------------
-MQTTBridge::MQTTBridge(NodePrefs *prefs, MQTTPrefs *obs, mesh::PacketManager *mgr, mesh::RTCClock *rtc, mesh::LocalIdentity *identity)
-    : BridgeBase(prefs, mgr, rtc),
+MQTTBridge::MQTTBridge(MQTTBridgeHost *host, MQTTPrefs *obs, mesh::PacketManager *mgr, mesh::RTCClock *rtc, mesh::LocalIdentity *identity)
+    : BridgeBase(nullptr, mgr, rtc),
       _obs(obs),
+      _host(host),
       _network(&activeNetworkLink()),
       _queue_count(0),
       _last_status_publish(0), _last_status_retry(0), _status_interval(300000),
@@ -1811,6 +1852,14 @@ void MQTTBridge::mqttTaskLoop() {
       probeNtpReachability();
     }
 
+    portENTER_CRITICAL(&_ack_mux);
+    const uint32_t ack_now = millis();
+    for (auto& ack : _acks) {
+      if (_obs->mqtt_status_enabled) ack.tick(ack_now);
+      else ack.resetSession();
+    }
+    portEXIT_CRITICAL(&_ack_mux);
+
     // Publish status updates (handle millis() overflow correctly).
     // Read the toggle live from prefs (like mqtt.packets/rx/tx below) so a
     // CLI/web `set mqtt.status` change applies without a bridge restart.
@@ -1977,6 +2026,12 @@ bool MQTTBridge::ensureSlotClient(int index) {
     // per-slot flag (see mqttTaskLoop consumer / A2).
     _status_publish_pending[index] = true;
   });
+  slot.client->onPublish([this, index](int id) {
+    portENTER_CRITICAL(&_ack_mux);
+    _acks[index].acknowledged(id, millis());
+    portEXIT_CRITICAL(&_ack_mux);
+  });
+
   slot.client->onDisconnect([this, index](bool sessionPresent) {
     noteSlotTaskStack(index);
     MQTT_DEBUG_PRINTLN("MQTT%d disconnected", index + 1);
@@ -2005,6 +2060,7 @@ bool MQTTBridge::ensureSlotClient(int index) {
     updateCachedConnectionStatus();
     // Last: a reconnect admitted while this handler runs must still see the event as owed.
     _slot_disconnect_owed[index] = false;
+    _recovery[index].disconnected();
   });
   slot.client->onError([this, index](esp_mqtt_error_codes error) {
     noteSlotTaskStack(index);
@@ -2621,7 +2677,7 @@ static constexpr unsigned long kNetworkTransitionDisconnectMs = 2000;
 // only when it returns from whatever transport call it is in, up to
 // network_timeout_ms for a TLS connect. During teardown that is contained by
 // the bridge's StopUnproven timeout; during a transition nothing contains it,
-// so paying it serially for up to five slots would freeze the sole MQTT worker
+// so paying it serially for up to six slots would freeze the sole MQTT worker
 // far past the bound this path advertises, and would block the bridge's own
 // stop handshake behind it. A routine Wi-Fi flap must not cost that.
 //
@@ -2695,6 +2751,7 @@ void MQTTBridge::stopSlotClient(int index) {
 
 void MQTTBridge::teardownSlot(int index, TeardownReason reason) {
   if (index < 0 || index >= RUNTIME_MQTT_SLOTS) return;
+  _recovery[index].cancel();
   MQTTSlot& slot = _slots[index];
 
   // Gated on the SDK lifecycle state, not on connectivity: a client resolving
@@ -2760,6 +2817,8 @@ esp_err_t MQTTBridge::reconnectSlotClient(int index) {
   }
 
   esp_err_t r;
+  // A normal retry or token renewal also satisfies a queued request.
+  _recovery[index].cancel();
   const bool was_pending = _slot_attempt_pending[index];
   const bool starting = !slot.client->isStarted();
   _slot_attempt_pending[index] = true;
@@ -2800,6 +2859,22 @@ void MQTTBridge::beginDeferredSlotSetup() {
   _last_slot_reconnect_ms = 0;
 }
 
+// One probe outside the slot's retry schedule. Keep the persistent client,
+// counters and earned backoff. Only a real CONNACK can clear a tripped breaker.
+bool MQTTBridge::recoverSlot(int index, bool jwt) {
+  MQTTSlot& slot = _slots[index];
+  if (slot.connected || _stop_requested.load() || _slot_reconfigure_pending[index] || !_network->isConnected())
+    return false;
+  if (jwt && !createSlotAuthToken(index)) {
+    MQTT_DEBUG_PRINTLN("MQTT%d recovery: token mint failed", index + 1);
+    return false;
+  }
+  if (jwt) slot.client->setCredentials(_jwt_username, slot.auth_token);
+  const esp_err_t result = reconnectSlotClient(index);
+  MQTT_DEBUG_PRINTLN("MQTT%d recovery: %s", index + 1, esp_err_to_name(result));
+  return result == ESP_OK;
+}
+
 void MQTTBridge::maintainSlotConnections() {
 #if defined(WITH_REPEATER_POLL)
   if (s_poll_tls_alive.load(std::memory_order_acquire)) return;
@@ -2818,10 +2893,10 @@ void MQTTBridge::maintainSlotConnections() {
   bool can_do_jwt = MQTTConnectionPolicy::jwtClockAvailable(
       _ntp_synced, static_cast<uint32_t>(clock_sec));
 
-  // Count connected slots to inform reconnect decisions
-  int connected_count = 0;
+  // Never take two healthy sessions down together for operator requests.
+  int recovering = -1;
   for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
-    if (_slots[i].enabled && _slots[i].connected) connected_count++;
+    if (_recovery[i].awaitingReconnect()) recovering = i;
   }
 
   // Only allow one reconnect attempt per maintenance cycle to avoid
@@ -2843,11 +2918,44 @@ void MQTTBridge::maintainSlotConnections() {
   uint8_t waiting_seen = 0;
 
   for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
-    if (!_slots[i].enabled) continue;
+    MQTTSlot& slot = _slots[i];
+    if (!slot.enabled) {
+      _recovery[i].poll(MQTTSlotRecovery::State::Inactive, false, false, now_millis);
+      continue;
+    }
+    const bool slot_jwt = (slot.preset && slot.preset->auth_type == MQTT_AUTH_JWT) ||
+                          (!slot.preset && slot.audience[0] != '\0');
+    const bool busy = !_slots_setup_done || !slot.initial_connect_done || !slot.client ||
+        _slot_attempt_pending[i] || _slot_disconnect_owed[i] || _slot_reconfigure_pending[i] ||
+        slot.link_retry_pending || slot.clock_bounce_owed || slot.bounce_waiting ||
+        (slot_jwt && !can_do_jwt) || _stop_requested.load() || !isSlotReady(i);
+    const auto available = MQTTSlotRecovery::availability(slot.enabled, can_maintain, slot.client_state, busy);
+    const bool allowed = (recovering < 0 || recovering == i) && !reconnect_attempted_this_cycle &&
+        !MQTTConnectionPolicy::yieldsToWaitingBounce(_bounce_waiting_mask, i);
+    using Action = MQTTSlotRecovery::Action;
+    const Action action = _recovery[i].poll(available, slot.connected, allowed, now_millis);
+    if (action == Action::Wait) continue;
+    if (action == Action::Disconnect) {
+      // Keep the esp-mqtt client task. The callback signals
+      // completion, so other brokers can still drain packets in the meantime.
+      if (slot.client->requestSoftDisconnect() == ESP_OK) {
+        recovering = i;
+      } else {
+        _recovery[i].cancel();
+        MQTT_DEBUG_PRINTLN("MQTT%d recovery: disconnect rejected", i + 1);
+      }
+      continue;
+    }
+    if (action == Action::Reconnect) {
+      if (recoverSlot(i, slot_jwt)) {
+        slot.last_reconnect_attempt = now_millis;
+        _last_slot_reconnect_ms = now_millis;
+        _guard_armed_by_slot = -1;
+        reconnect_attempted_this_cycle = true;
+      }
+      continue;
+    }
 
-    // JWT slots need time sync before we can manage tokens
-    bool slot_jwt = (_slots[i].preset && _slots[i].preset->auth_type == MQTT_AUTH_JWT) ||
-                    (!_slots[i].preset && _slots[i].audience[0] != '\0');
     if (slot_jwt && !can_do_jwt) {
       continue;
     }
@@ -3458,6 +3566,19 @@ bool MQTTBridge::createSlotAuthToken(int index) {
   return false;
 }
 
+// Keep the SDK return code so each status path retains its existing success
+// criteria. Never hold the diagnostic lock across an SDK call.
+int MQTTBridge::enqueueStatus(int index, const char* topic, const char* payload, int len, bool retained) {
+  portENTER_CRITICAL(&_ack_mux);
+  _acks[index].begin(millis());
+  portEXIT_CRITICAL(&_ack_mux);
+  int result = _slots[index].client->publish(topic, 1, retained, payload, len, true);
+  portENTER_CRITICAL(&_ack_mux);
+  _acks[index].finish(result, millis());
+  portEXIT_CRITICAL(&_ack_mux);
+  return result;
+}
+
 bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload, size_t payload_len, bool retained, uint8_t qos) {
   if (index < 0 || index >= RUNTIME_MQTT_SLOTS) return false;
   MQTTSlot& slot = _slots[index];
@@ -3485,8 +3606,9 @@ bool MQTTBridge::publishToSlot(int index, const char* topic, const char* payload
   // Return convention: QoS 0 sync publish returns msg_id == 0 on success (no PUBACK
   // tracking). Negative values (-1 write/failure) are the only actual failures; the queue
   // retry/drop path below handles them.
-  bool async = (qos > 0);
-  int result = slot.client->publish(topic, qos, retained, payload, (int)payload_len, async);
+  int result = qos == 1
+      ? enqueueStatus(index, topic, payload, (int)payload_len, retained)
+      : slot.client->publish(topic, qos, retained, payload, (int)payload_len, qos > 0);
   if (result < 0) {
     // QoS0 packet/raw publishes are best-effort and may be retried from the
     // bridge queue; avoid logging transient first-attempt failures here.
@@ -3652,8 +3774,11 @@ void MQTTBridge::publishStatusToSlot(int index) {
   gettimeofday(&now_tv, nullptr);
   MQTTMessageBuilder::formatIsoTimestampForMqtt(now_tv.tv_sec, now_tv.tv_usec, _timezone, timestamp, sizeof(timestamp));
 
+  float radio_freq = 0, radio_bw = 0;
+  uint8_t radio_sf = 0, radio_cr = 0;
+  _host->getObserverRadioParams(radio_freq, radio_bw, radio_sf, radio_cr);
   snprintf(radio_info, sizeof(radio_info), "%.6f,%.1f,%d,%d",
-           _prefs->freq, _prefs->bw, _prefs->sf, _prefs->cr);
+           radio_freq, radio_bw, radio_sf, radio_cr);
 
   strncpy(origin_id, _device_id, sizeof(origin_id) - 1);
   origin_id[sizeof(origin_id) - 1] = '\0';
@@ -3702,11 +3827,12 @@ void MQTTBridge::publishStatusToSlot(int index) {
     battery_mv, uptime_secs, errors, _queue_count, noise_floor,
     tx_air_secs, rx_air_secs, recv_errors, internal_heap_free,
     packets_sent, packets_received,
-    _prefs->disable_fwd ? "off" : "on",
+    _host->isObserverForwarding() ? "on" : "off",
     collectConnHealth(),
     heap_min, cachedResetReason(_board),
     crash_json, &crash_included,
-    selfHealCause(), selfHealCount()
+    selfHealCause(), selfHealCount(),
+    _host->getObserverRole()
   );
 
   if (len > 0) {
@@ -3715,7 +3841,7 @@ void MQTTBridge::publishStatusToSlot(int index) {
     // on-connect status must not force retain=true. Custom slots default to
     // non-retained here too, keeping both status paths consistent.
     bool use_retain = slot.preset ? slot.preset->allow_retain : false;
-    int result = slot.client->publish(status_topic, 1, use_retain, json_buffer, len);
+    int result = enqueueStatus(index, status_topic, json_buffer, len, use_retain);
     if (result <= 0) {
       MQTT_DEBUG_PRINTLN("MQTT%d status publish failed", index + 1);
     } else {
@@ -4018,6 +4144,9 @@ bool MQTTBridge::handleNetworkConnection(unsigned long now) {
 
   const NetworkPolicy::MQTTTransitionActions actions =
       NetworkPolicy::mqttActions(transition);
+  if (transition != NetworkTransition::None) {
+    for (auto& recovery : _recovery) recovery.cancel();
+  }
   if (actions.disconnect_started_slots) {
     for (int i = 0; i < RUNTIME_MQTT_SLOTS; i++) {
       // Before the close below, which would make every session look like it ended here.
@@ -4665,8 +4794,11 @@ bool MQTTBridge::publishStatus() {
   gettimeofday(&now_tv, nullptr);
   MQTTMessageBuilder::formatIsoTimestampForMqtt(now_tv.tv_sec, now_tv.tv_usec, _timezone, timestamp, sizeof(timestamp));
 
+  float radio_freq = 0, radio_bw = 0;
+  uint8_t radio_sf = 0, radio_cr = 0;
+  _host->getObserverRadioParams(radio_freq, radio_bw, radio_sf, radio_cr);
   snprintf(radio_info, sizeof(radio_info), "%.6f,%.1f,%d,%d",
-           _prefs->freq, _prefs->bw, _prefs->sf, _prefs->cr);
+           radio_freq, radio_bw, radio_sf, radio_cr);
 
   strncpy(origin_id, _device_id, sizeof(origin_id) - 1);
   origin_id[sizeof(origin_id) - 1] = '\0';
@@ -4715,11 +4847,12 @@ bool MQTTBridge::publishStatus() {
     battery_mv, uptime_secs, errors, _queue_count, noise_floor,
     tx_air_secs, rx_air_secs, recv_errors, internal_heap_free,
     packets_sent, packets_received,
-    _prefs->disable_fwd ? "off" : "on",
+    _host->isObserverForwarding() ? "on" : "off",
     collectConnHealth(),
     heap_min, cachedResetReason(_board),
     crash_json, &crash_included,
-    selfHealCause(), selfHealCount()
+    selfHealCause(), selfHealCount(),
+    _host->getObserverRole()
   );
 
   if (len > 0) {

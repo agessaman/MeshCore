@@ -2,6 +2,7 @@
 #include <Mesh.h>
 
 #include "MyMesh.h"
+#include <helpers/ui/OtaDisplayStatus.h>
 #include <helpers/CrashReport.h>
 
 #ifdef DISPLAY_CLASS
@@ -221,6 +222,9 @@ void loop() {
 
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
+#endif
+#if OTA_DISPLAY_FEEDBACK
+  if (OtaDisplay::busy()) return;
 #endif
   if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
 #if defined(NRF52_PLATFORM)

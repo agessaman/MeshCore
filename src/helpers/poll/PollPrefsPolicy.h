@@ -15,6 +15,27 @@
 
 namespace poll {
 
+// Shared preference helpers avoid the POSIX poll name in socket users.
+using mesh_poll::kPwBufSize;
+using mesh_poll::TargetHex;
+using mesh_poll::hexValue;
+using mesh_poll::targetIsEmpty;
+using mesh_poll::parseTargetHex;
+using mesh_poll::formatTargetHex;
+using mesh_poll::pollIntervalValid;
+using mesh_poll::pollLimitValid;
+using mesh_poll::pollStatusHoursValid;
+using mesh_poll::pollUrlHasScheme;
+using mesh_poll::pollUrlIsHttps;
+using mesh_poll::pollPasswordValid;
+using mesh_poll::normalizeTargetPassword;
+using mesh_poll::normalizePollUrl;
+using mesh_poll::pollCanEnable;
+
+namespace detail {
+using mesh_poll::detail::wipe;
+}
+
 static_assert(kMaxTargets == MQTT_POLL_MAX_TARGETS, "poll target capacity drift");
 static_assert(kPubKeySize == MQTT_POLL_PUBKEY_SIZE, "poll key size drift");
 static_assert(static_cast<int>(PWMODE_AUTO) == MQTT_POLL_PW_AUTO, "poll pw mode drift");

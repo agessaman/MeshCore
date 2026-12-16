@@ -1,6 +1,7 @@
 #include "UITask.h"
 #include <helpers/TxtDataHelpers.h>
 #include "target.h"
+#include <helpers/ui/OtaDisplayStatus.h>
 #include <time.h>
 #include <RTClib.h>
 #ifdef ENABLE_WIFI_INTERFACE
@@ -417,6 +418,9 @@ public:
           display.setTextSize(1);
           display.drawTextCentered(display.width() / 2, 32, tmp);
         #endif
+#ifdef WITH_MQTT_BRIDGE
+        int up = 0, configured = 0;
+#endif
         if (_task->hasConnection()) {
           display.setColor(UIColor::warning_txt);
           display.setTextSize(1);
@@ -424,6 +428,12 @@ public:
             display.drawTextCentered(display.width() / 2, 110, "< Connected >");
           else
             display.drawTextCentered(display.width() / 2, 43, "< Connected >");
+#ifdef WITH_MQTT_BRIDGE
+        } else if (!_node_prefs->ui_show_clock && _task->getUplinkStatus(up, configured)) {  // MQTT observer uplink
+          display.setTextSize(1);
+          snprintf(tmp, sizeof(tmp), "MQTT %d/%d up", up, configured);
+          display.drawTextCentered(display.width() / 2, 43, tmp);
+#endif
         } else if (_task->getBLEPin() != 0) { // BT pin
           display.setColor(UIColor::warning_txt);
           sprintf(tmp, "Pin:%lu", (unsigned long)_task->getBLEPin());
@@ -864,6 +874,16 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
                    BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date)
 {
   _display = display;
+#if OTA_DISPLAY_FEEDBACK
+  OtaDisplay::attach(display, []() {
+    if (!ui_task._display->isOn()) ui_task._display->turnOn(ui_task._node_prefs->ui_max_partial);
+#if defined(DISP_BACKLIGHT)
+    digitalWrite(DISP_BACKLIGHT, HIGH);
+#elif defined(EXP_PIN_BACKLIGHT)
+    expander.digitalWrite(EXP_PIN_BACKLIGHT, HIGH);
+#endif
+  });
+#endif
   _sensors = sensors;
   _interfaceManager = serial;
   the_mesh = mesh;
@@ -1072,7 +1092,7 @@ bool UITask::isButtonPressed() const {
 #endif
 }
 
-void UITask::loop() {
+void UITask::pollScreenInput() {
   char c = 0;
 #if UI_HAS_JOYSTICK
   int ev = user_btn.check();
@@ -1208,14 +1228,9 @@ void UITask::loop() {
     _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;   // extend auto-off timer
     _next_refresh = 100;  // trigger refresh
   }
+}
 
-  userLedHandler();
-
-#ifdef PIN_BUZZER
-  if (buzzer.isQuiet() != (bool)_node_prefs->buzzer_quiet) buzzer.quiet(_node_prefs->buzzer_quiet);
-  if (buzzer.isPlaying())  buzzer.loop();
-#endif
-
+void UITask::updateScreen() {
   if (curr) curr->poll();
 
   if (_display != NULL && _display->isOn()) {
@@ -1259,6 +1274,29 @@ void UITask::loop() {
       }
     }
   }
+}
+
+void UITask::loop() {
+#if OTA_DISPLAY_FEEDBACK
+  const auto overlay = OtaDisplay::service();
+  const bool show_screen = overlay != OtaDisplay::Result::Showing;
+  if (overlay == OtaDisplay::Result::Dismissed) {
+    _auto_off = millis() + _node_prefs->ui_auto_off_delay * 1000;
+    _backlight_off = millis() + _node_prefs->ui_backlight_delay * 1000;
+    _next_refresh = 0;
+  }
+#else
+  constexpr bool show_screen = true;
+#endif
+  if (show_screen) pollScreenInput();
+  userLedHandler();
+
+#ifdef PIN_BUZZER
+  if (buzzer.isQuiet() != (bool)_node_prefs->buzzer_quiet) buzzer.quiet(_node_prefs->buzzer_quiet);
+  if (buzzer.isPlaying())  buzzer.loop();
+#endif
+
+  if (show_screen) updateScreen();
 
 #ifdef PIN_VIBRATION
   vibration.loop();

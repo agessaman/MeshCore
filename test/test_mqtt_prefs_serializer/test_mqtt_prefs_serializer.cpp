@@ -891,7 +891,7 @@ TEST(MQTTPrefsSerializer, ObserverSettingsSavePreservesPollConfiguration) {
   EXPECT_EQ(1, saved.poll_requests);
   EXPECT_EQ(3, saved.poll_limit);
   char saved_target[65];
-  poll::formatTargetHex(saved.poll_targets[0], saved_target);
+  mesh_poll::formatTargetHex(saved.poll_targets[0], saved_target);
   EXPECT_EQ(target, saved_target);
   EXPECT_EQ(MQTT_POLL_PW_CUSTOM, saved.poll_pw_mode[0]);
   EXPECT_STREQ("guest-password", saved.poll_pw[0]);

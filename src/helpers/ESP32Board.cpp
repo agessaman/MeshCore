@@ -13,6 +13,7 @@ RTC_NOINIT_ATTR uint32_t _rtc_backup_magic;
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#include "ui/OtaDisplayStatus.h"
 #include <Update.h>
 
 #include <SPIFFS.h>
@@ -40,15 +41,30 @@ void otaRegisterRoutes() {
   ota_server->on("/log", HTTP_GET, [](AsyncWebServerRequest* request) {
     request->send(SPIFFS, "/packet_log", "text/plain");
   });
+#if OTA_DISPLAY_FEEDBACK
+  AsyncElegantOTA.onProgress([](AsyncElegantOtaClass::UploadEvent event, size_t bytes) {
+    using Event = AsyncElegantOtaClass::UploadEvent;
+    constexpr auto upload = OtaDisplay::Source::Upload;
+    switch (event) {
+      case Event::Start: OtaDisplay::begin(upload); break;
+      case Event::Progress: OtaDisplay::progress(upload, bytes, 0); break;
+      case Event::Complete: OtaDisplay::finish(upload); break;
+      case Event::Failed: OtaDisplay::finish(upload, OtaDisplay::Error::Upload); break;
+      case Event::Disconnected: OtaDisplay::finish(upload, OtaDisplay::Error::Disconnect); break;
+    }
+  });
+#endif
   AsyncElegantOTA.begin(ota_server);
   ota_routes_registered = true;
 }
 
 void otaReleaseTransport() {
   if (ota_server) ota_server->end();
+#ifndef NETWORK_ETHERNET_ONLY
   if (ota_raised_ap) WiFi.softAPdisconnect(true);
   // softAPdisconnect leaves the STA prepareWifiForAp() started; restore off.
   if (ota_started_radio) WiFi.mode(WIFI_OFF);
+#endif
   ota_raised_ap = false;
   ota_started_radio = false;
   ota_server_running = false;
@@ -89,6 +105,7 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
           force_ap, activeNetworkLink().isConnected())) {
     ip = activeNetworkLink().localIP();
   } else {
+#ifndef NETWORK_ETHERNET_ONLY
     // Cap first: OTA pairs sustained Wi-Fi TX with flash writes.
     ota_started_radio = activeNetworkLink().prepareWifiForAp();
     ota_raised_ap = WiFi.softAP("MeshCore-OTA", NULL);
@@ -100,6 +117,11 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
       return false;
     }
     ip = WiFi.softAPIP();
+#else
+    otaReleaseTransport();
+    strcpy(reply, "Error: OTA requires an Ethernet address");
+    return false;
+#endif
   }
 
   snprintf(ota_id_buf, sizeof(ota_id_buf), "%s (%s)", id,
@@ -162,6 +184,10 @@ void ESP32Board::maintainOTAUpdate(uint32_t now_ms) {
   uint32_t armed_ms = 0;
   if (AsyncElegantOTA.restartArmed(armed_ms, client_closed)) {
     if (NetworkPolicy::manualOtaRestartDue(now_ms, armed_ms, client_closed)) {
+#if OTA_DISPLAY_FEEDBACK
+      OtaDisplay::pump();
+      if (!OtaDisplay::restartReady(OtaDisplay::Source::Upload, armed_ms)) return;
+#endif
       Serial.println("OTA: restarting after upload reply");
       Serial.flush();
       ESP.restart();

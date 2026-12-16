@@ -1,4 +1,11 @@
 #include "SensorMesh.h"
+#include <helpers/ui/OtaDisplayStatus.h>
+
+#if OTA_DISPLAY_FEEDBACK
+static bool display_ready;
+#elif defined(DISPLAY_CLASS)
+static constexpr bool display_ready = true;
+#endif
 
 class MyMesh : public SensorMesh {
 public:
@@ -59,6 +66,9 @@ void setup() {
 
 #ifdef DISPLAY_CLASS
   if (display.begin()) {
+#if OTA_DISPLAY_FEEDBACK
+    display_ready = true;
+#endif
     display.startFrame();
     display.print("Please wait...");
     display.endFrame();
@@ -106,7 +116,7 @@ void setup() {
   the_mesh.begin(fs);
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Sensor >");
+  if (display_ready) ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Sensor >");
 #endif
 
   // send out initial zero hop Advertisement to the mesh
@@ -154,7 +164,7 @@ void loop() {
   the_mesh.loop();
   sensors.loop();
 #ifdef DISPLAY_CLASS
-  ui_task.loop();
+  if (display_ready) ui_task.loop();
 #endif
   rtc_clock.tick();
 #ifdef HAS_EXTERNAL_WATCHDOG

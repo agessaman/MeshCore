@@ -13,7 +13,7 @@ class MQTTPollPrefsSerializer : public ConfigSerializer {
   int32_t _pw[MQTT_POLL_MAX_TARGETS];
   char _url[MQTT_POLL_URL_LEN];
   char _t[MQTT_POLL_MAX_TARGETS][65];
-  char _pass[MQTT_POLL_MAX_TARGETS][poll::kPwBufSize];
+  char _pass[MQTT_POLL_MAX_TARGETS][mesh_poll::kPwBufSize];
   bool _seen_enabled = false, _seen_consent = false, _seen_url = false;
   bool _seen_slot = false, _seen_interval = false, _seen_status = false;
   bool _seen_community = false, _seen_requests = false, _seen_limit = false, _seen_gps = false;
@@ -69,21 +69,21 @@ public:
       _pw[i] = prefs->poll_pw_mode[i];
       memcpy(_pass[i], prefs->poll_pw[i], sizeof(_pass[i]));
       _pass[i][sizeof(_pass[i]) - 1] = '\0';
-      if (poll::targetIsEmpty(prefs->poll_targets[i])) {
+      if (mesh_poll::targetIsEmpty(prefs->poll_targets[i])) {
         _t[i][0] = '\0';
       } else {
-        poll::formatTargetHex(prefs->poll_targets[i], _t[i]);
+        mesh_poll::formatTargetHex(prefs->poll_targets[i], _t[i]);
       }
     }
   }
-  ~MQTTPollPrefsSerializer() { poll::detail::wipe(_pass, sizeof(_pass)); }
+  ~MQTTPollPrefsSerializer() { mesh_poll::detail::wipe(_pass, sizeof(_pass)); }
   void apply(bool* repaired) {
     if (_interval < static_cast<int32_t>(MQTT_POLL_INTERVAL_MIN) ||
         _interval > static_cast<int32_t>(MQTT_POLL_INTERVAL_MAX)) {
       _interval = MQTT_POLL_INTERVAL_DEFAULT;
       *repaired = true;
     }
-    if (!poll::pollStatusHoursValid(_status_hours)) {
+    if (!mesh_poll::pollStatusHoursValid(_status_hours)) {
       _status_hours = MQTT_POLL_STATUS_HOURS_DEFAULT;
       *repaired = true;
     }
@@ -113,12 +113,12 @@ public:
       if (_seen_gps) *repaired = true;
     }
     // A file without the key, or prefs never defaulted, take eight without a rewrite.
-    if (!poll::pollLimitValid(_limit)) {
+    if (!mesh_poll::pollLimitValid(_limit)) {
       _limit = MQTT_POLL_LIMIT_DEFAULT;
       if (_seen_limit) *repaired = true;
     }
     bool url_changed = false;
-    if (!poll::normalizePollUrl(_url, &url_changed)) {
+    if (!mesh_poll::normalizePollUrl(_url, &url_changed)) {
       *repaired = true;
     } else if (url_changed) {
       *repaired = true;
@@ -126,10 +126,10 @@ public:
     for (int i = 0; i < MQTT_POLL_MAX_TARGETS; i++) {
       uint8_t key[MQTT_POLL_PUBKEY_SIZE];
       bool folded = false;
-      const poll::TargetHex parsed = poll::parseTargetHex(_t[i], key, &folded);
+      const mesh_poll::TargetHex parsed = mesh_poll::parseTargetHex(_t[i], key, &folded);
       if (_t[i][0] == '\0') {
         memset(_prefs->poll_targets[i], 0, MQTT_POLL_PUBKEY_SIZE);
-      } else if (parsed != poll::TargetHex::Ok) {
+      } else if (parsed != mesh_poll::TargetHex::Ok) {
         memset(_prefs->poll_targets[i], 0, MQTT_POLL_PUBKEY_SIZE);
         _t[i][0] = '\0';
         _pw[i] = MQTT_POLL_PW_AUTO;
@@ -138,7 +138,7 @@ public:
       } else {
         memcpy(_prefs->poll_targets[i], key, MQTT_POLL_PUBKEY_SIZE);
         if (folded) {
-          poll::formatTargetHex(key, _t[i]);
+          mesh_poll::formatTargetHex(key, _t[i]);
           *repaired = true;
         }
       }
@@ -153,13 +153,13 @@ public:
         memset(_pass[i], 0, sizeof(_pass[i]));
         *repaired = true;
       }
-      if (poll::normalizeTargetPassword(&mode, _pass[i])) *repaired = true;
+      if (mesh_poll::normalizeTargetPassword(&mode, _pass[i])) *repaired = true;
       _pw[i] = mode;
       _prefs->poll_pw_mode[i] = mode;
       memcpy(_prefs->poll_pw[i], _pass[i], sizeof(_prefs->poll_pw[i]));
     }
     if (_enabled == 1 &&
-        !poll::pollCanEnable(_url, _slot, MQTT_PREFS_SLOT_COUNT)) {
+        !mesh_poll::pollCanEnable(_url, _slot, MQTT_PREFS_SLOT_COUNT)) {
       _enabled = 0;
       *repaired = true;
     }

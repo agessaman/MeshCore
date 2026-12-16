@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static const size_t kPwBufSize = MQTT_POLL_PW_MAX_LEN + 1;
 
@@ -172,4 +172,4 @@ static inline bool pollCanEnable(const char* url, int slot, int slot_max) {
   return pollUrlHasScheme(url);
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

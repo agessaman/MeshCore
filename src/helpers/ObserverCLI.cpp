@@ -1,18 +1,16 @@
-// CommonCLI_Observer.cpp — fork-owned observer/MQTT/WiFi/timezone/alert/SNMP CLI
-// command handling, split out of CommonCLI.cpp so the upstream-tracked file carries
-// only two small delegation hooks. These are CommonCLI member functions, so they
-// retain full access to _prefs/_callbacks/_board/savePrefs() with no re-plumbing.
-//
-// Behavior is intentionally identical to the previously-inlined branches. NOTE:
-// the entire body of each set/get handler here is compiled under WITH_MQTT_BRIDGE
-// (see the #ifdef at the top of each), so on an observer build without the bridge
-// the WiFi/timezone/alert/SNMP commands compile out too — they are not guarded
-// independently of the MQTT commands. Each handler returns true if it recognized
-// the command, false to fall through to the base get/set parser in CommonCLI.cpp.
+// ObserverCLI.cpp — observer/MQTT/WiFi/timezone/alert/SNMP CLI command handling.
+// ObserverConfig members, so any observer host (repeater, room server, companion)
+// can serve the same commands over the same /mqtt.json. Host-specific actions go
+// through ObserverCallbacks. Each handler returns true if it recognized the
+// command, false to fall through to the host's own get/set parser.
 
 #include <Arduino.h>
-#include "CommonCLI.h"
+#include "ObserverConfig.h"
+
+#ifdef WITH_MQTT_BRIDGE
+#include "CommonCLI.h"   // StrHelper and shared CLI helpers
 #include "OtaChannel.h"
+#include "ui/OtaDisplayStatus.h"
 #include "TxtDataHelpers.h"
 #include "AlertReporter.h"  // for alertReporterBannedChannelMatch[Hex]()
 #include "MQTTObserverValidation.h"  // pure input validators (host-testable)
@@ -26,7 +24,9 @@
 #include "LinkPing.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#ifndef NETWORK_ETHERNET_ONLY
 #include <esp_wifi.h>
+#endif
 #endif
 #ifdef WITH_MQTT_BRIDGE
 #include "bridges/MQTTBridge.h"
@@ -222,7 +222,7 @@ static void formatMQTTPresetListReply(char* reply, size_t reply_size, int start)
 }
 #endif
 
-bool CommonCLI::persistObserverPrefs(char* reply) {
+bool ObserverConfig::persistObserverPrefs(char* reply) {
 #ifdef WITH_MQTT_BRIDGE
   if (_callbacks->saveObserverPrefs()) return true;
   if (_observer_prefs_rollback != nullptr) {
@@ -247,7 +247,7 @@ enum class PollSetResult { NotMine, Done, Changed };
 
 static bool pollToken(const char* config, const char* literal) {
   const size_t n = strlen(literal);
-  if (memcmp(config, literal, n) != 0) return false;
+  if (strncmp(config, literal, n) != 0) return false;
   const char next = config[n];
   return next == '\0' || next == ' ' || next == '\r' || next == '\n';
 }
@@ -295,7 +295,7 @@ static bool pollParseUnsigned(const char* text, int* out) {
   return true;
 }
 
-static PollSetResult applyPollSet(MQTTPrefs* prefs, CommonCLICallbacks* cb,
+static PollSetResult applyPollSet(MQTTPrefs* prefs, ObserverCallbacks* cb,
                                   const char* config, char* reply) {
   const bool mine = pollToken(config, "poll on") || pollToken(config, "poll off") ||
                     pollToken(config, "poll.url") || pollToken(config, "poll.slot") ||
@@ -353,7 +353,7 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, CommonCLICallbacks* cb,
                (unsigned)(sizeof(prefs->poll_url) - 1));
       return PollSetResult::Done;
     }
-    char url[MQTT_POLL_URL_LEN];
+    char url[MQTT_POLL_URL_LEN] = {};
     memcpy(url, raw, n);
     url[n] = '\0';
     bool changed = false;
@@ -477,10 +477,9 @@ static PollSetResult applyPollSet(MQTTPrefs* prefs, CommonCLICallbacks* cb,
   return PollSetResult::Changed;
 }
 
-static bool applyPollGet(const MQTTPrefs* prefs, CommonCLICallbacks* cb,
+static bool applyPollGet(const MQTTPrefs* prefs, ObserverCallbacks* cb,
                          const char* config, char* reply) {
-  // Longer token first. `get poll`, `get poll.status`, and `get poll.key`
-  // belong to the poller and must stay unmatched here.
+  // Leave live status and key queries to the poller.
   const bool mine = strcmp(config, "poll.status.hours") == 0 ||
                     strcmp(config, "poll.url") == 0 || strcmp(config, "poll.slot") == 0 ||
                     strcmp(config, "poll.interval") == 0 || strcmp(config, "poll.community") == 0 ||
@@ -513,7 +512,7 @@ static bool applyPollGet(const MQTTPrefs* prefs, CommonCLICallbacks* cb,
   return true;
 }
 
-static bool pollRoomFor(CommonCLICallbacks* cb, const char* key) {
+static bool pollRoomFor(ObserverCallbacks* cb, const char* key) {
   uint8_t pub[MQTT_POLL_PUBKEY_SIZE];
   if (poll::parseTargetHex(key, pub, nullptr) != poll::TargetHex::Ok) return true;   // addTarget reports it
   return cb->repeaterPollRoomFor(pub);
@@ -546,7 +545,14 @@ static void pollKeyError(poll::TargetEdit edit, char* reply, bool full_key) {
 }
 #endif
 
-bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* config, char* reply) {
+bool ObserverConfig::persistWithRollback(const MQTTPrefs* rollback, char* reply) {
+  _observer_prefs_rollback = rollback;
+  const bool ok = persistObserverPrefs(reply);
+  _observer_prefs_rollback = nullptr;
+  return ok;
+}
+
+bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
   const bool needs_snapshot = isObserverPrefsSetCommand(config);
   ObserverPrefsRollbackScope rollback_scope(
@@ -801,7 +807,7 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
       _mqtt_prefs.wifi_power_save = ps_value;
       if (!persistObserverPrefs(reply)) return true;
       const char* ps_name = WifiPowerSavePolicy::nameFor(ps_value);
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
       if (strcmp(activeNetworkLink().mediumName(), "wifi") == 0 &&
           activeNetworkLink().isConnected()) {
         // Same mapping the link applies on every association, so this cannot
@@ -834,7 +840,7 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
       } else {
         sprintf(stored, "%u dBm", (unsigned)tx_value);
       }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
       // The radio quantizes the request per chip, so report its readback.
       const int8_t applied = activeNetworkLink().setWifiTxPower(tx_value);
       if (applied >= 0) {
@@ -1065,7 +1071,7 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
         }
       }
     } else {
-      sprintf(reply, "unknown config: %s", config);
+      snprintf(reply, 160, "unknown config: %s", config);
     }
   } else if (memcmp(config, "mqtt.analyzer.us ", 17) == 0) {
     const int slot = 0;
@@ -1291,8 +1297,7 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
     }
   } else {
 #if defined(WITH_REPEATER_POLL)
-    // What authorizes key exchange, before the command: a change voids every control session at once,
-    // before the command is acknowledged, not at the poller's next tick.
+    // Revoke control sessions before acknowledging a change to key exchange settings.
     const bool was_enabled = _mqtt_prefs.poll_enabled != 0;
     const bool was_consent = _mqtt_prefs.poll_consent != 0;
     const uint8_t was_slot = _mqtt_prefs.poll_slot;
@@ -1324,9 +1329,7 @@ bool CommonCLI::handleObserverSetCmd(uint32_t sender_timestamp, const char* conf
 }
 
 #if defined(WITH_MQTT_BRIDGE) && defined(WITH_REPEATER_POLL) && defined(POLL_TEST_CONTROL_CLI)
-// Bench only (-D POLL_TEST_CONTROL_CLI): runs one CoreScope control session
-// from the saved prefs without the poller, so the client can be checked on
-// hardware on its own. Not part of any release build.
+// Run a single control session in bench builds.
 static poll::ControlResult* s_bench_ctl = nullptr;
 static bool s_bench_ctl_have = false;
 
@@ -1347,7 +1350,7 @@ static bool benchPollControlGet(const char* config, const MQTTPrefs* prefs,
                                 const uint8_t* self_pub, char* reply) {
   const bool queue = strcmp(config, "poll.ctl") == 0;
   const bool show = strcmp(config, "poll.ctl.res") == 0;
-  if (!queue && !show) return false;
+  if ((!queue && !show) || !self_pub) return false;
   MQTTBridge* bridge = MQTTBridge::pollBenchInstance();
   if (!bridge) {
     strcpy(reply, "> bridge not running");
@@ -1417,7 +1420,7 @@ static bool benchPollControlGet(const char* config, const MQTTPrefs* prefs,
 }
 #endif
 
-bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* config, char* reply) {
+bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
   bool handled = true;
   if (memcmp(config, "snmp.community", 14) == 0) {
@@ -1433,7 +1436,7 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
 #ifdef WITH_MQTT_BRIDGE
   } else if (memcmp(config, "mqtt.origin", 11) == 0) {
     char effective_origin[32];
-    MQTTBridge::getEffectiveMqttOrigin(_prefs, &_mqtt_prefs, effective_origin, sizeof(effective_origin));
+    MQTTBridge::getEffectiveMqttOrigin(_callbacks->getObserverNodeName(), &_mqtt_prefs, effective_origin, sizeof(effective_origin));
     sprintf(reply, "> %s", effective_origin);
   } else if (memcmp(config, "mqtt.iata", 9) == 0) {
     sprintf(reply, "> %s", _mqtt_prefs.mqtt_iata);
@@ -1593,7 +1596,7 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
     } else if (memcmp(subcmd, "diag", 4) == 0) {
       MQTTBridge::formatSlotDiagReply(reply, 160, slot);
     } else {
-      sprintf(reply, "??: %s", config);
+      snprintf(reply, 160, "??: %s", config);
     }
   } else if (memcmp(config, "wifi.ssid", 9) == 0) {
     sprintf(reply, "> %s", _mqtt_prefs.wifi_ssid);
@@ -1701,7 +1704,7 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
     } else {
       sprintf(stored, "%u dBm", (unsigned)_mqtt_prefs.wifi_tx_power);
     }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(NETWORK_ETHERNET_ONLY)
     const int8_t applied = activeNetworkLink().appliedWifiTxPower();
     if (applied >= 0) {
       char applied_dbm[8];
@@ -1760,12 +1763,11 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
   } else if ((strcmp(config, "poll.ctl") == 0 || strcmp(config, "poll.ctl.res") == 0) &&
              _callbacks->repeaterPollControlPending()) {
     strcpy(reply, "> busy");   // the poller's own session owns the mailbox until it is answered
-  } else if (benchPollControlGet(config, &_mqtt_prefs, _callbacks->getSelfId().pub_key, reply)) {
+  } else if (benchPollControlGet(config, &_mqtt_prefs, _callbacks->pollObserverPublicKey(), reply)) {
     // bench only
 #endif
   } else if (applyPollGet(&_mqtt_prefs, _callbacks, config, reply)) {
-    // Longer poll.status.hours is matched inside applyPollGet, ahead of the
-    // poller's `get poll`, `get poll.status`, and `get poll.key`.
+    // The poller handles the remaining live queries.
   } else {
     handled = false;
   }
@@ -1776,9 +1778,18 @@ bool CommonCLI::handleObserverGetCmd(uint32_t sender_timestamp, const char* conf
 #endif
 }
 
-bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, char* reply) {
+bool ObserverConfig::handleCommand(uint32_t sender_timestamp, char* command, char* reply) {
 #ifdef WITH_MQTT_BRIDGE
 #ifdef ESP_PLATFORM
+  const int recovery = mqttRecoverySlot(command, MAX_MQTT_SLOTS);
+  if (recovery >= 0) {
+    if (_callbacks->isDeferredOtaUpdatePending()) {
+      strcpy(reply, "ERR: OTA update pending");
+    } else {
+      MQTTBridge::requestSlotRecovery(recovery, reply, 160);
+    }
+    return true;
+  }
   if (strncmp(command, "ping", 4) == 0 && (command[4] == '\0' || command[4] == ' ')) {
     LinkPing::start(command + 4, reply, 160, sender_timestamp == 0);
     return true;
@@ -1850,7 +1861,7 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
       if (_callbacks->isDeferredOtaUpdatePending()) {
         strcpy(reply, "ERR: OTA update pending; retry check later");
       } else {
-        _board->otaCheck(_prefs->ota_channel, _callbacks->getFirmwareVer(), reply,
+        _board->otaCheck(*_ota_channel, _callbacks->getFirmwareVer(), reply,
                          sender_timestamp == 0);
       }
     } else {
@@ -1860,7 +1871,7 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
       // returns true iff so; otherwise it leaves the explanation (up to date /
       // cable flash / error) in reply, which we send without disturbing the
       // bridge or misleading the user with a "Beginning update..." that no-ops.
-      if (_board->otaFromManifest(ota_resolve_base(_prefs->ota_channel), _callbacks->getFirmwareVer(), true, reply)) {
+      if (_board->otaFromManifest(ota_resolve_base(*_ota_channel), _callbacks->getFirmwareVer(), true, reply)) {
         // reply now holds "update available: <cur> -> <target> (N behind|new base)",
         // where <target> is "vX.Y.Z.B (hash)". Pull <target> out for a friendlier
         // start message. The "-> " ... trailing " (" framing is produced by
@@ -1881,6 +1892,9 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
         // Update is DEFERRED so this ack goes out over the mesh before the flash
         // blocks the loop and reboots (the app loop runs it shortly).
         if (_callbacks->beginDeferredOtaUpdate()) {
+#if OTA_DISPLAY_FEEDBACK
+          OtaDisplay::begin(OtaDisplay::Source::Manifest);
+#endif
           if (target[0]) {
             snprintf(reply, 160, "Updating to %s; reboots when done (~30s offline). Check 'ver' after.", target);
           } else {
@@ -1906,8 +1920,8 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
     while (*arg == ' ') arg++;
     if (*arg == 0) {
       snprintf(reply, 160, "channel: %s (build: %s), base %s",
-               ota_channel_name(_prefs->ota_channel), ota_native_channel_name(),
-               ota_resolve_base(_prefs->ota_channel));
+               ota_channel_name(*_ota_channel), ota_native_channel_name(),
+               ota_resolve_base(*_ota_channel));
     } else {
       uint8_t ch;
       if (!ota_parse_channel(arg, &ch)) {
@@ -1915,8 +1929,8 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
       } else if (ch == OTA_CH_POLL && !ota_poll_available()) {
         strcpy(reply, "ERR: poll OTA unavailable for this firmware variant");
       } else {
-        _prefs->ota_channel = ch;
-        savePrefs();
+        *_ota_channel = ch;
+        _callbacks->saveNodePrefs();
         snprintf(reply, 160, "channel set to %s, base %s; run ota update to switch",
                  ota_channel_name(ch), ota_resolve_base(ch));
       }
@@ -1966,8 +1980,7 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
     }
     return true;
   }
-  // Top-level `poll add|remove|clear|list|pw`. `poll enable` and `poll now`
-  // belong to the poller and stay unrecognized here.
+  // The poller handles runtime commands such as poll enable and poll now.
   if (handlePollObserverCommand(command, reply)) return true;
   return false;
 #else
@@ -1977,8 +1990,8 @@ bool CommonCLI::handleObserverCommand(uint32_t sender_timestamp, char* command, 
 }
 
 #ifdef WITH_MQTT_BRIDGE
-bool CommonCLI::handlePollObserverCommand(const char* command, char* reply) {
-  if (memcmp(command, "poll", 4) != 0) return false;
+bool ObserverConfig::handlePollObserverCommand(const char* command, char* reply) {
+  if (strncmp(command, "poll", 4) != 0) return false;
   if (command[4] != '\0' && command[4] != ' ') return false;
   const char* rest = command + 4;
   while (*rest == ' ') rest++;
@@ -2116,3 +2129,4 @@ bool CommonCLI::handlePollObserverCommand(const char* command, char* reply) {
   return true;
 }
 #endif
+#endif  // WITH_MQTT_BRIDGE

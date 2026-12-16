@@ -29,6 +29,7 @@ void Dispatcher::begin() {
 
   _radio->begin();
   prev_isrecv_mode = _radio->isInRecvMode();
+  loop_started = false;
 #ifdef WITH_MQTT_BRIDGE
   radio_watchdog.reset((uint32_t)_ms->getMillis());
 #endif
@@ -79,6 +80,12 @@ void Dispatcher::loop() {
     next_floor_calib_time = futureMillis(NOISE_FLOOR_CALIB_INTERVAL);
   }
   _radio->loop();
+
+  // Setup that blocks after begin() (e.g. a boot DHCP wait) is not radio time.
+  if (!loop_started) {
+    loop_started = true;
+    radio_nonrx_start = _ms->getMillis();
+  }
 
   // check for radio 'stuck' in mode other than Rx
   bool is_recv = _radio->isInRecvMode();
