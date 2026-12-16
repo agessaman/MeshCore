@@ -1,4 +1,5 @@
 #include "LGFXDisplay.h"
+#include "emoji/PrintLabel.h"
 
 // Color scheme
 ColorVal UIColor::window_bkg = 0xFFFF;
@@ -70,6 +71,12 @@ void LGFXDisplay::print(const char* str) {
   buffer.println(str);
 //  Serial.println(str);
 }
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+void LGFXDisplay::printLabel(const char* text, int cells) {
+  Emoji::printLabel(buffer, text, cells, buffer.textWidth("M"), buffer.fontHeight(), _color);
+}
+#endif
 
 void LGFXDisplay::fillRect(int x, int y, int w, int h) {
   buffer.fillRect(x, y, w, h, _color);

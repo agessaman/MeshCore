@@ -1,6 +1,7 @@
 #pragma once
 
 #include "helpers/ui/DisplayDriver.h"
+#include "helpers/ui/Emoji.h"
 #include "helpers/ui/DisplayViewport.h"
 
 #include <string>
@@ -54,6 +55,19 @@ public:
   void setTextSize(int sz) override { _size = sz > 0 ? sz : 1; }
   void setColor(ColorVal c) override { _color = c; }
   void setCursor(int x, int y) override { _cx = x; _cy = y; }
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  void printLabel(const char* text, int budget = -1) override {
+    auto fit = Emoji::truncate(text, text + strlen(text), budget);
+    std::string fitted(text, fit.end);
+    fitted.append(fit.dots, '.');
+    int cells = Emoji::measure(text, fit.end) + fit.dots;
+    int scale = physicalScale(_size);
+    int width = cells * 6 * scale;
+    ops.push_back(Op{Op::TEXT, mapX(_cx), mapY(_cy), width, 8 * scale, _color, fitted, _size,
+                     width + mapX(_cx) > panelWidth()});
+  }
+#endif
 
   void print(const char* str) override {
     if (!str || !*str) return;
