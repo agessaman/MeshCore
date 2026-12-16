@@ -102,13 +102,22 @@ jobs:
           for e in $POLL_ENVS; do
             grep -qxF "$e" <<<"$ALL" || { echo "::error::env $e not found"; exit 1; }
           done
-          ENVS=$(printf '%s\n' $POLL_ENVS)
+          ENVS=$(printf '%s\n' $POLL_ENVS | sort -u)
           echo "Discovered envs:"; echo "$ENVS"
-          MATRIX=$(echo "$ENVS" | awk -v n="$SHARDS" '
+          # ESP32-P4 envs pin pioarduino 55 (IDF 5.5), which shares the framework
+          # package dir with the other ESP32 envs; they get their own shard and cache.
+          IDF55_ENVS=$(grep -hoE '^\[env:[^]]*observer_mqtt\]' variants/ethermesh_1w/platformio.ini 2>/dev/null \
+                       | sed -E 's/^\[env:(.*)\]$/\1/' | sort -u || true)
+          IDF55_ENVS=$(comm -12 <(echo "$ENVS") <(echo "$IDF55_ENVS"))
+          ENVS=$(comm -23 <(echo "$ENVS") <(echo "$IDF55_ENVS"))
+          MATRIX=$( { echo "$ENVS" | awk -v n="$SHARDS" '
               { shard[NR % n] = shard[NR % n] " " $0 }
               END { for (i = 0; i < n; i++) { sub(/^ /, "", shard[i]);
-                    printf "{\"idx\":%d,\"envs\":\"%s\"}\n", i, shard[i] } }' \
-              | jq -cs .)
+                    printf "{\"idx\":%d,\"envs\":\"%s\",\"toolchain\":\"\"}\n", i, shard[i] } }'
+              if [ -n "$IDF55_ENVS" ]; then
+                printf '{"idx":%d,"envs":"%s","toolchain":"idf55"}\n' "$SHARDS" "$(echo $IDF55_ENVS)"
+              fi
+            } | jq -cs .)
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
       - name: Compute poll build number
@@ -139,6 +148,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Cache PlatformIO Toolchains
+        if: matrix.shard.toolchain == ''
         uses: actions/cache@v4
         with:
           path: |
@@ -147,6 +157,18 @@ jobs:
           key: pio-toolchains-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
           restore-keys: |
             pio-toolchains-${{ runner.os }}-
+
+      # No fallback to the default cache, which would restore the conflicting framework package.
+      - name: Cache PlatformIO Toolchains (IDF 5.5)
+        if: matrix.shard.toolchain == 'idf55'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: pio-idf55-toolchains-${{ runner.os }}-${{ hashFiles('variants/ethermesh_1w/platformio.ini') }}
+          restore-keys: |
+            pio-idf55-toolchains-${{ runner.os }}-
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
