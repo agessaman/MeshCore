@@ -158,6 +158,10 @@ public:
   }
   bool sample(int& x, int& y) {
     lgfx::touch_point_t pt;
+    // Bus_SPI leaves DMA armed after a push; a NOP clears it so the touch read cannot leak into the next LCD write.
+    display->startWrite();
+    display->writeCommand(0x00);
+    display->endWrite();
     if (!display->getTouchRaw(&pt)) return false;
 #ifdef TOUCH480_DEBUG
     Serial.printf("Touch raw %d %d", pt.x, pt.y);
