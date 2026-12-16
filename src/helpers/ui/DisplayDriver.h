@@ -38,6 +38,9 @@ public:
   virtual void setColor(ColorVal c) = 0;
   virtual void setCursor(int x, int y) = 0;
   virtual void print(const char* str) = 0;
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  virtual void printLabel(const char* text, int cells = -1) { print(text); }
+#endif
   virtual void printWordWrap(const char* str, int max_width) { print(str); }   // fallback to basic print() if no override
   virtual void fillRect(int x, int y, int w, int h) = 0;
   virtual void drawRect(int x, int y, int w, int h) = 0;

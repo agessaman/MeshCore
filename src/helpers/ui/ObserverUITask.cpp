@@ -123,7 +123,11 @@ void ObserverUITask::renderHome() {
   _display->setCursor(0, 0);
   _display->setTextSize(1);
   _display->setColor(UIColor::primary_txt);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  _display->printLabel(_node_prefs->node_name);
+#else
   _display->print(_node_prefs->node_name);
+#endif
 
   // freq / sf
   _display->setCursor(0, 20);
@@ -207,7 +211,11 @@ long ObserverUITask::renderCurrScreen() {
       _display->print(lan_setup ? "Login code:" : "Join WiFi:");
       _display->setColor(UIColor::warning_txt);
       _display->setCursor(6, 24);
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+      _display->printLabel(wc_ssid);
+#else
       _display->print(wc_ssid);
+#endif
 
       _display->setColor(UIColor::primary_txt);
       _display->setCursor(0, 40);

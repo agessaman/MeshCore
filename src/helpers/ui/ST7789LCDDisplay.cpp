@@ -1,4 +1,5 @@
 #include "ST7789LCDDisplay.h"
+#include "emoji/PrintLabel.h"
 
 #ifdef ST7789_PORTRAIT_PROFILE
   #include "DisplayViewport.h"
@@ -213,6 +214,18 @@ void ST7789LCDDisplay::print(const char* str) {
   display.print(str);
 #endif
 }
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+void ST7789LCDDisplay::printLabel(const char* text, int cells) {
+  int16_t x, y;
+  uint16_t w, h;
+#ifdef ST7789_PORTRAIT_PROFILE
+  display.setTextSize(_logical_text_size * ST7789_PORTRAIT_TEXT_SCALE);
+#endif
+  display.getTextBounds("M", 0, 0, &x, &y, &w, &h);
+  Emoji::printLabel(display, text, cells, w, h, _color);
+}
+#endif
 
 void ST7789LCDDisplay::fillRect(int x, int y, int w, int h) {
 #ifdef ST7789_PORTRAIT_PROFILE

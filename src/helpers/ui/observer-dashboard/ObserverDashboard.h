@@ -462,14 +462,27 @@ inline void drawHeader(DisplayDriver& d, const Layout& l, const Context& ctx) {
   RowText t{};
   t.left_color = TEXT;
   t.right_color = HEADER_SUB;
+#if !defined(UI_EMOJI_MONO) && !defined(UI_EMOJI_COLOR)
   snprintf(t.left, sizeof(t.left), "%s", ctx.node_name ? ctx.node_name : "");
+#endif
   snprintf(t.right, sizeof(t.right), "%s", ctx.role_label ? ctx.role_label : "");
+
+#if defined(UI_EMOJI_MONO) || defined(UI_EMOJI_COLOR)
+  int budget = l.max_chars;
+  if (l.header_sub_y < 0 && t.right[0]) budget -= (int)strlen(t.right) + 1;
+  if (ctx.node_name && budget > 0) {
+    d.setColor(TEXT);
+    d.setCursor(l.margin_x, l.header_text_y);
+    d.printLabel(ctx.node_name, budget);
+  }
+#endif
 
   if (l.header_sub_y < 0) {
     drawPair(d, l, l.header_text_y, t, l.max_chars);   // both fit on one line
     return;
   }
 
+#if !defined(UI_EMOJI_MONO) && !defined(UI_EMOJI_COLOR)
   // Narrow panel: the node name keeps the whole width and the role drops to a
   // second line, rather than the name being ellipsized down to a few letters.
   RowText name{};
@@ -477,6 +490,7 @@ inline void drawHeader(DisplayDriver& d, const Layout& l, const Context& ctx) {
   memcpy(name.left, t.left, sizeof(name.left));
   drawPair(d, l, l.header_text_y, name, l.max_chars);
 
+#endif
   RowText role{};
   role.left_color = t.right_color;
   memcpy(role.left, t.right, sizeof(role.left));
