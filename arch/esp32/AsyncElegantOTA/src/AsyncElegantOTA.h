@@ -41,12 +41,14 @@ class AsyncElegantOtaClass{
         AsyncWebServer *_server;
         // Upload ownership is confined to the AsyncTCP task.
         AsyncWebServerRequest *_uploadRequest = nullptr;
+        bool _uploadCommitted = false;
         static const uint32_t UPLOAD_IDLE_TIMEOUT_SECONDS = 60;
         // Written on the AsyncTCP task, read on the main loop.
         std::atomic<bool> _restartPending{false};
         std::atomic<bool> _restartClientClosed{false};
         std::atomic<uint32_t> _restartArmedMs{0};
 
+        void releaseUpload();
         void armDeferredRestart();
 
         String getID();

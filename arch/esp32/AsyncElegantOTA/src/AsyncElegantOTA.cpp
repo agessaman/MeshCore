@@ -1,4 +1,5 @@
 #include <AsyncElegantOTA.h>
+#include "OtaUploadPolicy.h"
 
 AsyncElegantOtaClass AsyncElegantOTA;
 
@@ -44,22 +45,22 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
     });
 
     _server->on("/update", HTTP_POST, [&](AsyncWebServerRequest *request) {
+        if (request->getResponse()) return;
         if(_authRequired){
             if(!request->authenticate(_username.c_str(), _password.c_str())){
                 return request->requestAuthentication();
             }
         }
-        if (_uploadRequest != request) {
-            if (_uploadRequest != nullptr || Update.isRunning() ||
-                _restartPending.load(std::memory_order_acquire)) {
-                return request->send(409, "text/plain", "OTA already running");
-            }
-            return request->send(400, "text/plain", "OTA upload not accepted");
-        }
-        _uploadRequest = nullptr;
-        // the request handler is triggered after the upload has finished... 
-        // create the response, add header, and send response
-        AsyncWebServerResponse *response = request->beginResponse((Update.hasError())?500:200, "text/plain", (Update.hasError())?"FAIL":"OK");
+        const bool owner = _uploadRequest == request;
+        const bool busy = _uploadRequest || Update.isRunning() ||
+                          _restartPending.load(std::memory_order_acquire);
+        const int status = OtaUploadPolicy::completionStatus(owner, busy, _uploadCommitted, Update.hasError());
+        if (owner) releaseUpload();
+        if (status == 409) return request->send(status, "text/plain", "OTA already running");
+        if (status == 400) return request->send(status, "text/plain", "OTA upload not accepted");
+        if (status != 200) return request->send(status, "text/plain", "FAIL");
+
+        AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "OK");
         response->addHeader("Connection", "close");
         response->addHeader("Access-Control-Allow-Origin", "*");
         armDeferredRestart();
@@ -70,7 +71,7 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
         request->send(response);
         Serial.println("OTA: reply queued, waiting to restart");
     }, [&](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
-        //Upload handler chunks in data
+        if (request->getResponse() || (_uploadRequest == request && _uploadCommitted)) return;
         if(_authRequired){
             if(!request->authenticate(_username.c_str(), _password.c_str())){
                 return request->requestAuthentication();
@@ -86,7 +87,9 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 return request->send(400, "text/plain", "MD5 parameter missing");
             }
 
-            if(!Update.setMD5(request->getParam("MD5", true)->value().c_str())) {
+            String md5 = request->getParam("MD5", true)->value();
+            md5.toLowerCase();
+            if (md5.length() != 32 || strspn(md5.c_str(), "0123456789abcdef") != 32) {
                 return request->send(400, "text/plain", "MD5 parameter invalid");
             }
 
@@ -103,36 +106,41 @@ void AsyncElegantOtaClass::begin(AsyncWebServer *server, const char* username, c
                 Update.printError(Serial);
                 return request->send(400, "text/plain", "OTA could not begin");
             }
+            // Update.begin() clears the expected digest.
+            if (!Update.setMD5(md5.c_str())) {
+                Update.abort();
+                return request->send(400, "text/plain", "MD5 parameter invalid");
+            }
             _uploadRequest = request;
             request->client()->setRxTimeout(UPLOAD_IDLE_TIMEOUT_SECONDS);
             request->onDisconnect([this, request]() {
                 if (_uploadRequest != request) return;
-                _uploadRequest = nullptr;
-                if (Update.isRunning()) {
-                    Update.abort();
-                    Serial.println("OTA: abandoned upload aborted");
-                }
+                releaseUpload();
             });
         }
 
         if (_uploadRequest != request) return;
 
-        // Write chunked data to the free sketch space
-        if(len){
-            if (Update.write(data, len) != len) {
-                return request->send(400, "text/plain", "OTA could not begin");
-            }
+        if (len && Update.write(data, len) != len) {
+            releaseUpload();
+            return request->send(400, "text/plain", "OTA write failed");
         }
-            
-        if (final) { // if the final flag is set then this is the last frame of data
-            if (!Update.end(true)) { //true to set the size to the current progress
+
+        if (final) {
+            _uploadCommitted = Update.end(true) && !Update.hasError();
+            if (!_uploadCommitted) {
                 Update.printError(Serial);
+                releaseUpload();
                 return request->send(400, "text/plain", "Could not end OTA");
             }
-        }else{
-            return;
         }
     });
+}
+
+void AsyncElegantOtaClass::releaseUpload() {
+    if (Update.isRunning()) Update.abort();
+    _uploadRequest = nullptr;
+    _uploadCommitted = false;
 }
 
 // deprecated, keeping for backward compatibility
