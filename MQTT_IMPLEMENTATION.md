@@ -451,6 +451,15 @@ default on a configured node.
 | `start webconfig` | Serve the portal on the node's LAN IP (admin password required). With no WiFi configured it raises the setup AP instead |
 | `start webconfig ap` | Force the setup AP. Run `set bridge.enabled off` first when the bridge is on WiFi |
 | `stop webconfig` | Stop the portal |
+| `get/set webconfig.autostart on\|off` | Start the LAN portal at every boot once the network is up (PSRAM boards only; default off) |
+
+**Autostart.** On boards with PSRAM, `webconfig.autostart on` makes a configured node start the LAN portal on
+its own once its network has an address, retrying every 30 s if the start fails (for
+example while `start ota` holds port 80). It never raises the setup AP. An autostarted
+portal does not pin the network route, so Ethernet/WiFi failover and WiFi stall recovery
+keep running; a manual `start webconfig` still pins it for the session. `stop webconfig`
+pauses autostart until the next reboot. The portal holds port 80 and some heap while it
+runs, so `start ota` needs `stop webconfig` first.
 
 **Setup AP.** A node with no WiFi configured starts an open AP named
 `MeshCore-Setup-XXXX` with a captive portal at `http://192.168.4.1/`. The display shows

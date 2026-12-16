@@ -129,6 +129,11 @@ static const char* wcCliUnavailable(const char* cmd) {
   // `clock sync` sets the clock from the CALLER's timestamp. Web requests carry
   // none (execCommand passes 0), so CommonCLI always rejects it as moving the
   // clock backwards. `time <epoch>` is the one that works over this transport.
+  // Stopping from inside cuts off the rest of the batch and its results.
+  if (strncmp(cmd, "stop webconfig", 14) == 0 || strncmp(cmd, "start webconfig", 15) == 0) {
+    return "the portal can't start or stop itself. Use the serial console or "
+           "remote admin, or close the page.";
+  }
   if (strncmp(cmd, "clock sync", 10) == 0) {
     return "clock sync takes its time from the caller, which a web request has "
            "no way to supply. Use `time <epoch-seconds>` instead.";
@@ -329,7 +334,17 @@ bool WebConfigServer::startSetupMode(char reply[]) {
 
   _mode = MODE_SETUP;
   _initial_setup = !mqttNetworkSetupComplete(_obs);
-  createServer();
+  if (!createServer()) {
+    _mode = MODE_OFF;
+    _dns->stop();
+    delete _dns;
+    _dns = NULL;
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    HttpPort80Lease::release(HttpPort80Lease::Owner::WebConfig);
+    strcpy(reply, "Err: failed to bind port 80");
+    return false;
+  }
   activeNetworkLink().lockSwitching();
   _network_locked = true;
   _was_setup_ap = true;
@@ -344,7 +359,7 @@ bool WebConfigServer::startSetupMode(char reply[]) {
 #endif
 }
 
-bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
+bool WebConfigServer::startLanMode(bool initial_setup, char reply[], bool pin_network) {
   if (_mode != MODE_OFF || _stopping) {
     strcpy(reply, "Err: webconfig busy");
     return false;
@@ -354,12 +369,16 @@ bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
              HttpPort80Lease::ownerName());
     return false;
   }
-  activeNetworkLink().lockSwitching();
-  _network_locked = true;
+  // An unpinned (autostarted) session leaves failover and stall recovery free;
+  // the server listens on every interface, so it follows the route.
+  if (pin_network) {
+    activeNetworkLink().lockSwitching();
+    _network_locked = true;
+  }
   // Read the address only once the route is pinned, so it names the locked link.
   const IPAddress ip = activeNetworkLink().localIP();
   if (!activeNetworkLink().isConnected() || ip == IPAddress()) {
-    activeNetworkLink().unlockSwitching();
+    if (_network_locked) activeNetworkLink().unlockSwitching();
     _network_locked = false;
     HttpPort80Lease::release(HttpPort80Lease::Owner::WebConfig);
     strcpy(reply, "Err: selected network not connected");
@@ -369,7 +388,7 @@ bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
   uint8_t session_entropy[sizeof(_session_secret) + 6];
   const size_t entropy_size = sizeof(_session_secret) + (_initial_setup ? 6 : 0);
   if (!fillRandomBytes(session_entropy, entropy_size)) {
-    activeNetworkLink().unlockSwitching();
+    if (_network_locked) activeNetworkLink().unlockSwitching();
     _network_locked = false;
     HttpPort80Lease::release(HttpPort80Lease::Owner::WebConfig);
     strcpy(reply, "Err: secure random source unavailable");
@@ -384,7 +403,16 @@ bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
   }
   memset(session_entropy, 0, sizeof(session_entropy));
   _mode = MODE_LAN;
-  createServer();
+  if (!createServer()) {
+    _mode = MODE_OFF;
+    memset(_session_secret, 0, sizeof(_session_secret));
+    _setup_code[0] = 0;
+    if (_network_locked) activeNetworkLink().unlockSwitching();
+    _network_locked = false;
+    HttpPort80Lease::release(HttpPort80Lease::Owner::WebConfig);
+    strcpy(reply, "Err: failed to bind port 80");
+    return false;
+  }
   _last_activity = millis();
 
   int pos;
@@ -403,7 +431,7 @@ bool WebConfigServer::startLanMode(bool initial_setup, char reply[]) {
   return true;
 }
 
-void WebConfigServer::createServer() {
+bool WebConfigServer::createServer() {
   if (_host == NULL) {
     _host = new AsyncWebServer(80);
     _server = _host;
@@ -427,6 +455,11 @@ void WebConfigServer::createServer() {
   }
   attachRoutes();
   _server->begin();
+  if (_server->state() == LISTEN) return true;
+  // bind/listen failed: AsyncTCP's begin() gives no other signal.
+  detachRoutes();
+  _server->end();
+  return false;
 }
 
 void WebConfigServer::requestStop() {
@@ -567,8 +600,20 @@ void WebConfigServer::tick(uint32_t now) {
     _cb->rebootNow();  // does not return
   }
 
+  // Disarm expired deadlines so a signed compare can't revive them after ~24.9 days.
+  if (_diag_until && (int32_t)(_diag_until - now) <= 0) _diag_until = 0;
+  if (_stats_wanted_until && (int32_t)(_stats_wanted_until - now) <= 0) _stats_wanted_until = 0;
+  if (_login_lock_until && (int32_t)(now - _login_lock_until) >= 0) _login_lock_until = 0;
+  if (_session_token[0]) {
+    WCLock lock(_mux);
+    // Clear rather than just reject, or the elapsed check wraps back after ~49.7 days.
+    if (_session_token[0] && (uint32_t)(now - _session_last_seen) > WEBCONFIG_SESSION_TTL_MS) {
+      memset(_session_token, 0, sizeof(_session_token));
+    }
+  }
+
 #ifndef NETWORK_ETHERNET_ONLY
-  if ((int32_t)(_diag_until - now) > 0 && (now - _diag_last) >= 1000) {
+  if (_diag_until && (int32_t)(_diag_until - now) > 0 && (now - _diag_last) >= 1000) {
     _diag_last = now;
     Serial.printf("WC: diag sta=%d heap=%u batch=%d/%d state=%d\n",
                   (int)WiFi.softAPgetStationNum(), (unsigned)ESP.getFreeHeap(),
@@ -577,7 +622,8 @@ void WebConfigServer::tick(uint32_t now) {
 #endif
 
   // Refresh the stats snapshot only while a client is actually polling.
-  if ((int32_t)(_stats_wanted_until - now) > 0 && (now - _stats_built_at) >= 2000) {
+  if (_stats_wanted_until && (int32_t)(_stats_wanted_until - now) > 0 &&
+      (now - _stats_built_at) >= 2000) {
     WCLock lock(_mux);
     _cb->buildStatsJson(_stats_json, sizeof(_stats_json));
     _stats_built_at = now;

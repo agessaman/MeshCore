@@ -797,6 +797,42 @@ TEST(MQTTPrefsSerializer, UnknownKeysInsideAKnownGroupAreDowngradeSafe) {
   EXPECT_EQ(2, prefs.wifi_power_save);
 }
 
+TEST(MQTTPrefsSerializer, WebConfigAutostartRoundTripsDefaultsOffAndRepairs) {
+  MQTTPrefs source = defaults();
+  EXPECT_EQ(0, source.webconfig_autostart);
+  source.webconfig_autostart = 1;
+
+  OutputStream output;
+  MQTTPrefsSerializer writer(&source);
+  ASSERT_TRUE(writer.saveSerial(output));
+
+  MQTTPrefs loaded = defaults();
+  InputStream input(output.text());
+  MQTTPrefsSerializer reader(&loaded);
+  ASSERT_TRUE(reader.loadSerial(input));
+  bool repaired = false;
+  ASSERT_TRUE(reader.apply(&repaired));
+  EXPECT_FALSE(repaired);
+  EXPECT_EQ(1, loaded.webconfig_autostart);
+
+  // Files from older firmware have no webconfig group and stay off.
+  MQTTPrefs old_file = defaults();
+  InputStream legacy("{version:1,radio:{watchdog_min:5}}");
+  MQTTPrefsSerializer legacy_reader(&old_file);
+  ASSERT_TRUE(legacy_reader.loadSerial(legacy));
+  ASSERT_TRUE(legacy_reader.apply(&repaired));
+  EXPECT_EQ(0, old_file.webconfig_autostart);
+
+  MQTTPrefs prefs = defaults();
+  InputStream bogus("{version:1,webconfig:{autostart:9}}");
+  MQTTPrefsSerializer bogus_reader(&prefs);
+  ASSERT_TRUE(bogus_reader.loadSerial(bogus));
+  repaired = false;
+  ASSERT_TRUE(bogus_reader.apply(&repaired));
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(0, prefs.webconfig_autostart);
+}
+
 TEST(MQTTPrefsSerializer, SlotIataRoundTripsAndDefaultsEmpty) {
   MQTTPrefs source = defaults();
   strcpy(source.mqtt_iata, "SAT");

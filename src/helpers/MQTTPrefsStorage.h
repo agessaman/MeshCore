@@ -171,6 +171,10 @@ struct MQTTPrefs {
   uint8_t  poll_requests;         // also poll targets the analyzer asks for, default 0
   char     poll_pw[8][16];        // per target custom password; all zero unless pw mode is custom
   uint8_t  poll_limit;            // most targets polled, local first, then requested; default 8, valid 1..8
+
+  // Start the LAN web panel on every boot once the network is up (webconfig.autostart).
+  // Runtime only, like display_timeout_secs; default 0.
+  uint8_t webconfig_autostart;
 };
 
 static inline bool mqttNetworkSetupComplete(const MQTTPrefs* prefs) {
