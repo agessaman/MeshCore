@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint8_t  kPubKeySize = 32;
 static const uint8_t  kMaxTargets = 8;
@@ -203,4 +203,4 @@ static inline Timing defaultTiming() {
   return t;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

@@ -426,6 +426,12 @@ public:
      */
     esp_err_t softDisconnect(unsigned long timeout_ms = 5000);
 
+    // Request transport closure without waiting on the caller's task.
+    // ESP_OK only means accepted. Wait for onDisconnect before reconnecting.
+    esp_err_t requestSoftDisconnect() {
+        return _client && _connected ? esp_mqtt_client_disconnect(_client) : ESP_ERR_INVALID_STATE;
+    }
+
     /**
      * @brief True once esp_mqtt_client_start() has succeeded and no stop has run.
      *

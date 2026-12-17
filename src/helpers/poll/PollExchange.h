@@ -26,7 +26,7 @@
 
 #include "PollTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint8_t  kForgetLoginAfter = 3;     // log in again only on every 3rd miss in a row
 static const uint32_t kRouteRefreshS = kDay;     // re-teach a route this old before a bare request
@@ -460,4 +460,4 @@ class PollExchange {
   bool     held_data_;
 };
 
-}  // namespace poll
+}  // namespace mesh_poll

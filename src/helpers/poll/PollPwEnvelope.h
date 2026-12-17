@@ -8,7 +8,7 @@
 
 #include "PollWipe.h"
 
-namespace poll {
+namespace mesh_poll {
 
 namespace detail {
 
@@ -453,4 +453,4 @@ inline bool sealPwEnvelope(const uint8_t secret[32], const uint8_t observer_pub[
   return true;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

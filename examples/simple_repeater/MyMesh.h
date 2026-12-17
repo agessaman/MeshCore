@@ -94,6 +94,9 @@ struct NeighbourInfo {
 #define PACKET_LOG_FILE  "/packet_log"
 
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks
+#ifdef WITH_MQTT_BRIDGE
+  , public MQTTBridgeHost
+#endif
 #ifdef WITH_WEBCONFIG
     , public WebConfigServer::Callbacks
 #endif
@@ -396,6 +399,16 @@ public:
 
   mesh::LocalIdentity& getSelfId() override { return self_id; }
 
+#ifdef WITH_MQTT_BRIDGE
+  // MQTTBridgeHost
+  const char* getObserverNodeName() const override { return _prefs.node_name; }
+  void getObserverRadioParams(float& freq, float& bw, uint8_t& sf, uint8_t& cr) const override {
+    freq = _prefs.freq; bw = _prefs.bw; sf = _prefs.sf; cr = _prefs.cr;
+  }
+  bool isObserverForwarding() const override { return !_prefs.disable_fwd; }
+  const char* getObserverRole() const override { return "repeater"; }
+#endif
+
   void saveIdentity(const mesh::LocalIdentity& new_id) override;
   void clearStats() override;
 
@@ -408,7 +421,7 @@ public:
   void restartBridgeSlot(int slot) override { _bridge_ctl.restartSlot(*this, bridge, slot); }
 
   // ObserverBridgeControl hooks
-  MQTTBridge* newBridge() { return new MQTTBridge(&_prefs, _cli.getObserverPrefs(), _mgr, getRTCClock(), &self_id); }
+  MQTTBridge* newBridge() { return new MQTTBridge(this, _cli.getObserverPrefs(), _mgr, getRTCClock(), &self_id); }
   void prepareBridgeStart(MQTTBridge* b, bool restart);
   void setAlertBridge(MQTTBridge* b) { _alerter.setBridge(b); }
   bool flashFromManifest(char* reply);
@@ -559,24 +572,24 @@ public:
   const char* pollNodeName() override { return _prefs.node_name; }
   const char* pollFirmwareVersion() override { return FIRMWARE_VERSION; }
   void pollSignWithNodeKey(uint8_t* sig, const uint8_t* msg, size_t len) override { self_id.sign(sig, msg, (int)len); }
-  bool pollRequestControl(const poll::ControlRequest& req) override { return bridge && bridge->requestPollControl(req); }
+  bool pollRequestControl(const mesh_poll::ControlRequest& req) override { return bridge && bridge->requestPollControl(req); }
   uint32_t pollControlEpoch() override;
   void pollInvalidateControl() override;
-  bool pollTakeControlResult(poll::ControlResult& out) override { return bridge && bridge->takePollControlResult(out); }
+  bool pollTakeControlResult(mesh_poll::ControlResult& out) override { return bridge && bridge->takePollControlResult(out); }
   bool pollRequestClaim(const char* json, size_t len, uint8_t slot, bool automatic,
                         const char* host, uint32_t generation) override {
     return bridge && bridge->requestPublishPollClaim(json, len, slot, automatic, host, generation);
   }
   void pollDiscardPassword(const uint8_t* pub) override;
-  uint8_t pollTakeClaimResult() override { return bridge ? bridge->takePollClaimResult() : (uint8_t)poll::CLAIM_NONE; }
+  uint8_t pollTakeClaimResult() override { return bridge ? bridge->takePollClaimResult() : (uint8_t)mesh_poll::CLAIM_NONE; }
   bool pollRequestReading(const char* json, size_t len, uint8_t slot, uint8_t kind, bool automatic,
                           const char* host, uint32_t generation, uint32_t session) override {
     return bridge && bridge->requestPublishPollReading(json, len, slot, kind, automatic, host, generation, session);
   }
-  uint8_t pollTakeReadingResult() override { return bridge ? bridge->takePollReadingResult() : (uint8_t)poll::CLAIM_NONE; }
+  uint8_t pollTakeReadingResult() override { return bridge ? bridge->takePollReadingResult() : (uint8_t)mesh_poll::CLAIM_NONE; }
   bool pollCancelReading() override { return !bridge || bridge->cancelPollReading(); }
   uint32_t pollSlotSession(uint8_t slot) override { return bridge ? bridge->pollSlotSession(slot) : 0; }
-  uint8_t pollSlotForHosts(const char hosts[][poll::kPolicyHostLen], uint8_t count, char* matched_host,
+  uint8_t pollSlotForHosts(const char hosts[][mesh_poll::kPolicyHostLen], uint8_t count, char* matched_host,
                            uint32_t* matched_gen) override {
     return bridge ? bridge->findPollSlotForHosts(hosts, count, matched_host, matched_gen) : 0;
   }

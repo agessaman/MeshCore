@@ -23,7 +23,7 @@
   #define POLL_CTL_LOG(...) do {} while (0)
 #endif
 
-namespace poll {
+namespace mesh_poll {
 namespace {
 
 void* bigAlloc(size_t n) {
@@ -676,6 +676,6 @@ void runControlSession(const ControlRequest& req, ControlResult& res, const Cont
   (void)int_before; (void)blk_before; (void)low_before; (void)t0;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll
 
 #endif  // WITH_REPEATER_POLL

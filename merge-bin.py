@@ -12,6 +12,19 @@ merged_bin = os.environ.get("MERGED_BIN_PATH", "${BUILD_DIR}/${PROGNAME}-merged.
 
 
 def merge_bin_action(source, target, env):
+    if board_config.get("build.mcu") == "esp32p4":
+        # pioarduino 55 runs its own esptool executable and merges the P4
+        # bootloader at 0x2000. Keep build.sh's existing output convention.
+        from pathlib import Path
+        factory = Path(env.subst("${BUILD_DIR}/${PROGNAME}.factory.bin")).read_bytes()
+        # The platform logs merge errors without failing the build. Reject
+        # a stale factory image left behind by an earlier invocation.
+        offset = int(env.subst("$ESP32_APP_OFFSET"), 0)
+        if factory[offset:] != Path(env.subst(firmware_bin)).read_bytes():
+            raise RuntimeError("P4 factory image does not contain the current app")
+        Path(env.subst(merged_bin)).write_bytes(factory)
+        return
+
     flash_images = [
         *env.Flatten(env.get("FLASH_EXTRA_IMAGES", [])),
         "$ESP32_APP_OFFSET",

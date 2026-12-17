@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint8_t  kMaxExcluded = 16;
 static const uint8_t  kMaxNodeWindows = 8;
@@ -418,4 +418,4 @@ static inline size_t formatIsoUtc(uint32_t epoch, char* out, size_t cap) {
   return 20;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

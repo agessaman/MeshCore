@@ -11,7 +11,7 @@
 #include "PollControlTypes.h"
 #include "PollTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 // The key a target is polled with, as the claim names it.
 enum ClaimKey : uint8_t {
@@ -631,7 +631,7 @@ struct ClaimTiming {
 
 static_assert(sizeof(ClaimTiming) == 16, "last_listed fits the existing word");
 
-// key is poll::KeyChoice. Zero is KEY_NONE: no polling key, so no node is
+// key is mesh_poll::KeyChoice. Zero is KEY_NONE: no polling key, so no node is
 // named. An observer that accepts requested targets may publish an empty list.
 static inline bool claimMayList(uint8_t key, bool accepts_requests = false) {
   return key != 0 || accepts_requests;
@@ -675,4 +675,4 @@ static inline void claimFailed(ClaimTiming& t, uint32_t now) {
   t.tried_at = now;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

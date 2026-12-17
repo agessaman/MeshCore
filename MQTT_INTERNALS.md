@@ -13,18 +13,24 @@ Developer-facing notes on how the MQTT observer feature is structured in the cod
 - `src/helpers/MQTTMessageBuilder.h` - JSON message formatting utilities
 - `src/helpers/MQTTMessageBuilder.cpp` - JSON message formatting implementation
 - `src/helpers/JWTHelper.h` - JWT token generation for Ed25519-based authentication
-- `src/helpers/CommonCLI_Observer.cpp` - All observer CLI command handling (MQTT, WiFi,
-  timezone, NTP, OTA, SNMP, alerts)
+- `src/helpers/ObserverConfig.h` / `ObserverConfig.cpp` - `/mqtt.json` load, recovery and
+  atomic save, independent of any firmware's `NodePrefs`
+- `src/helpers/ObserverCLI.cpp` - All observer CLI command handling (MQTT, WiFi,
+  timezone, NTP, OTA, SNMP, alerts), as `ObserverConfig` members
+- `src/helpers/bridges/MQTTBridgeHost.h` - What the bridge reads from its host node
+  (name, radio params, forwarding, role)
 
 ### Integration seams with upstream code
 
 The observer feature is kept out of upstream-tracked files through three mechanisms:
 
-- **CLI hook methods** — upstream `CommonCLI.cpp` delegates to three `CommonCLI`
-  methods defined in the fork-owned `CommonCLI_Observer.cpp`: `handleObserverCommand()`,
-  `handleObserverSetCmd()`, and `handleObserverGetCmd()`. Each returns `true` if it
-  consumed the command, otherwise the upstream parser runs. Only these three call
-  sites touch upstream CLI code.
+- **CLI hook methods** — upstream `CommonCLI.cpp` delegates to the `ObserverConfig`
+  it owns (fork-owned `ObserverCLI.cpp`): `handleCommand()`, `handleSetCmd()`, and
+  `handleGetCmd()`. Each returns `true` if it consumed the command, otherwise the
+  upstream parser runs. Only these three call sites touch upstream CLI code.
+  `ObserverConfig` reaches the host through `ObserverCallbacks`; `CommonCLI`'s nested
+  `ObserverHost` adapter forwards those to `CommonCLICallbacks`, and a companion
+  build implements them directly.
 - **Callback virtuals** — observer behaviour needed from the application is exposed
   as default-no-op virtuals on `CommonCLICallbacks` (e.g. `restartBridgeSlot`,
   `isMqttBridgeRunning`, `syncMqttNtp`, `onAlertConfigChanged`, `sendAlertText`,
@@ -169,6 +175,34 @@ reconnection per slot.
   the slot.
 - Message retransmit timeout is 15 s — one retry inside esp-mqtt's 30 s outbox expiry,
   preserving at-least-once delivery while capping duplicates at one.
+
+### Per-slot recovery
+
+The command enters through `ObserverConfig::handleCommand`. The CLI only queues
+a request through `MQTTSlotRecovery::request()`. The bridge task publishes
+eligibility and consumes requests in `maintainSlotConnections()`. The SDK
+disconnect callback signals completion after clearing the connection state.
+The per-slot atomic state coordinates all three contexts. Cooldown timestamps
+belong exclusively to the bridge task.
+
+A live slot keeps its client and requests a transport close. The bridge can
+process packets while waiting up to five seconds for confirmation. A missing
+callback releases the slot back to normal maintenance without forcing a
+second session. A disconnected slot can skip the close. Both paths observe
+the cross-slot handshake guard, defer to waiting JWT renewals and use
+`reconnectSlotClient()`. An operator may request a single early probe of
+a tripped breaker. The normal success and stability rules still apply.
+Reusing the preset-change path would unnecessarily reapply preferences
+and clear earned backoff.
+
+**Future automatic recovery** should collect evidence separately from
+execution. Tie evidence to one session, invalidate it on new broker proof,
+and revalidate it when the handshake guard opens. A historical `ato` count
+or an old `ack` alone cannot establish a current outage. Keep automatic
+requests subject to the breaker and an independent failure budget. If an
+automatic policy is added, distinguish its requests from operator requests
+at admission and dispatch. Both can share the same transport actions.
+No automatic trigger is enabled here.
 
 ### Message building
 

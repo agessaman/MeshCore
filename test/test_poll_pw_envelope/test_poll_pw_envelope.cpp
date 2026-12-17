@@ -41,7 +41,7 @@ void expectOpenFails(const uint8_t secret[32], const uint8_t obs[32], const uint
                      const uint8_t epk[32], const uint8_t ct[16], const uint8_t tag[32], uint32_t ver) {
   char out[16];
   memset(out, 0xA5, sizeof(out));
-  EXPECT_FALSE(poll::openPwEnvelope(secret, obs, target, epk, ct, tag, ver, out));
+  EXPECT_FALSE(mesh_poll::openPwEnvelope(secret, obs, target, epk, ct, tag, ver, out));
   expectZeros(out);
 }
 
@@ -51,7 +51,7 @@ TEST(PollPwEnvelope, OpensIndependentVectors) {
   for (const Good& g : kGoods) {
     char out[16];
     memset(out, 0xA5, sizeof(out));
-    ASSERT_TRUE(poll::openPwEnvelope(g.secret, g.obs_pub, g.target, g.epk, g.ct, g.tag, g.ver, out));
+    ASSERT_TRUE(mesh_poll::openPwEnvelope(g.secret, g.obs_pub, g.target, g.epk, g.ct, g.tag, g.ver, out));
     uint8_t block[16];
     memset(block, 0, sizeof(block));
     memcpy(block, g.pw, g.pw_len);
@@ -62,7 +62,7 @@ TEST(PollPwEnvelope, OpensIndependentVectors) {
 TEST(PollPwEnvelope, SealsIndependentVectors) {
   for (const Good& g : kGoods) {
     uint8_t ct[16], tag[32];
-    ASSERT_TRUE(poll::sealPwEnvelope(g.secret, g.obs_pub, g.target, g.epk, g.ver, g.pw, g.pw_len, ct, tag));
+    ASSERT_TRUE(mesh_poll::sealPwEnvelope(g.secret, g.obs_pub, g.target, g.epk, g.ver, g.pw, g.pw_len, ct, tag));
     EXPECT_EQ(0, memcmp(ct, g.ct, sizeof(ct)));
     EXPECT_EQ(0, memcmp(tag, g.tag, sizeof(tag)));
   }
@@ -123,7 +123,7 @@ TEST(PollPwEnvelope, RejectsEmptyPassword) {
   uint8_t ct[16], tag[32];
   memset(ct, 0xFF, sizeof(ct));
   memset(tag, 0xFF, sizeof(tag));
-  EXPECT_FALSE(poll::sealPwEnvelope(kBadEmptySecret, kBadEmptyObsPub, kBadEmptyTarget, kBadEmptyEpk,
+  EXPECT_FALSE(mesh_poll::sealPwEnvelope(kBadEmptySecret, kBadEmptyObsPub, kBadEmptyTarget, kBadEmptyEpk,
                                     kBadEmptyVer, kV1Pw, 0, ct, tag));
   expectZeros(reinterpret_cast<char*>(ct));
   uint8_t zeros[32];
@@ -137,7 +137,7 @@ TEST(PollPwEnvelope, RejectsSixteenBytePassword) {
   uint8_t pw[16];
   memset(pw, 0x61, sizeof(pw));
   uint8_t ct[16], tag[32];
-  EXPECT_FALSE(poll::sealPwEnvelope(kV1Secret, kV1ObsPub, kV1Target, kV1Epk, kV1Ver, pw, sizeof(pw), ct, tag));
+  EXPECT_FALSE(mesh_poll::sealPwEnvelope(kV1Secret, kV1ObsPub, kV1Target, kV1Epk, kV1Ver, pw, sizeof(pw), ct, tag));
 }
 
 TEST(PollPwEnvelope, RejectsNonzeroAfterTerminator) {
@@ -145,7 +145,7 @@ TEST(PollPwEnvelope, RejectsNonzeroAfterTerminator) {
                   kBadTrailVer);
   const uint8_t pw[] = {'a', 0x00, 'c'};
   uint8_t ct[16], tag[32];
-  EXPECT_FALSE(poll::sealPwEnvelope(kV1Secret, kV1ObsPub, kV1Target, kV1Epk, kV1Ver, pw, sizeof(pw), ct, tag));
+  EXPECT_FALSE(mesh_poll::sealPwEnvelope(kV1Secret, kV1ObsPub, kV1Target, kV1Epk, kV1Ver, pw, sizeof(pw), ct, tag));
 }
 
 int main(int argc, char** argv) {

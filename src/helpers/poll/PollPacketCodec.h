@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 // Numeric values of PAYLOAD_TYPE_RESPONSE and PAYLOAD_TYPE_PATH in src/Packet.h.
 static const uint8_t kPayloadTypeResponse = 0x01;
@@ -246,4 +246,4 @@ static inline bool loginAnswerRepeats(uint32_t print, uint32_t last_guest, uint3
   return print != 0 && (print == last_guest || print == last_admin);
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

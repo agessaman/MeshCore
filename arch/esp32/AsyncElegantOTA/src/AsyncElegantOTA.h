@@ -6,6 +6,7 @@
 #include "Arduino.h"
 #include "stdlib_noniso.h"
 #include <atomic>
+#include "OtaUploadPolicy.h"
 
 #if defined(ESP8266)
     #include "ESP8266WiFi.h"
@@ -28,6 +29,10 @@
 class AsyncElegantOtaClass{
 
     public:
+        enum class UploadEvent { Start, Progress, Complete, Failed, Disconnected };
+        using ProgressCallback = void (*)(UploadEvent, size_t);
+        void onProgress(ProgressCallback callback) { _progress = callback; }
+
         void
             setID(const char* id),
             begin(AsyncWebServer *server, const char* username = "", const char* password = ""),
@@ -38,16 +43,23 @@ class AsyncElegantOtaClass{
         bool restartArmed(uint32_t& armed_ms, bool& client_closed) const;
 
     private:
+        ProgressCallback _progress = nullptr;
         AsyncWebServer *_server;
         // Upload ownership is confined to the AsyncTCP task.
         AsyncWebServerRequest *_uploadRequest = nullptr;
+        bool _uploadCommitted = false;
         static const uint32_t UPLOAD_IDLE_TIMEOUT_SECONDS = 60;
         // Written on the AsyncTCP task, read on the main loop.
         std::atomic<bool> _restartPending{false};
         std::atomic<bool> _restartClientClosed{false};
         std::atomic<uint32_t> _restartArmedMs{0};
 
-        void armDeferredRestart();
+        bool uploadBusy() const;
+        friend struct OtaUploadPolicy::Completion;
+        void publishFailure();
+        void publishDisconnect();
+        void releaseUpload();
+        void armDeferredRestart(bool clientClosed);
 
         String getID();
 

@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 static_assert(kMaxTargets == MQTT_POLL_MAX_TARGETS, "poll target capacity drift");
 static_assert(kPubKeySize == MQTT_POLL_PUBKEY_SIZE, "poll key size drift");
@@ -256,4 +256,4 @@ static inline bool formatTargetList(const uint8_t targets[][MQTT_POLL_PUBKEY_SIZ
   return false;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

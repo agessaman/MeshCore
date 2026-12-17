@@ -112,7 +112,7 @@ static inline bool ota_parse_channel(const char* arg, uint8_t* out) {
 #define OTA_STATE_GEN 2
 #endif
 #define OTA_CAP_ETH 0x01  // carries MQTT over Ethernet
-#if defined(NETWORK_PREFER_ETHERNET)
+#if defined(NETWORK_PREFER_ETHERNET) || defined(NETWORK_ETHERNET_ONLY)
 #define OTA_CAPS_STR "+eth"
 #else
 #define OTA_CAPS_STR ""

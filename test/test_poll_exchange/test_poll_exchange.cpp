@@ -9,7 +9,7 @@
 #include "helpers/poll/PollAdminDrill.h"
 #include "helpers/poll/PollExchange.h"
 
-using namespace poll;
+using namespace mesh_poll;
 
 namespace {
 

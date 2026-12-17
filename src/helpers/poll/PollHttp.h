@@ -11,7 +11,7 @@
 
 #include "PollControlTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint8_t kHttpHostMax = 90;
 static const uint8_t kHttpPrefixMax = 90;
@@ -386,4 +386,4 @@ static inline size_t formatHttpRequestHeader(char* out, size_t cap, const char* 
   return (size_t)n;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

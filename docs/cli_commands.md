@@ -1466,6 +1466,19 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
+#### Recover one MQTT broker (Observer only)
+
+Use `mqtt1 recover` to request one reconnect for slot 1. Substitute the affected
+slot number. The standard CLI access rules apply, including remote admin on a
+repeater or room server and authorized CLI contacts on a companion.
+
+`> mqtt1: reconnect requested` means the MQTT task accepted the request.
+Use `get mqtt1.diag` to check the result. The bridge leaves other brokers
+connected and limits manual recovery to one attempt per slot per minute.
+See [Recover one broker](../MQTT_IMPLEMENTATION.md#recover-one-broker).
+
+---
+
 #### View or change the MQTT reconnect probe interval (MQTT observer only)
 **Usage:**
 - `get mqtt.breaker.interval`

@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-namespace poll {
+namespace mesh_poll {
 
 // One analyzer target. envelope is the newest copy; pw is the decrypted password.
 struct RequestedTarget {
@@ -211,7 +211,7 @@ static inline bool removeRequestedKey(RequestTable& table, const uint8_t* pub, R
 }
 
 // The held target a new local target displaces: the last on standby, else the last held.
-// roles is indexed like the table (poll::Role).
+// roles is indexed like the table (mesh_poll::Role).
 static inline int requestToEvict(const RequestTable& table, const uint8_t* roles) {
   const uint8_t n = table.count > kMaxTargets ? kMaxTargets : table.count;
   if (n == 0) return -1;
@@ -281,4 +281,4 @@ static inline void reconcile(RequestTable& table, const RequestOffer& offer, uin
   }
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

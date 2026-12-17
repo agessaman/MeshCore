@@ -12,11 +12,11 @@
 
 #include <stdint.h>
 
-namespace poll {
+namespace mesh_poll {
 
 struct CycleInput {
   bool     test;                  // `poll now`: no cap, role, startup hold or freshness
-  uint8_t  gate;                  // poll::Gate
+  uint8_t  gate;                  // mesh_poll::Gate
   bool     excluded;              // on the policy's exclusion list
   uint8_t  role;                  // mapRole(...)
   uint8_t  rank;                  // standby rank
@@ -69,4 +69,4 @@ static inline Decision decideCycle(TargetState& t, const CycleInput& in, uint32_
   return d;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

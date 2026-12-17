@@ -10,14 +10,14 @@ namespace {
 
 constexpr uint32_t kTs = 1700000000;
 
-uint8_t g_observer[poll::kPubKeySize];
-uint8_t g_poll[poll::kPubKeySize];
+uint8_t g_observer[mesh_poll::kPubKeySize];
+uint8_t g_poll[mesh_poll::kPubKeySize];
 uint8_t g_prv[32];
 uint8_t g_prv64[64];
 uint8_t g_sig[64];
 
 void initKeys() {
-  for (uint8_t i = 0; i < poll::kPubKeySize; i++) {
+  for (uint8_t i = 0; i < mesh_poll::kPubKeySize; i++) {
     g_observer[i] = i;
     g_poll[i] = 0xa5;
   }
@@ -30,36 +30,36 @@ void initKeys() {
 
 void expectMessage(const std::string& expected) {
   std::vector<char> roomy(expected.size() + 16, 'X');
-  size_t len = poll::buildRegistrationMessage(roomy.data(), roomy.size(), g_observer, g_poll, kTs);
+  size_t len = mesh_poll::buildRegistrationMessage(roomy.data(), roomy.size(), g_observer, g_poll, kTs);
   ASSERT_EQ(expected.size(), len);
   EXPECT_EQ(expected, std::string(roomy.data(), len));
 
   std::vector<char> exact(expected.size() + 1 + 8, 'X');
-  len = poll::buildRegistrationMessage(exact.data(), expected.size() + 1, g_observer, g_poll, kTs);
+  len = mesh_poll::buildRegistrationMessage(exact.data(), expected.size() + 1, g_observer, g_poll, kTs);
   ASSERT_EQ(expected.size(), len);
   for (size_t i = expected.size() + 1; i < exact.size(); i++) EXPECT_EQ('X', exact[i]);
 
   std::vector<char> tight(expected.size() + 8, 'X');
-  len = poll::buildRegistrationMessage(tight.data(), expected.size(), g_observer, g_poll, kTs);
+  len = mesh_poll::buildRegistrationMessage(tight.data(), expected.size(), g_observer, g_poll, kTs);
   EXPECT_EQ(0u, len);
   for (size_t i = expected.size(); i < tight.size(); i++) EXPECT_EQ('X', tight[i]);
 }
 
 void expectBody(const std::string& expected, const uint8_t* prv, size_t prv_len) {
   std::vector<char> roomy(expected.size() + 16, 'X');
-  size_t len = poll::buildRegistrationBody(roomy.data(), roomy.size(), g_observer, g_poll, prv,
+  size_t len = mesh_poll::buildRegistrationBody(roomy.data(), roomy.size(), g_observer, g_poll, prv,
                                            prv_len, kTs, g_sig);
   ASSERT_EQ(expected.size(), len);
   EXPECT_EQ(expected, std::string(roomy.data(), len));
 
   std::vector<char> exact(expected.size() + 1 + 8, 'X');
-  len = poll::buildRegistrationBody(exact.data(), expected.size() + 1, g_observer, g_poll, prv,
+  len = mesh_poll::buildRegistrationBody(exact.data(), expected.size() + 1, g_observer, g_poll, prv,
                                     prv_len, kTs, g_sig);
   ASSERT_EQ(expected.size(), len);
   for (size_t i = expected.size() + 1; i < exact.size(); i++) EXPECT_EQ('X', exact[i]);
 
   std::vector<char> tight(expected.size() + 8, 'X');
-  len = poll::buildRegistrationBody(tight.data(), expected.size(), g_observer, g_poll, prv,
+  len = mesh_poll::buildRegistrationBody(tight.data(), expected.size(), g_observer, g_poll, prv,
                                     prv_len, kTs, g_sig);
   EXPECT_EQ(0u, len);
   for (size_t i = expected.size(); i < tight.size(); i++) EXPECT_EQ('X', tight[i]);
@@ -107,7 +107,7 @@ TEST(PollRegistration, NeverUploadsTheRepeatersOwnKey) {
   initKeys();
   char buf[1024];
   memset(buf, 'X', sizeof(buf));
-  EXPECT_EQ(0u, poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_observer, g_prv,
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_observer, g_prv,
                                             sizeof(g_prv), kTs, g_sig));
   EXPECT_EQ('X', buf[0]);
 }
@@ -115,139 +115,139 @@ TEST(PollRegistration, NeverUploadsTheRepeatersOwnKey) {
 TEST(PollRegistration, RefusesMissingPieces) {
   initKeys();
   char buf[1024];
-  EXPECT_EQ(0u, poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_poll, nullptr, 32,
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_poll, nullptr, 32,
                                             kTs, g_sig));
-  EXPECT_EQ(0u, poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_poll, g_prv, 0, kTs,
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_poll, g_prv, 0, kTs,
                                             g_sig));
-  EXPECT_EQ(0u, poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_poll, g_prv, 32, kTs,
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationBody(buf, sizeof(buf), g_observer, g_poll, g_prv, 32, kTs,
                                             nullptr));
-  EXPECT_EQ(0u, poll::buildRegistrationBody(nullptr, sizeof(buf), g_observer, g_poll, g_prv, 32,
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationBody(nullptr, sizeof(buf), g_observer, g_poll, g_prv, 32,
                                             kTs, g_sig));
-  EXPECT_EQ(0u, poll::buildRegistrationBody(buf, 0, g_observer, g_poll, g_prv, 32, kTs, g_sig));
-  EXPECT_EQ(0u, poll::buildRegistrationMessage(buf, sizeof(buf), nullptr, g_poll, kTs));
-  EXPECT_EQ(0u, poll::buildRegistrationMessage(buf, sizeof(buf), g_observer, nullptr, kTs));
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationBody(buf, 0, g_observer, g_poll, g_prv, 32, kTs, g_sig));
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationMessage(buf, sizeof(buf), nullptr, g_poll, kTs));
+  EXPECT_EQ(0u, mesh_poll::buildRegistrationMessage(buf, sizeof(buf), g_observer, nullptr, kTs));
 }
 
 TEST(PollRegistration, RetriesEverySixHoursAfterSuccess) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  EXPECT_TRUE(poll::registrationDue(s, base));
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base));
 
-  poll::registrationResult(s, 200, true, base);
+  mesh_poll::registrationResult(s, 200, true, base);
   EXPECT_TRUE(s.ok);
   EXPECT_FALSE(s.unsupported);
   EXPECT_EQ(base, s.ok_at);
   EXPECT_EQ(base, s.tried_at);
   EXPECT_EQ(200, s.last_status);
-  EXPECT_FALSE(poll::registrationDue(s, base + 21599));
-  EXPECT_TRUE(poll::registrationDue(s, base + 21600));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 21599));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 21600));
 }
 
 TEST(PollRegistration, RetriesEverySixHoursAfter404) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  poll::registrationResult(s, 404, false, base);
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  mesh_poll::registrationResult(s, 404, false, base);
   EXPECT_FALSE(s.ok);
   EXPECT_TRUE(s.unsupported);
   EXPECT_EQ(0u, s.ok_at);
-  EXPECT_FALSE(poll::registrationDue(s, base + 21599));
-  EXPECT_TRUE(poll::registrationDue(s, base + 21600));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 21599));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 21600));
 }
 
 TEST(PollRegistration, RetriesFailedAttemptAfterFiveMinutes) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  poll::registrationResult(s, 0, false, base);
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  mesh_poll::registrationResult(s, 0, false, base);
   EXPECT_FALSE(s.ok);
   EXPECT_FALSE(s.unsupported);
   EXPECT_EQ(0, s.last_status);
-  EXPECT_FALSE(poll::registrationDue(s, base + 299));
-  EXPECT_TRUE(poll::registrationDue(s, base + 300));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 299));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 300));
 
-  poll::registrationResult(s, 500, false, base + 300);
+  mesh_poll::registrationResult(s, 500, false, base + 300);
   EXPECT_EQ(500, s.last_status);
-  EXPECT_FALSE(poll::registrationDue(s, base + 599));
-  EXPECT_TRUE(poll::registrationDue(s, base + 600));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 599));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 600));
 }
 
 TEST(PollRegistration, AFailedRefreshKeepsTheEarlierAnswer) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  poll::registrationResult(s, 200, true, base);
-  poll::registrationResult(s, 503, false, base + 100);
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  mesh_poll::registrationResult(s, 200, true, base);
+  mesh_poll::registrationResult(s, 503, false, base + 100);
   EXPECT_TRUE(s.ok);
   EXPECT_EQ(base, s.ok_at);
   EXPECT_EQ(base + 100, s.tried_at);
-  EXPECT_FALSE(poll::registrationDue(s, base + 21699));
-  EXPECT_TRUE(poll::registrationDue(s, base + 21700));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 21699));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 21700));
 }
 
 TEST(PollRegistration, A200WithoutOkIsAFailure) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  poll::registrationResult(s, 200, false, base);
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  mesh_poll::registrationResult(s, 200, false, base);
   EXPECT_FALSE(s.ok);
   EXPECT_FALSE(s.unsupported);
   EXPECT_EQ(0u, s.ok_at);
-  EXPECT_FALSE(poll::registrationDue(s, base + 299));
-  EXPECT_TRUE(poll::registrationDue(s, base + 300));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 299));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 300));
 }
 
 TEST(PollRegistration, UnsupportedOutlivesLaterFailures) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  poll::registrationResult(s, 404, false, base);
-  poll::registrationResult(s, 0, false, base + 21600);
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  mesh_poll::registrationResult(s, 404, false, base);
+  mesh_poll::registrationResult(s, 0, false, base + 21600);
   EXPECT_TRUE(s.unsupported);
-  EXPECT_FALSE(poll::registrationDue(s, base + 43199));
-  EXPECT_TRUE(poll::registrationDue(s, base + 43200));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base + 43199));
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base + 43200));
 }
 
 TEST(PollRegistration, OwnKeyLastsTwentyFourHours) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  poll::registrationResult(s, 200, true, base);
-  EXPECT_EQ(poll::KEY_OWN, poll::chooseKey(s, true, base));
-  EXPECT_EQ(poll::KEY_OWN, poll::chooseKey(s, false, base + 86399));
-  EXPECT_EQ(poll::KEY_SHARED, poll::chooseKey(s, true, base + 86400));
-  EXPECT_EQ(poll::KEY_NONE, poll::chooseKey(s, false, base + 86400));
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  mesh_poll::registrationResult(s, 200, true, base);
+  EXPECT_EQ(mesh_poll::KEY_OWN, mesh_poll::chooseKey(s, true, base));
+  EXPECT_EQ(mesh_poll::KEY_OWN, mesh_poll::chooseKey(s, false, base + 86399));
+  EXPECT_EQ(mesh_poll::KEY_SHARED, mesh_poll::chooseKey(s, true, base + 86400));
+  EXPECT_EQ(mesh_poll::KEY_NONE, mesh_poll::chooseKey(s, false, base + 86400));
 }
 
 TEST(PollRegistration, ClaimListsNodesOnlyWithAKey) {
-  EXPECT_FALSE(poll::claimMayList(poll::KEY_NONE));
-  EXPECT_TRUE(poll::claimMayList(poll::KEY_OWN));
-  EXPECT_TRUE(poll::claimMayList(poll::KEY_SHARED));
+  EXPECT_FALSE(mesh_poll::claimMayList(mesh_poll::KEY_NONE));
+  EXPECT_TRUE(mesh_poll::claimMayList(mesh_poll::KEY_OWN));
+  EXPECT_TRUE(mesh_poll::claimMayList(mesh_poll::KEY_SHARED));
 }
 
 TEST(PollRegistration, NoOwnKeyFallsBackToShared) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, 0, 0};
-  EXPECT_EQ(poll::KEY_SHARED, poll::chooseKey(s, true, base));
-  EXPECT_EQ(poll::KEY_NONE, poll::chooseKey(s, false, base));
+  mesh_poll::RegistrationState s{false, false, 0, 0, 0};
+  EXPECT_EQ(mesh_poll::KEY_SHARED, mesh_poll::chooseKey(s, true, base));
+  EXPECT_EQ(mesh_poll::KEY_NONE, mesh_poll::chooseKey(s, false, base));
 
-  poll::registrationResult(s, 404, false, base);
-  EXPECT_EQ(poll::KEY_SHARED, poll::chooseKey(s, true, base));
-  EXPECT_EQ(poll::KEY_NONE, poll::chooseKey(s, false, base));
+  mesh_poll::registrationResult(s, 404, false, base);
+  EXPECT_EQ(mesh_poll::KEY_SHARED, mesh_poll::chooseKey(s, true, base));
+  EXPECT_EQ(mesh_poll::KEY_NONE, mesh_poll::chooseKey(s, false, base));
 }
 
 TEST(PollRegistration, NeverTriedIsDueEvenWithStaleFlags) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{true, false, base - 100000, 0, 200};
-  EXPECT_TRUE(poll::registrationDue(s, base));
+  mesh_poll::RegistrationState s{true, false, base - 100000, 0, 200};
+  EXPECT_TRUE(mesh_poll::registrationDue(s, base));
 }
 
 TEST(PollRegistration, FutureStampIsNotDue) {
   const uint32_t base = kTs;
-  poll::RegistrationState s{false, false, 0, base + 100, 0};
-  EXPECT_FALSE(poll::registrationDue(s, base));
+  mesh_poll::RegistrationState s{false, false, 0, base + 100, 0};
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base));
   s.ok = true;
   s.ok_at = base + 100;
-  EXPECT_FALSE(poll::registrationDue(s, base));
-  EXPECT_EQ(poll::KEY_OWN, poll::chooseKey(s, true, base));
+  EXPECT_FALSE(mesh_poll::registrationDue(s, base));
+  EXPECT_EQ(mesh_poll::KEY_OWN, mesh_poll::chooseKey(s, true, base));
 }
 
 TEST(PollRegistration, ModeFollowsTheLatestPolicyAnswer) {
-  using namespace poll;
+  using namespace mesh_poll;
   EXPECT_EQ(MODE_JSON, modeAfterPolicy(MODE_UNKNOWN, true, 200, READING_JSON));
   EXPECT_EQ(MODE_TELEMETRY, modeAfterPolicy(MODE_ENCRYPTED, true, 200, READING_TELEMETRY));
   EXPECT_EQ(MODE_ENCRYPTED, modeAfterPolicy(MODE_JSON, true, 200, READING_ENCRYPTED));  // field dropped
@@ -265,7 +265,7 @@ TEST(PollRegistration, ModeFollowsTheLatestPolicyAnswer) {
 }
 
 TEST(PollRegistration, KeysAreExchangedOnlyOnTheEncryptedPath) {
-  using namespace poll;
+  using namespace mesh_poll;
   EXPECT_FALSE(keyExchangeAllowed(MODE_UNKNOWN));
   EXPECT_TRUE(keyExchangeAllowed(MODE_ENCRYPTED));
   EXPECT_FALSE(keyExchangeAllowed(MODE_JSON));
@@ -278,7 +278,7 @@ TEST(PollRegistration, KeysAreExchangedOnlyOnTheEncryptedPath) {
 }
 
 TEST(PollRegistration, OwnKeyInJsonModeNeedsNoRegistrationOrConsent) {
-  using namespace poll;
+  using namespace mesh_poll;
   const RegistrationState none{false, false, 0, 0, 0};
   EXPECT_EQ(KEY_DEVICE, chooseKeyForMode(MODE_JSON, true, true, none, false, kTs));
   EXPECT_EQ(KEY_DEVICE, chooseKeyForMode(MODE_TELEMETRY, true, true, none, true, kTs));
@@ -297,7 +297,7 @@ TEST(PollRegistration, OwnKeyInJsonModeNeedsNoRegistrationOrConsent) {
 }
 
 TEST(PollRegistration, NoKeyBeforeTheModeIsKnown) {
-  using namespace poll;
+  using namespace mesh_poll;
   const RegistrationState ok{true, false, kTs, kTs, 200};
   EXPECT_EQ(KEY_NONE, chooseKeyForMode(MODE_UNKNOWN, true, true, ok, true, kTs));
   // The encrypted path is exactly chooseKey.
@@ -311,7 +311,7 @@ TEST(PollRegistration, NoKeyBeforeTheModeIsKnown) {
 }
 
 TEST(PollRegistration, LeavingJsonModeVoidsTheRegistration) {
-  using namespace poll;
+  using namespace mesh_poll;
   EXPECT_TRUE(registrationVoided(MODE_JSON, MODE_ENCRYPTED));
   EXPECT_TRUE(registrationVoided(MODE_TELEMETRY, MODE_ENCRYPTED));
   EXPECT_FALSE(registrationVoided(MODE_JSON, MODE_TELEMETRY));
@@ -321,7 +321,7 @@ TEST(PollRegistration, LeavingJsonModeVoidsTheRegistration) {
 }
 
 TEST(PollRegistration, LocalModeNeedsPollingOnABlankUrlAndASlot) {
-  using namespace poll;
+  using namespace mesh_poll;
   EXPECT_TRUE(localModeActive(true, false, 2));
   EXPECT_FALSE(localModeActive(false, false, 2));
   EXPECT_FALSE(localModeActive(true, true, 2));

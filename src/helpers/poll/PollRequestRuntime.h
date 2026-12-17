@@ -5,7 +5,7 @@
 #include "PollClaims.h"
 #include "PollPacketCodec.h"
 
-namespace poll {
+namespace mesh_poll {
 
 // Reserve local seats before asking the analyzer again.
 static inline void reserveLocalRequests(RequestTable& table, const uint8_t (*local)[kPubKeySize],
@@ -81,4 +81,4 @@ static inline void openRequestedEnvelope(RequestedTarget& target, uint8_t secret
   detail::wipe(pw, sizeof(pw));
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

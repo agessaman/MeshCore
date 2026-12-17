@@ -8,7 +8,7 @@
 #include "PollDecisions.h"
 #include "PollPolicy.h"
 
-namespace poll {
+namespace mesh_poll {
 
 static const uint8_t  kControlUrlMax = 96;     // the size of the poll.url setting
 static const uint16_t kRegBodyMax = 560;       // registration JSON with a 64-byte private key
@@ -108,4 +108,4 @@ static inline bool publishAttemptFailed(uint8_t result) {
   return result != CLAIM_PENDING && result != CLAIM_SENDING && result != CLAIM_PUBLISHED;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

@@ -891,7 +891,7 @@ TEST(MQTTPrefsSerializer, ObserverSettingsSavePreservesPollConfiguration) {
   EXPECT_EQ(1, saved.poll_requests);
   EXPECT_EQ(3, saved.poll_limit);
   char saved_target[65];
-  poll::formatTargetHex(saved.poll_targets[0], saved_target);
+  mesh_poll::formatTargetHex(saved.poll_targets[0], saved_target);
   EXPECT_EQ(target, saved_target);
   EXPECT_EQ(MQTT_POLL_PW_CUSTOM, saved.poll_pw_mode[0]);
   EXPECT_STREQ("guest-password", saved.poll_pw[0]);
@@ -920,11 +920,11 @@ TEST(MQTTPrefsSerializer, PollRoundTripsAPopulatedObject) {
   source.poll_interval_min = 90;
   source.poll_status_hours = 12;
   source.poll_community = 0;
-  ASSERT_EQ(poll::TargetHex::Ok,
-            poll::parseTargetHex(kPollKey, source.poll_targets[0], nullptr));
+  ASSERT_EQ(mesh_poll::TargetHex::Ok,
+            mesh_poll::parseTargetHex(kPollKey, source.poll_targets[0], nullptr));
   source.poll_pw_mode[0] = MQTT_POLL_PW_HELLO;
-  ASSERT_EQ(poll::TargetHex::Ok,
-            poll::parseTargetHex(kPollKey2, source.poll_targets[1], nullptr));
+  ASSERT_EQ(mesh_poll::TargetHex::Ok,
+            mesh_poll::parseTargetHex(kPollKey2, source.poll_targets[1], nullptr));
   source.poll_pw_mode[1] = MQTT_POLL_PW_AUTO;
 
   OutputStream output;
@@ -952,7 +952,7 @@ TEST(MQTTPrefsSerializer, PollRoundTripsAPopulatedObject) {
   EXPECT_EQ(0, memcmp(source.poll_targets[1], loaded.poll_targets[1], 32));
   EXPECT_EQ(MQTT_POLL_PW_HELLO, loaded.poll_pw_mode[0]);
   EXPECT_EQ(MQTT_POLL_PW_AUTO, loaded.poll_pw_mode[1]);
-  EXPECT_TRUE(poll::targetIsEmpty(loaded.poll_targets[2]));
+  EXPECT_TRUE(mesh_poll::targetIsEmpty(loaded.poll_targets[2]));
 }
 
 TEST(MQTTPrefsSerializer, PollObjectMissingKeepsDefaultsWithoutRepair) {
@@ -966,7 +966,7 @@ TEST(MQTTPrefsSerializer, PollObjectMissingKeepsDefaultsWithoutRepair) {
   EXPECT_EQ(MQTT_POLL_INTERVAL_DEFAULT, prefs.poll_interval_min);
   EXPECT_EQ(MQTT_POLL_STATUS_HOURS_DEFAULT, prefs.poll_status_hours);
   EXPECT_EQ(MQTT_POLL_COMMUNITY_DEFAULT, prefs.poll_community);
-  EXPECT_TRUE(poll::targetIsEmpty(prefs.poll_targets[0]));
+  EXPECT_TRUE(mesh_poll::targetIsEmpty(prefs.poll_targets[0]));
   EXPECT_EQ(0, prefs.poll_pw_mode[0]);
 }
 
@@ -1011,9 +1011,9 @@ TEST(MQTTPrefsSerializer, PollRepairsEachOutOfRangeRule) {
   repaired = false;
   prefs = loadPoll(bad_target.c_str(), &repaired);
   EXPECT_TRUE(repaired);
-  EXPECT_TRUE(poll::targetIsEmpty(prefs.poll_targets[0]));
+  EXPECT_TRUE(mesh_poll::targetIsEmpty(prefs.poll_targets[0]));
   EXPECT_EQ(0, prefs.poll_pw_mode[0]);
-  EXPECT_TRUE(poll::targetIsEmpty(prefs.poll_targets[1]));
+  EXPECT_TRUE(mesh_poll::targetIsEmpty(prefs.poll_targets[1]));
 
   const std::string upper(64, 'A');
   const std::string upper_json = "{version:1,poll:{t1:\"" + upper + "\",pw1:1}}";
@@ -1021,7 +1021,7 @@ TEST(MQTTPrefsSerializer, PollRepairsEachOutOfRangeRule) {
   prefs = loadPoll(upper_json.c_str(), &repaired);
   EXPECT_TRUE(repaired);
   uint8_t expect[32];
-  ASSERT_EQ(poll::TargetHex::Ok, poll::parseTargetHex(std::string(64, 'a').c_str(), expect, nullptr));
+  ASSERT_EQ(mesh_poll::TargetHex::Ok, mesh_poll::parseTargetHex(std::string(64, 'a').c_str(), expect, nullptr));
   EXPECT_EQ(0, memcmp(expect, prefs.poll_targets[0], 32));
   EXPECT_EQ(MQTT_POLL_PW_BLANK, prefs.poll_pw_mode[0]);
 
@@ -1083,12 +1083,12 @@ TEST(MQTTPrefsSerializer, PollKeysFitTheSerializerLimit) {
 TEST(MQTTPrefsSerializer, PollRequestsAndCustomPasswordRoundTrip) {
   MQTTPrefs source = defaults();
   source.poll_requests = 1;
-  ASSERT_EQ(poll::TargetHex::Ok,
-            poll::parseTargetHex(kPollKey, source.poll_targets[0], nullptr));
+  ASSERT_EQ(mesh_poll::TargetHex::Ok,
+            mesh_poll::parseTargetHex(kPollKey, source.poll_targets[0], nullptr));
   source.poll_pw_mode[0] = MQTT_POLL_PW_CUSTOM;
   strcpy(source.poll_pw[0], "a\"b\\c/~!");
-  ASSERT_EQ(poll::TargetHex::Ok,
-            poll::parseTargetHex(kPollKey2, source.poll_targets[1], nullptr));
+  ASSERT_EQ(mesh_poll::TargetHex::Ok,
+            mesh_poll::parseTargetHex(kPollKey2, source.poll_targets[1], nullptr));
   source.poll_pw_mode[1] = MQTT_POLL_PW_CUSTOM;
   strcpy(source.poll_pw[1], "fifteen-chars-x");
 

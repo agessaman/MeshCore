@@ -14,7 +14,7 @@
 
 #include "PollControlTypes.h"
 
-namespace poll {
+namespace mesh_poll {
 
 // Deep enough for every shape CoreScope sends, shallow enough to bound junk.
 static const uint8_t kControlJsonNesting = 6;
@@ -544,4 +544,4 @@ static inline bool parseSharedKeyReply(const char* body, size_t len, uint8_t pub
   return true;
 }
 
-}  // namespace poll
+}  // namespace mesh_poll

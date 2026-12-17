@@ -2,6 +2,7 @@
 
 #include "ObserverUITask.h"
 #include "target.h"
+#include <helpers/ui/OtaDisplayStatus.h>
 #include <Arduino.h>
 
 #ifdef DISPLAY_REDRAW_ON_CHANGE
@@ -88,6 +89,9 @@ void ObserverUITask::wakeDisplay() {
 }
 
 void ObserverUITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
+#if OTA_DISPLAY_FEEDBACK
+  OtaDisplay::attach(_display);
+#endif
   _prevBtnState = HIGH;
   _timeout_seen = displayTimeoutMillis();
   _auto_off = millis() + displayTimeoutMillis();
@@ -281,6 +285,14 @@ void ObserverUITask::onButtonClick() {
 }
 
 void ObserverUITask::loop() {
+#if OTA_DISPLAY_FEEDBACK
+  const auto overlay = OtaDisplay::service();
+  if (overlay == OtaDisplay::Result::Showing) return;
+  if (overlay == OtaDisplay::Result::Dismissed) {
+    extendAutoOff();
+    invalidateFrame();
+  }
+#endif
 #if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
   int ev = user_btn.check();
   if (ev == BUTTON_EVENT_CLICK) {
