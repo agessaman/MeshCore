@@ -126,14 +126,13 @@ static const char* wcCliUnavailable(const char* cmd) {
     return "start ota needs port 80, which this portal is using. "
            "Run it from the serial console, or use `ota update`.";
   }
+  // The portal is already running; `stop webconfig` is checked per position in handleCli.
+  if (strncmp(cmd, "start webconfig", 15) == 0) {
+    return "this portal is already running.";
+  }
   // `clock sync` sets the clock from the CALLER's timestamp. Web requests carry
   // none (execCommand passes 0), so CommonCLI always rejects it as moving the
   // clock backwards. `time <epoch>` is the one that works over this transport.
-  // Stopping from inside cuts off the rest of the batch and its results.
-  if (strncmp(cmd, "stop webconfig", 14) == 0 || strncmp(cmd, "start webconfig", 15) == 0) {
-    return "the portal can't start or stop itself. Use the serial console or "
-           "remote admin, or close the page.";
-  }
   if (strncmp(cmd, "clock sync", 10) == 0) {
     return "clock sync takes its time from the caller, which a web request has "
            "no way to supply. Use `time <epoch-seconds>` instead.";
@@ -606,8 +605,10 @@ void WebConfigServer::tick(uint32_t now) {
   if (_login_lock_until && (int32_t)(now - _login_lock_until) >= 0) _login_lock_until = 0;
   if (_session_token[0]) {
     WCLock lock(_mux);
+    // Fresh time under the lock: checkAuth() may have stamped last_seen after `now` was taken.
+    const uint32_t t = millis();
     // Clear rather than just reject, or the elapsed check wraps back after ~49.7 days.
-    if (_session_token[0] && (uint32_t)(now - _session_last_seen) > WEBCONFIG_SESSION_TTL_MS) {
+    if (_session_token[0] && (uint32_t)(t - _session_last_seen) > WEBCONFIG_SESSION_TTL_MS) {
       memset(_session_token, 0, sizeof(_session_token));
     }
   }
@@ -1524,6 +1525,14 @@ void WebConfigServer::handleCliPost(AsyncWebServerRequest* req) {
   if (count == 0) {
     req->send(400, "application/json", "{\"error\":\"no commands\"}");
     return;
+  }
+  // Stopping the portal ends the batch, so it may only be the last command.
+  for (int i = 0; i + 1 < count; i++) {
+    if (strcmp(_batch[i].cmd, "stop webconfig") == 0) {
+      req->send(400, "application/json",
+                "{\"error\":\"stop webconfig must be the last command\"}");
+      return;
+    }
   }
 
   // The same invariant handleConfigPost enforces, and for the same reason: the

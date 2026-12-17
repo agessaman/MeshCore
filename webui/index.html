@@ -1548,9 +1548,8 @@ var CLI_VERBS=[
   ["ota branch","Show the OTA release channel"],
   ["ota branch ","Set the OTA release channel {prod|beta|poll|default}"],
   // `start ota` is absent: it binds port 80, which this portal is already using.
-  ["start webconfig","Start this portal on the LAN"],
-  ["start webconfig ap","Start this portal on its own setup AP"],
-  ["stop webconfig","Stop this portal"],
+  // `start webconfig` is absent: this portal is already running.
+  ["stop webconfig","Stop this portal (must be the last command)"],
   ["reboot","Restart the node"],
   ["clkreboot","Restart the node, preserving the clock"],
   ["poweroff","Power the node off"],
