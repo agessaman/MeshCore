@@ -1375,7 +1375,7 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 - `advert`: uplink only this node's own advert packets (self-originated advertisements only — forwarded adverts from other nodes are filtered out)
 - `off`: disable TX packet uplinking
 
-**Default:** `advert`
+**Default:** `advert` on repeaters and room servers; `on` on companion observers, which originate their own traffic
 
 > **Note:** `mqtt.rx` and `mqtt.tx` take effect immediately — no restart required. Both can be enabled simultaneously.
 

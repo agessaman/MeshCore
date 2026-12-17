@@ -12,7 +12,12 @@ class SHA256 {
   uint8_t _state[32];
   size_t _len;
 public:
-  SHA256() : _len(0) { memset(_state, 0, sizeof(_state)); }
+  SHA256() { reset(); }
+
+  void reset() {
+    memset(_state, 0, sizeof(_state));
+    _len = 0;
+  }
 
   void update(const void* data, size_t len) {
     const uint8_t* bytes = static_cast<const uint8_t*>(data);

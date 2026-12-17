@@ -312,6 +312,18 @@ TEST(MQTTPrefsSerializer, RepairsSemanticRanges) {
   EXPECT_EQ(60, prefs.alert_min_interval_min);
 }
 
+TEST(MQTTPrefsSerializer, RepairsTxModeToCallerDefault) {
+  MQTTPrefs prefs = defaults();
+  prefs.mqtt_tx_enabled = 1;  // companion default
+  InputStream input("{version:1,mqtt:{tx_enabled:7}}");
+  MQTTPrefsSerializer serializer(&prefs);
+  ASSERT_TRUE(serializer.loadSerial(input));
+  bool repaired = false;
+  ASSERT_TRUE(serializer.apply(&repaired));
+  EXPECT_TRUE(repaired);
+  EXPECT_EQ(1, prefs.mqtt_tx_enabled);
+}
+
 TEST(MQTTPrefsSerializer, RepairsTextValuesToSafeDefaults) {
   MQTTPrefs prefs = defaults();
   InputStream input(

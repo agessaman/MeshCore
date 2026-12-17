@@ -19,8 +19,10 @@ static const uint32_t MQTT_JSON_FNV1A_OFFSET_BASIS = 2166136261u;
 static const uint32_t MQTT_JSON_FNV1A_PRIME = 16777619u;
 
 // Set default values for MQTT preferences (used when file doesn't exist or is corrupted)
-static void setMQTTPrefsDefaults(MQTTPrefs* prefs) {
+static void setMQTTPrefsDefaults(MQTTPrefs* prefs, ObserverRole role) {
   applyMQTTDefaults(prefs);
+  // A companion originates its own traffic, so it uplinks all TX, not just adverts.
+  if (role == ObserverRole::Companion) prefs->mqtt_tx_enabled = 1;
 }
 
 static File openMqttPrefsRead(FILESYSTEM* fs, const char* path = "/mqtt_prefs") {
@@ -46,9 +48,9 @@ static bool jsonPrefsLoaded(JsonPrefsLoadResult result) {
 }
 
 static JsonPrefsLoadResult loadMqttJsonFile(FILESYSTEM* fs, const char* path,
-                                             MQTTPrefs* output) {
+                                             MQTTPrefs* output, ObserverRole role) {
   if (output == nullptr) return JsonPrefsLoadResult::Invalid;
-  applyMQTTDefaults(output);
+  setMQTTPrefsDefaults(output, role);
 
   // Probe the root version without applying the v1 schema. A future version
   // may legitimately change an existing field's type, and must still be held
@@ -79,20 +81,21 @@ static JsonPrefsLoadResult loadMqttJsonFile(FILESYSTEM* fs, const char* path,
 // once the whole file is known good, so a late failure cannot leave the live
 // preferences half-loaded.
 static JsonPrefsLoadResult adoptMqttJsonFile(FILESYSTEM* fs, const char* path,
-                                              MQTTPrefs* dest) {
+                                              MQTTPrefs* dest, ObserverRole role) {
   MQTTPrefs* scratch = new (std::nothrow) MQTTPrefs;
   if (scratch == nullptr) return JsonPrefsLoadResult::NoMemory;
-  const JsonPrefsLoadResult result = loadMqttJsonFile(fs, path, scratch);
+  const JsonPrefsLoadResult result = loadMqttJsonFile(fs, path, scratch, role);
   if (jsonPrefsLoaded(result)) memcpy(dest, scratch, sizeof(*dest));
   delete scratch;
   return result;
 }
 
-static MQTTPrefsRecovery::FileState mqttJsonFileState(FILESYSTEM* fs, const char* path) {
+static MQTTPrefsRecovery::FileState mqttJsonFileState(FILESYSTEM* fs, const char* path,
+                                                      ObserverRole role) {
   if (!fs->exists(path)) return MQTTPrefsRecovery::FileState::Missing;
   MQTTPrefs* scratch = new (std::nothrow) MQTTPrefs;
   if (scratch == nullptr) return MQTTPrefsRecovery::FileState::Indeterminate;
-  const JsonPrefsLoadResult result = loadMqttJsonFile(fs, path, scratch);
+  const JsonPrefsLoadResult result = loadMqttJsonFile(fs, path, scratch, role);
   delete scratch;
   if (result == JsonPrefsLoadResult::UnsupportedVersion) {
     // Syntax and the mandatory version field were valid, so this can be a
@@ -117,10 +120,10 @@ struct MqttJsonRecovery {
   bool run_from_backup;
 };
 
-static MqttJsonRecovery recoverMqttJsonFiles(FILESYSTEM* fs) {
-  const MQTTPrefsRecovery::FileState primary = mqttJsonFileState(fs, "/mqtt.json");
-  const MQTTPrefsRecovery::FileState temp = mqttJsonFileState(fs, "/mqtt.json.tmp");
-  const MQTTPrefsRecovery::FileState backup = mqttJsonFileState(fs, "/mqtt.json.bak");
+static MqttJsonRecovery recoverMqttJsonFiles(FILESYSTEM* fs, ObserverRole role) {
+  const MQTTPrefsRecovery::FileState primary = mqttJsonFileState(fs, "/mqtt.json", role);
+  const MQTTPrefsRecovery::FileState temp = mqttJsonFileState(fs, "/mqtt.json.tmp", role);
+  const MQTTPrefsRecovery::FileState backup = mqttJsonFileState(fs, "/mqtt.json.bak", role);
   const MQTTPrefsRecovery::Action action = MQTTPrefsRecovery::select(primary, temp, backup);
 
   if (action == MQTTPrefsRecovery::Action::KeepPrimary) {
@@ -561,8 +564,8 @@ static bool mqttJsonFileFingerprint(FILESYSTEM* fs, const char* path, uint8_t di
 
 void ObserverConfig::loadMQTTPrefs(
     FILESYSTEM* fs, MQTTPrefsAtomicStore::LegacyUpgradeGate* legacy_upgrade) {
-  setMQTTPrefsDefaults(&_mqtt_prefs);
-  const MqttJsonRecovery recovery = recoverMqttJsonFiles(fs);
+  setMQTTPrefsDefaults(&_mqtt_prefs, _role);
+  const MqttJsonRecovery recovery = recoverMqttJsonFiles(fs, _role);
   _mqtt_prefs_hold = recovery.hold;
 
   // An interrupted commit left a candidate this boot cannot classify, so
@@ -572,11 +575,11 @@ void ObserverConfig::loadMQTTPrefs(
   if (recovery.run_from_backup) {
     _legacy_tail.valid = false;
     const JsonPrefsLoadResult backup_result =
-        adoptMqttJsonFile(fs, "/mqtt.json.bak", &_mqtt_prefs);
+        adoptMqttJsonFile(fs, "/mqtt.json.bak", &_mqtt_prefs, _role);
     if (jsonPrefsLoaded(backup_result)) {
       MESH_DEBUG_PRINTLN("MQTT: running the /mqtt.json backup; candidate preserved and writes held");
     } else {
-      setMQTTPrefsDefaults(&_mqtt_prefs);
+      setMQTTPrefsDefaults(&_mqtt_prefs, _role);
       MESH_DEBUG_PRINTLN("MQTT: /mqtt.json backup became unreadable; using defaults (files preserved)");
     }
     return;
@@ -594,7 +597,7 @@ void ObserverConfig::loadMQTTPrefs(
   // schema: preserve it and run defaults until an operator resolves it.
   if (fs->exists("/mqtt.json")) {
     const JsonPrefsLoadResult json_result =
-        adoptMqttJsonFile(fs, "/mqtt.json", &_mqtt_prefs);
+        adoptMqttJsonFile(fs, "/mqtt.json", &_mqtt_prefs, _role);
     if (jsonPrefsLoaded(json_result)) {
       _legacy_tail.valid = false;
       if (json_result == JsonPrefsLoadResult::Loaded) {
@@ -654,11 +657,11 @@ void ObserverConfig::loadMQTTPrefs(
         if (old_prefs) memset(old_prefs, 0, sizeof(*old_prefs));
         if (!old_prefs || !file || file.read((uint8_t *)&header, sizeof(header)) != sizeof(header) ||
             file.read((uint8_t *)old_prefs, plan.payload_len) != plan.payload_len) {
-          setMQTTPrefsDefaults(&_mqtt_prefs);
+          setMQTTPrefsDefaults(&_mqtt_prefs, _role);
           _mqtt_prefs_hold = true;
           MESH_DEBUG_PRINTLN("MQTT: /mqtt_prefs read failed, using defaults (file preserved)");
         } else if (!MQTTPrefsCodec::isPlausibleV1(*old_prefs, plan.payload_len)) {
-          setMQTTPrefsDefaults(&_mqtt_prefs);
+          setMQTTPrefsDefaults(&_mqtt_prefs, _role);
           _mqtt_prefs_hold = true;
           MESH_DEBUG_PRINTLN("MQTT: /mqtt_prefs v1 content failed plausibility checks; source preserved");
         } else {
@@ -759,7 +762,7 @@ void ObserverConfig::loadMQTTPrefs(
           mqtt_rewrite_pending = true;
           migrated_legacy_mqtt = true;
         } else {
-          setMQTTPrefsDefaults(&_mqtt_prefs);
+          setMQTTPrefsDefaults(&_mqtt_prefs, _role);
           _mqtt_prefs_hold = true;
           MESH_DEBUG_PRINTLN("MQTT: /mqtt_prefs legacy read failed, using defaults (file preserved)");
         }
@@ -834,7 +837,7 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
     MESH_DEBUG_PRINTLN("MQTT: no memory to normalize observer settings before save");
     return false;
   }
-  setMQTTPrefsDefaults(repair_defaults);
+  setMQTTPrefsDefaults(repair_defaults, _role);
   MQTTPrefsSerializer serializer(&_mqtt_prefs, repair_defaults);
   // The serializer hierarchy copies the default values it needs. Release this
   // large temporary before file I/O and the independent verification scratch.
@@ -881,7 +884,7 @@ bool ObserverConfig::saveMQTTPrefs(FILESYSTEM* fs) {
               return false;
             }
             const JsonPrefsLoadResult verify_result =
-                loadMqttJsonFile(fs, "/mqtt.json.tmp", verify);
+                loadMqttJsonFile(fs, "/mqtt.json.tmp", verify, _role);
             delete verify;
             // saveSerial() emits already-normalized values. Needing another
             // repair here means save/load is not idempotent.
