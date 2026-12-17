@@ -540,7 +540,7 @@ void WebConfigServer::tick(uint32_t now) {
   if (_mode == MODE_OFF) return;
   {
     WCLock lock(_mux);
-    _login.expire(now);
+    _login.expire(millis());  // fresh under the lock, or a just-issued challenge reads as expired
   }
 
   if (!_board_cmds_probed) probeBoardCommands();
