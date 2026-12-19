@@ -167,22 +167,30 @@ Select a sender in a channel or a contact’s name above a chat to insert
 `@[Name]` at the cursor. Mentions of the connected node use a stronger
 highlight. Channel sender names come from the message text.
 
-Select a message’s hop count or **Direct** to see its path information.
-The radio reports only a hop count for floods and a direct-route flag for
-direct messages. Version 3 frames also include final receiver SNR. When
-connected, the browser can sometimes match a live flood to a raw RX log
-by timing, address, payload length, path mode, hop count and SNR. The
-match is an estimate. The browser saves matching hashes and the contact’s
-outbound path with the message. The outbound path and the latest **Advert
-Path** describe separate routes. Several nodes can share a hash prefix.
+Select a message’s hop count, **Direct** or its path count to see how it
+arrived. **Message ID** is the same 16-digit hexadecimal packet hash the
+radio uses for duplicate detection. Paths can differ while the hash stays
+the same. The browser saves up to eight distinct paths heard within 30
+seconds, including signal readings and the time since the first reception.
+
+For channel messages, the browser checks the packet MAC and matches the
+decrypted timestamp, sender name and text. Direct messages are **inferred**.
+The browser cannot decrypt them, so it checks the address prefixes, packet
+length, route, available SNR and timing before the radio’s notification.
+If several hashes fit, the browser leaves the message unlinked. Messages
+queued while disconnected have no live reception logs.
+
+Flood paths show the hops already traveled. Direct packets carry only the
+hops still ahead. Several nodes can share a hash prefix. The contact’s
+outbound path and the latest **Advert Path** describe separate routes.
 
 ### Sent messages and repeats
 
 **Sent** means the radio accepted the message. For 30 seconds after that,
-the browser listens for rebroadcasts. Select **heard 2 repeats** to see the
-last hop, signal readings and time since the send for each distinct path.
-The browser saves the results in message history. It can miss repeats while
-disconnected or when the raw packet would exceed the 176-byte log frame.
+the browser listens for rebroadcasts. Select **heard 2 repeats** to see
+the packet hash and the paths heard. The browser saves the results in
+message history. It can miss repeats while disconnected or when the raw
+packet would exceed the 176-byte log frame.
 
 For channels, the browser checks the packet MAC and compares the decrypted
 sender name, timestamp and message text. Anyone with the channel key can

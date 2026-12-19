@@ -194,6 +194,11 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #pathInfo li::marker { color:var(--muted); font-size:.875rem }
 #pathInfo code { display:inline-block; width:4.25rem; color:var(--direct) }
 #pathInfo button { margin:.5rem 0 }
+#pathInfo .receptions { margin:.5rem 0; padding-left:1.25rem }
+#pathInfo .receptions li { padding:.625rem 0 }
+#pathInfo .heardRoute { font-size:.9375rem; margin:.125rem 0 }
+#pathInfo .heardRoute code, #pathInfo .packetHash { width:auto }
+#pathInfo .packetHash { user-select:all }
 #admin { flex:1; min-height:0; overflow:auto; padding:1.25rem 1.5rem }
 #remoteLogin { max-width:26rem; margin:clamp(1rem,8vh,6rem) auto 0 }
 #remoteLogin h3 { font-size:1.25rem }

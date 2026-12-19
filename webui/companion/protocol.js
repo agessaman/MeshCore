@@ -422,46 +422,149 @@ const Companion = (() => {
     return {firmware, name, owner:lines.join("\n")};
   }
 
-  // Raw radio logs also include unrelated traffic. A direct route shrinks
-  // to zero hops as it travels. A repeated flood always has a path.
+  // Packet::calculatePacketHash hashes the type byte and the entire payload,
+  // including address and MAC. TRACE also hashes path_len (uint16_t on the MCU).
+  function packetHash(type, payload, path = 0) {
+    const data = type === 9 ? bytes(type,path,path >>> 8,payload) : bytes(type,payload);
+    return hex(sha256(data).subarray(0,8)).toUpperCase();
+  }
+
+  // logRxRaw runs even before packet validation. Accept v1 text packets only.
   function rxPath(b) {
-    const header = b[3], group = header >> 2 === 5;
+    const header = b[3], type = header >> 2, group = type === 5;
+    if (!group && type !== 2) return;
     const route = header & 3, direct = route >= 2;
-    if (group ? direct : header >> 2 !== 2) return;
     const i = route === 0 || route === 3 ? 8 : 4;
     const path = b[i], size = (path & 63) * (1 + (path >> 6));
     const start = i + 1 + size, length = b.length - start - (group ? 3 : 4);
-    if (path >= 192 || (!direct && !size) || size > 64 || length < 16 || length % 16) return;
+    if (path >= 192 || size > 64 || length < 16 || length % 16) return;
     const signed = n => n < 128 ? n : n - 256;
-    return {path, hashes:pathHashes(path,b.subarray(i+1)), group, direct, length, payload:b.subarray(start + (group ? 1 : 2)),
+    return {packetHash:packetHash(type,b.subarray(start)), path, hashes:pathHashes(path,b.subarray(i+1)),
+      group, direct, length, payload:b.subarray(start + (group ? 1 : 2)),
       address:hex(b.slice(start,start+(group ? 1 : 2))), snr:signed(b[1])/4, rssi:signed(b[2])};
   }
 
-  function matchRx(candidates, message, self, channel) {
-    if (!message.path || message.path === 255 || message.snr == null) return;
-    const group = typeof message.id === "number";
-    const address = group ? channel?.tag.slice(0,2) : self.key.slice(0,2) + message.id.slice(0,2);
-    const size = encoder.encode(message.body).length + (message.sender ? 9 : 5);
-    const matches = candidates.filter(rx => !rx.direct && rx.group === group && rx.address === address &&
-      rx.path === message.path && rx.snr === message.snr && rx.length === Math.ceil(size/16)*16);
-    if (matches.length === 1) return {hashes:matches[0].hashes, rssi:matches[0].rssi};
+  const repeatWindow = 30000;
+  function channelText(message) {
+    // Received channel frames already include the sender and separator.
+    return message.fromName === undefined ? message.body : message.fromName + ": " + message.body;
   }
 
-  // MyMesh uses 500 ms + 16 packet airtimes for a flood. A group send
-  // returns no estimate. Allow 30 s (about 1.84 s per packet) for echoes.
-  const repeatWindow = 30000;
   function cipherLength(message) {
-    const prefix = typeof message.id === "number" ? message.fromName + ": " : "";
-    return Math.ceil((5 + encoder.encode(prefix + message.body).length) / 16) * 16;
+    const size = encoder.encode(channelText(message)).length + (message.sender ? 9 : 5);
+    return Math.ceil(size / 16) * 16;
   }
 
   function matchesGroup(message, rx, slot) {
     if (!slot || slot.tag !== message.channel || slot.tag.slice(0,2) !== rx.address) return false;
+    if (rx.length !== cipherLength(message)) return false;
     const key = unhex(slot.secret,16), encrypted = rx.payload.subarray(2);
     const mac = hmac(key,encrypted);
     if ((mac[0] ^ rx.payload[0]) | (mac[1] ^ rx.payload[1])) return false;
-    const expected = bytes(word(message.time),0,encoder.encode(message.fromName + ": " + message.body));
-    return aesDecrypt(key,encrypted).every((b,i) => b === (expected[i] ?? 0));
+    const plain = aesDecrypt(key,encrypted);
+    // BaseChatMesh accepts the low two attempt bits. Our own sends use zero.
+    if (plain[4] > (message.fromName === undefined ? 3 : 0)) return false;
+    const expected = bytes(word(message.time),plain[4],encoder.encode(channelText(message)));
+    return plain.every((b,i) => b === (expected[i] ?? 0));
+  }
+
+  function matchesDirect(message, rx, self, notice) {
+    if (!notice || rx.serial <= notice.start || rx.serial > notice.end ||
+        notice.at - rx.at >= 5000 || notice.at < rx.at) return false;
+    if (rx.address !== self.key.slice(0,2) + message.id.slice(0,2) ||
+        rx.length !== cipherLength(message) || (message.snr != null && rx.snr !== message.snr)) return false;
+    // Mesh::onRecvPacket only dispatches a direct route on its final leg.
+    return rx.direct ? message.path === 255 && !rx.hashes.length : rx.path === message.path;
+  }
+
+  // Persist only display data. Repeated logs of one route count once, even
+  // if signal levels change. A direct suffix and a flood are distinct routes.
+  function addReception(message, rx, at, hop) {
+    const path = rx.hashes.join(".");
+    const rows = message.receptions ??= [];
+    if (rows.length >= 8 || rows.some(r => r.direct === rx.direct && r.path === path)) return;
+    message.packetHash = rx.packetHash;
+    rows.push({path,direct:rx.direct,snr:rx.snr,rssi:rx.rssi,at,hop});
+    return message;
+  }
+
+  // One tracker per connection. Preserve RX order across bursts of waiting
+  // pushes, even when several logs have the same wall-clock timestamp.
+  class ReceptionTracker {
+    constructor() {
+      this.logs = [];
+      this.incoming = [];
+      this.notices = [];
+      this.serial = this.lastNotice = 0;
+    }
+
+    synced() {
+      this.live = true;
+      this.notices.length = 0;
+    }
+
+    waiting(at) {
+      // On overflow, suspend inference until the queue is empty again.
+      if (this.notices.length === 64) {
+        this.live = false;
+        return;
+      }
+      this.notices.push({at,start:this.lastNotice,end:this.serial});
+      this.lastNotice = this.serial;
+    }
+
+    prune(at) {
+      this.logs = this.logs.filter(rx => at - rx.at < repeatWindow);
+      this.incoming = this.incoming.filter(entry => at - entry.at < repeatWindow);
+    }
+
+    track(message, at) {
+      if (this.incoming.length === 128) this.incoming.shift();
+      this.incoming.push({message,at});
+    }
+
+    log(rx, slots, at) {
+      this.prune(at);
+      const known = this.incoming.find(e => e.message.packetHash === rx.packetHash);
+      if (known) return addReception(known.message,rx,at);
+      // A shorter copy can fit the log frame even if the first one didn't.
+      if (rx.group) {
+        const pending = this.incoming.find(({message:m}) =>
+          !m.packetHash && matchesGroup(m,rx,slots[m.id]));
+        if (pending) return addReception(pending.message,rx,at);
+      }
+      if (this.logs.length === 128) this.logs.shift();
+      this.logs.push({...rx,at,serial:++this.serial});
+    }
+
+    match(message, self, slots, at) {
+      // One FIFO notification per queued item, including CLI and group data.
+      // Before the first empty reply, the queue may include offline messages.
+      const notice = this.live && this.notices.shift();
+      if (message.body === undefined || message.type === 1) return;
+      this.prune(at);
+      const group = typeof message.id === "number";
+      if (group) message.channel = slots[message.id]?.tag;
+      const matches = new Set();
+      for (const rx of this.logs) {
+        if (rx.group !== group || matches.has(rx.packetHash)) continue;
+        if (group ? matchesGroup(message,rx,slots[message.id]) : matchesDirect(message,rx,self,notice)) {
+          matches.add(rx.packetHash);
+        }
+      }
+      if (matches.size === 1) {
+        const [hash] = matches;
+        for (const rx of this.logs) {
+          if (rx.packetHash === hash) addReception(message,rx,rx.at);
+        }
+        this.logs = this.logs.filter(rx => rx.packetHash !== hash);
+        this.track(message,message.receptions[0].at);
+      } else if (!this.live && !this.notices.length) {
+        message.offline = true;
+      } else if (group && !matches.size) {
+        this.track(message,at);
+      }
+    }
   }
 
   function repeatHop(message, rx) {
@@ -475,32 +578,26 @@ const Companion = (() => {
   }
 
   function recordRepeat(watching, rx, self, slots, at) {
-    let packet, match, hop, candidates = 0;
+    let match, hop, candidates = 0;
     for (const m of watching) {
-      if (!m.repeats || at < m.sentAt || at - m.sentAt >= repeatWindow || rx.group !== (typeof m.id === "number")) continue;
-      if (rx.length !== cipherLength(m)) continue;
+      if (!m.receptions || at < m.sentAt || at - m.sentAt >= repeatWindow || rx.group !== (typeof m.id === "number")) continue;
+      if (m.packetHash && m.packetHash !== rx.packetHash) continue;
       if (rx.group) {
-        if (!matchesGroup(m,rx,slots[m.id])) continue;
+        if (rx.direct || (!m.packetHash && !matchesGroup(m,rx,slots[m.id]))) continue;
       } else {
-        if (rx.direct === m.flood || rx.address !== m.id.slice(0,2) + self.key.slice(0,2)) continue;
-        // Bind subsequent paths to the same encrypted DM. Skip ambiguous
-        // first sightings when multiple pending sends fit the packet.
-        packet ??= hash(rx.payload);
-        if (m.packet && m.packet !== packet) continue;
+        if (rx.length !== cipherLength(m) || rx.direct === m.flood ||
+            rx.address !== m.id.slice(0,2) + self.key.slice(0,2)) continue;
+        // Older history used a partial payload digest for sent DMs.
+        if (!m.packetHash && m.packet && m.packet !== hash(rx.payload)) continue;
       }
       const last = repeatHop(m,rx);
       if (last === undefined) continue;
+      if (m.packetHash) return addReception(m,rx,at,last);
       match = m;
       hop = last;
       candidates++;
-      if (m.packet) break;
     }
-    if (!match || (candidates > 1 && !match.packet)) return;
-    const path = rx.hashes.join(".");
-    if (match.repeats.some(r => r.path === path)) return;
-    if (packet) match.packet = packet;
-    match.repeats.push({path,hop,snr:rx.snr,rssi:rx.rssi,delay:at - match.sentAt});
-    return match;
+    if (candidates === 1) return addReception(match,rx,at,hop);
   }
 
   function remoteStatus(data, room) {
@@ -539,7 +636,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

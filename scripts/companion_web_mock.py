@@ -43,12 +43,12 @@ def channel(name, key):
     return struct.pack("<32s16s", name.encode(), key)
 
 
-def message(source, body, legacy=False, path=2, kind=0):
+def message(source, body, legacy=False, path=2, kind=0, timestamp=None):
     direct = isinstance(source, bytes)
     code = (7 if legacy else 16) + (0 if direct else 1)
     meta = b"" if legacy else bytes([245, 0, 0])
     target = source[:6] if direct else bytes([source])
-    return bytes([code]) + meta + target + struct.pack("<BBI", path, kind, now()) + body.encode()
+    return bytes([code]) + meta + target + struct.pack("<BBI", path, kind, timestamp if timestamp is not None else now()) + body.encode()
 
 
 def encrypted(secret, plain):
@@ -162,6 +162,7 @@ class Radio:
                                message(2, "River: Clear above the pass.")], maxlen=64)
         self.sequence = 0
         self.echo_count = 0
+        self.live_dm = people[0][:32]
 
     def echoes(self, writer, data, peer=None):
         # Cycle through 1, 2, 3, 0 repeats so quiet sends are reproducible.
@@ -382,18 +383,33 @@ class Radio:
         count = 0
         while True:
             await asyncio.sleep(interval)
-            target = next((i for i, slot in enumerate(self.slots) if any(slot)), next(iter(self.people), None))
+            timestamp = now()
+            stamp = struct.pack("<I", timestamp)
+            loop = asyncio.get_running_loop()
+            # The raw logs precede their waiting pushes. Deliver a second
+            # path later, without another queue entry or notification.
+            target = next((i for i, slot in enumerate(self.slots) if any(slot)), None)
+            peer = self.live_dm if target is not None else next(iter(self.people), None)
+            if peer in self.people:
+                self.live_dm = None
+                body = "I can hear you from the ridge."
+                secret = hashlib.sha256(peer + bytes([99])*32).digest()
+                payload = bytes([99]) + peer[:1] + encrypted(secret, stamp + b"\0" + body.encode())
+                send_frame(writer, bytes.fromhex("88 f5 a1 09 02 02 12") + payload)
+                self.messages.append(message(peer, body, timestamp=timestamp))
+                send_frame(writer, bytes([131]))
+                loop.call_later(0.25, send_frame, writer, bytes.fromhex("88 07 a6 09 01 02") + payload)
             if target is not None:
                 count += 1
                 body = f"River: Signal check {count}"
-                if isinstance(target, int):
-                    payload = group_payload(self.slots[target][32:], struct.pack("<I", now()), body.encode())
-                    raw = bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + payload
-                    send_frame(writer, raw)
-                    self.messages.append(message(target, body, path=0x43))
-                else:
-                    self.messages.append(message(target, body))
+                payload = group_payload(self.slots[target][32:], stamp, body.encode())
+                send_frame(writer, bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + payload)
+                self.messages.append(message(target, body, path=0x43, timestamp=timestamp))
                 send_frame(writer, bytes([131]))
+                loop.call_later(0.15, send_frame, writer, bytes.fromhex("88 09 a7 15 01 12") + payload)
+                late = bytes.fromhex("88 e4 98 14 12340000 42 0202 3412") + payload
+                loop.call_later(0.50, send_frame, writer, late)
+                loop.call_later(0.60, send_frame, writer, late)  # same route, still one path
 
 
 def send_frame(writer, payload, opcode=2):

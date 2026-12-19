@@ -169,7 +169,7 @@
     constructor(socket) {
       this.socket = socket;
       this.tail = Promise.resolve();
-      this.logs = [];
+      this.rx = new Companion.ReceptionTracker();
       this.watching = new Set();
       socket.onmessage = event => {
         if (link !== this) return;
@@ -256,20 +256,15 @@
     push(frame) {
       if (frame.code === 0x88) {
         if (!frame.rx) return;
-        const message = Companion.recordRepeat(this.watching,frame.rx,self,slots,Date.now());
-        if (message) {
+        const at = Date.now();
+        const message = Companion.recordRepeat(this.watching,frame.rx,self,slots,at) ||
+          this.rx.log(frame.rx,slots,at);
+        if (message && archive.order.has(message)) {
           archive.save(message);
-          refreshDelivery(message);
-          return;
-        }
-        if (this.synced && !frame.rx.direct) {
-          this.logs.push({...frame.rx, at:performance.now()});
-          if (this.logs.length > 32) this.logs.shift();
+          refreshPath(message);
         }
       } else if (frame.code === 0x83) {
-        // A burst of waiting notifications cannot be paired reliably with individual packets.
-        const logs = this.logs.splice(0);
-        this.candidates = this.candidates ? [] : logs.filter(rx => performance.now() - rx.at < 5000);
+        this.rx.waiting(Date.now());
         this.drain();
       } else if (frame.code === 0x82) {
         const entry = pending.get(frame.ack);
@@ -330,18 +325,15 @@
           const message = await this.request(cmd.next(), 7, 8, 10, 16, 17, 27);
           if (message.code === 10) {
             if (this.waiting) continue;
-            this.synced = true;
-            this.candidates = null;
+            this.rx.synced();
             break;
           }
-          const candidates = this.candidates;
-          this.candidates = null;
+          this.rx.match(message,self,slots,Date.now());
           if (message.body === undefined) continue;
           if (message.type === 1 && typeof message.id === "string") {
             this.admin.receive(message);
             continue;
           }
-          if (candidates?.length) message.rx = Companion.matchRx(candidates,message,self,slots[message.id]);
           const contact = messageContact(message);
           if (contact) {
             if (typeof message.id === "number") message.contactKey = contact.key;
@@ -421,8 +413,12 @@
         }
       }
       slots = channels;
+      const at = Date.now();
       for (const message of archive.order) {
         if (message.sentAt) this.track(message);
+        else if (message.packetHash && at - message.receptions[0].at < Companion.repeatWindow) {
+          this.rx.track(message,message.receptions[0].at);
+        }
       }
       this.admin = setupAdmin({link:this, $, element, contacts, resolveHash, stamp, confirmAction});
       await setupSettings({link:this, device, self, firmware, $, element, clearHistory, confirmAction, isCurrent:() => link === this});
@@ -744,19 +740,78 @@
     return list;
   }
 
+  function pathLabel(message) {
+    const count = message.receptions?.length;
+    if (count > 1) return count + " paths" + (typeof message.id === "string" ? " (inferred)" : "");
+    return message.path === 255 ? "Direct" : hops(message.path);
+  }
+
+  function heardRoute({path,hop,direct}, mine) {
+    const route = element("div","","heardRoute"), hashes = path ? path.split(".") : [];
+    if (direct && mine) {
+      route.append("Via " + (hop ? resolveHash(hop) : "unknown node"));
+      if (hashes.length) route.append(" → ");
+    } else if (direct && hashes.length) route.append("Remaining route · ");
+    else if (!hashes.length) route.append(direct ? "Final leg · no hops left" : "No repeaters");
+    for (const [i,hash] of hashes.entries()) {
+      if (i) route.append(" → ");
+      route.append(element("code",hash), " ", element("span",hashNames(hash) || "Unknown node"));
+    }
+    return route;
+  }
+
+  function renderReceptions(message, box = element("div","","received")) {
+    const rows = message.receptions, group = typeof message.id === "number";
+    if (!rows?.length) {
+      if (message.rx) {
+        box.append(element("h3","Saved path"),pathList(message.rx.hashes),
+          element("small","Inferred from packet details and arrival time. No packet hash was saved."));
+      } else {
+        box.append(element("p",message.offline ? "Received while disconnected; no path data" :
+          "No matching RX log for this message."));
+      }
+      return box;
+    }
+
+    let list = box.querySelector(".receptions");
+    if (!list) {
+      const heading = element("h3","");
+      heading.setAttribute("aria-live","polite");
+      box.replaceChildren(heading);
+      if (message.packetHash) {
+        const id = element("small","Message ID · ");
+        id.append(element("code",message.packetHash,"packetHash"));
+        box.append(id);
+      }
+      if (!group) {
+        box.append(element("small",message.mine
+          ? "Inferred from address prefixes, packet length, route and timing. Only an acknowledgment confirms delivery."
+          : "Inferred from address prefixes, packet length, route and timing. The radio omits the packet hash from the direct message."));
+      }
+      list = element("ol","","receptions");
+      box.append(list);
+      if (group && message.mine) box.append(element("small","A repeat shows forwarding. It doesn’t confirm delivery."));
+    }
+    // Keep the live heading, other routes and any fetched advert in place.
+    box.querySelector("h3").textContent = "Heard via " + rows.length + (rows.length === 1 ? " path" : " paths");
+    for (let i = list.childElementCount; i < rows.length; i++) {
+      const {direct,snr,rssi,at} = rows[i];
+      const item = element("li",""), title = element("div","","bar");
+      title.append(element("strong",direct ? "Direct" : "Flood","grow"),
+        element("small",i ? "+" + ((at-rows[0].at)/1000).toFixed(2) + " s" : "First heard"));
+      item.append(title,heardRoute(rows[i],message.mine),element("small","SNR " + snr + " dB · RSSI " + rssi + " dBm"));
+      list.append(item);
+    }
+    return box;
+  }
+
   function viewPath(message, sender) {
     const box = $("pathInfo"), contact = messageContact(message);
     const summary = [message.path === 255 ? "Direct" : hops(message.path)];
     if (message.snr != null) summary.push("Final SNR " + message.snr + " dB");
     if (message.rx) summary.push("RSSI " + message.rx.rssi + " dBm");
     box.replaceChildren(element("p",(sender || contact?.name || message.id) + " → " + self.name),
-      element("small",summary.join(" · ")));
-    if (message.rx) {
-      box.append(element("h3","Likely route · RX log"),pathList(message.rx.hashes),
-        element("small","Matched by packet details and arrival time. The radio supplies no message ID to confirm the match."));
-    } else if (message.path === 255 || (message.path & 63)) {
-      box.append(element("p","The radio didn’t supply a route for this message."));
-    } else box.append(element("p","Received without repeaters."));
+      element("small",summary.join(" · ")),renderReceptions(message));
     const out = message.outPath || (contact && storedPath(contact));
     if (out || contact) {
       const name = contact?.name || sender || message.id;
@@ -783,35 +838,34 @@
   function openPath(message, title) {
     const dialog = $("pathView");
     $("pathTitle").textContent = title;
+    pathMessage = message;
     dialog.onclose = () => {
-      repeatView = null;
-      const button = $("log").querySelector('[data-seq="' + message.seq + '"] .path');
-      if (!dialog.open) button?.focus({preventScroll:true});
+      if (dialog.open) return;
+      pathMessage = null;
+      // Only restore focus if a live update replaced the original button.
+      // The close event can run after the user has moved to the composer.
+      if (document.activeElement === document.body || dialog.contains(document.activeElement)) {
+        $("log").querySelector('[data-seq="' + message.seq + '"] .path')?.focus({preventScroll:true});
+      }
     };
     dialog.showModal();
     dialog.scrollTop = 0;
   }
   $("closePath").onclick = () => $("pathView").close();
 
-  let repeatView;
-  function renderRepeats(message) {
-    const group = typeof message.id === "number";
-    const box = $("pathInfo"), list = element("ol","");
-    const summary = group ? "The channel key, sender name, timestamp and text matched."
-      : "Inferred from the address prefixes, packet length, route and timing. Only an acknowledgment confirms delivery.";
-    box.replaceChildren(element("p",summary),list);
-    for (const {hop,snr,rssi,delay} of message.repeats) {
-      const item = element("li","");
-      item.append(element("code",hop || "—"),element("span",hop && hashNames(hop) || "Unknown node"),
-        element("small","SNR " + snr + " dB · RSSI " + rssi + " dBm · +" + (delay/1000).toFixed(2) + " s"));
-      list.append(item);
+  let pathMessage;
+  function refreshPath(message) {
+    if (pathMessage === message && $("pathView").open) {
+      renderReceptions(message,$("pathInfo").querySelector(".received"));
     }
-    box.append(element("small",group ? "A repeat means a node forwarded the message. It doesn’t confirm delivery."
-      : "Several nodes can share a hash prefix."));
+    if (message.mine) return refreshDelivery(message);
+    if (message.id !== active) return;
+    const button = $("log").querySelector('[data-seq="' + message.seq + '"] .path');
+    if (button) button.textContent = pathLabel(message);
   }
 
   function delivery(meta, message) {
-    const {status,repeats,id} = message;
+    const {status,receptions:repeats,id} = message;
     meta.replaceChildren(timeOnly(message.time) + " · " + status);
     let retry = status === "Failed" || status === "Send uncertain";
     if (repeats?.length) {
@@ -820,8 +874,7 @@
       button.setAttribute("aria-haspopup","dialog");
       button.title = "View repeat details";
       button.onclick = () => {
-        repeatView = message;
-        renderRepeats(message);
+        $("pathInfo").replaceChildren(renderReceptions(message));
         openPath(message,"Heard repeats");
       };
       meta.append(" · ",button);
@@ -843,7 +896,6 @@
   // Update just the affected bubble so new repeats don't rebuild the chat log.
   function refreshDelivery(message) {
     if (!archive.order.has(message)) return;
-    if (repeatView === message && $("pathView").open) renderRepeats(message);
     if (message.id !== active) return;
     const log = $("log"), meta = log.querySelector('[data-seq="' + message.seq + '"] small');
     if (!meta) return;
@@ -918,7 +970,7 @@
         const meta = element("small",timeOnly(message.time));
         if (message.status) delivery(meta,message);
         if (message.path !== undefined) {
-          const path = element("button",message.path === 255 ? "Direct" : hops(message.path),"inline path");
+          const path = element("button",pathLabel(message),"inline path");
           path.title = "View message path";
           path.setAttribute("aria-haspopup","dialog");
           path.onclick = () => viewPath(message,group ? sender : contact?.name);
@@ -981,7 +1033,7 @@
         message.ackUntil = message.sentAt + Math.max(10000,response.timeout * 2);
       }
       // logRxRaw caps the entire push at 176 bytes, including the header.
-      if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.repeats = [];
+      if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.receptions = [];
       archive.status(message,"Sent");
       link.track(message);
     } catch (error) {
@@ -1486,6 +1538,8 @@
     if (!await confirmAction("Clear all messages for this radio on this browser?", "Clear history")) return;
     pending.clear();
     link.watching.clear();
+    link.rx = new Companion.ReceptionTracker();
+    link.rx.synced();
     const saved = archive.clear();
     renderChat();
     await saved;
