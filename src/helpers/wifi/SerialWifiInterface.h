@@ -5,6 +5,7 @@
 
 class SerialWifiInterface : public BaseSerialInterface {
   bool deviceConnected;
+  uint32_t _generation = 0;
   bool _isEnabled;
   unsigned long _last_write;
   unsigned long adv_restart_time;
@@ -52,6 +53,7 @@ public:
   bool isEnabled() const override { return _isEnabled; }
 
   bool isConnected() const override;
+  uint32_t connectionGeneration() const override { return _generation; }
   bool isWriteBusy() const override;
 
   size_t writeFrame(const uint8_t src[], size_t len) override;

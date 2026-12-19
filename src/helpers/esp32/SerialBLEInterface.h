@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../BaseSerialInterface.h"
+#include <atomic>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -12,7 +13,11 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   BLEServer *pServer;
   BLEService *pService;
   BLECharacteristic * pTxCharacteristic;
-  bool deviceConnected;
+  std::atomic<bool> deviceConnected{false};
+  std::atomic<uint32_t> _generation{0};
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  uint32_t _sendGeneration = 0;
+#endif
   bool oldDeviceConnected;
   bool _isEnabled;
   uint16_t last_conn_id;
@@ -81,6 +86,7 @@ public:
   bool isEnabled() const override { return _isEnabled; }
 
   bool isConnected() const override;
+  uint32_t connectionGeneration() const override { return _generation.load(); }
 
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;

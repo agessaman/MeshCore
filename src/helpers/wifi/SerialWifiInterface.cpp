@@ -63,6 +63,10 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
 
     // switch active connection to new client
     client = newClient;
+    ++_generation;
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    clearBuffers();
+#endif
 
     // forget received frame header
     resetReceivedFrameHeader();
@@ -77,6 +81,10 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
   } else {
     if (deviceConnected) {
       deviceConnected = false;
+      ++_generation;
+#ifdef COMPANION_EXCLUSIVE_SESSION
+      clearBuffers();
+#endif
       WIFI_DEBUG_PRINTLN("Disconnected");
     }
   }
