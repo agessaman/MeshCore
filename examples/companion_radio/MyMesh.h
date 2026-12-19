@@ -248,6 +248,10 @@ private:
   void checkCLIRescueCmd();
   bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply, bool local = false);
   void checkSerialInterface();
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  uint32_t _sessionGeneration = 0;
+  void checkSessionChange();
+#endif
   bool isValidClientRepeatFreq(uint32_t f) const;
   bool isClientRepeatActive() const;
 

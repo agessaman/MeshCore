@@ -46,6 +46,15 @@ private:
 #endif
 
 public:
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  uint32_t sessionGeneration() const override {
+    owner();
+    return _session.sessionGeneration();
+  }
+
+  void releaseSession() override { _session.release(); }
+#endif
+
   bool addInterface(InterfaceType type, BaseSerialInterface* iface) {
     // make sure an interface was provided
     if(iface == nullptr){
@@ -235,13 +244,21 @@ public:
       const uint32_t before = iface->connectionGeneration();
       const size_t len = iface->checkRecvFrame(accepted ? discard : dest);
       if (slot == first) owner();
-      if (!len || len > MAX_FRAME_SIZE) continue;
       const uint32_t generation = iface->connectionGeneration();
       if (entry.type != InterfaceType::WiFi && before != generation) continue;
 
-      auto decision = _session.receive(slot, iface->isConnected(), generation, entry.type == InterfaceType::USB, millis());
-      if (decision == Session::Decision::NotifyBusy) iface->onSessionBusy();
-      if (decision == Session::Decision::Accept) accepted = len;
+      const bool idleRelease = entry.type == InterfaceType::USB || entry.type == InterfaceType::HardwareSerial;
+      auto decision = _session.receive(slot, iface->isConnected(), generation, idleRelease, millis(),
+                                       len > 0 && len <= MAX_FRAME_SIZE);
+      if (decision == Session::Decision::Accept) {
+        accepted = len;
+      } else if (_session.owner() >= 0 && _session.owner() != slot) {
+        if (decision == Session::Decision::NotifyBusy) iface->onSessionBusy();
+        // Drain a burst without letting a continuous sender monopolize the loop.
+        for (int n = 1; len && n < 8; ++n) {
+          if (!iface->checkRecvFrame(discard)) break;
+        }
+      }
     }
     return accepted;
 #else
