@@ -1,6 +1,9 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+#include "CompanionWebServer.h"
+#endif
 #ifdef WITH_MQTT_BRIDGE
 #include <helpers/CrashReport.h>
 #endif
@@ -66,7 +69,9 @@ MultiSerialInterface interface_manager;
   #endif
   #if defined(ESP32) || defined(RP2040_PLATFORM)
     #include <helpers/wifi/SerialWifiInterface.h>
-    SerialWifiInterface wifi_interface;
+    #ifndef COMPANION_DISABLE_TCP
+      SerialWifiInterface wifi_interface;
+    #endif
   #else
     #error "SerialWifiInterface is not defined for this platform"
   #endif
@@ -177,6 +182,10 @@ static void startMdns() {
   if (!MDNS.begin(mdnsName)) {
     WIFI_DEBUG_PRINTLN("mDNS failed to start!");
   } else {
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+    MDNS.addService("http", "tcp", COMPANION_HTTP_PORT);
+#endif
+#ifndef COMPANION_DISABLE_TCP
     MDNS.addService("meshcore", "tcp", TCP_PORT);
     MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
     MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
@@ -185,6 +194,7 @@ static void startMdns() {
     MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
     MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
     MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+#endif
     strncpy(mdns_node_name, nodeName, sizeof(mdns_node_name) - 1);
     mdns_node_name[sizeof(mdns_node_name) - 1] = '\0';
     mdns_started = true;
@@ -201,7 +211,9 @@ static void refreshMdnsName() {
   buildMdnsName(mdns_node_name, oldName);
   // setting the hostname re-announces every record, so skip it when only the TXT name changed
   if (strcmp(mdnsName, oldName) != 0) mdns_hostname_set(mdnsName);
+#ifndef COMPANION_DISABLE_TCP
   MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
+#endif
   strncpy(mdns_node_name, nodeName, sizeof(mdns_node_name) - 1);
   mdns_node_name[sizeof(mdns_node_name) - 1] = '\0';
 }
@@ -303,7 +315,9 @@ void setup() {
   // the MQTT task). The app's TCP server is started from loop() once the link
   // has an address, since sockets cannot be opened before the stack is up.
   board.setInhibitSleep(true);
+#ifndef COMPANION_DISABLE_TCP
   interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
+#endif
 #elif defined(ENABLE_WIFI_INTERFACE)
   // use wifi ssid and password from prefs if ssid is not empty, otherwise use the build flag defaults
   if (the_mesh.getNodePrefs()->wifi_ssid[0]) {
@@ -340,11 +354,18 @@ void setup() {
 #else
     WiFi.begin(wifi_ssid, wifi_pwd);
 #endif
+#ifndef COMPANION_DISABLE_TCP
     wifi_interface.begin(TCP_PORT);
     interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
+#endif
   } else {
     WIFI_DEBUG_PRINTLN("wifi disabled");
   }
+#endif
+
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+  companion_web.begin(FIRMWARE_VERSION);
+  interface_manager.addInterface(InterfaceType::WebSocket, &companion_web.interface());
 #endif
 
 // add usb interface
@@ -359,7 +380,7 @@ void setup() {
   interface_manager.addInterface(InterfaceType::Ethernet, &ethernet_interface);
 #endif
 
-#if defined(HAS_ESP_MDNS) && !defined(WITH_MQTT_BRIDGE)
+#if defined(HAS_ESP_MDNS) && !defined(WITH_MQTT_BRIDGE) && !defined(ENABLE_COMPANION_WS)
   startMdns();
 #endif
 
@@ -432,6 +453,15 @@ void loop() {
 #endif
   }
 
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+  companion_web.loop(the_mesh.getNodeName());
+#if defined(HAS_ESP_MDNS) && !defined(WITH_MQTT_BRIDGE)
+  bool wifi_up = WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP();
+  if (wifi_up && !wifi_was_connected && !mdns_started) startMdns();
+  wifi_was_connected = wifi_up;
+#endif
+#endif
+
 #ifdef HAS_ESP_MDNS
   refreshMdnsName();
 #endif
@@ -441,8 +471,10 @@ void loop() {
     // (Re)open the listener whenever the link comes up; begin() is a no-op once listening.
     bool wifi_up = WiFi.status() == WL_CONNECTED;
     if (wifi_up && !wifi_was_connected) {
+#ifndef COMPANION_DISABLE_TCP
       wifi_interface.begin(TCP_PORT);
       WIFI_DEBUG_PRINTLN("connected, listening on %s:%d", WiFi.localIP().toString().c_str(), TCP_PORT);
+#endif
 #ifdef HAS_ESP_MDNS
       // The network link brings WiFi up after setup(), so the responder starts on a link-up;
       // a failed start is retried on the next one.
