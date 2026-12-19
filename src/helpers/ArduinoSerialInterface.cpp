@@ -62,7 +62,14 @@ size_t ArduinoSerialInterface::checkRecvFrame(uint8_t dest[]) {
         }
         rx_len++;
         if (rx_len >= _frame_len) {  // received a complete frame?
+#ifdef COMPANION_EXCLUSIVE_SESSION
+          if (_frame_len > MAX_FRAME_SIZE) {
+            _state = RECV_STATE_IDLE;
+            continue;
+          }
+#else
           if (_frame_len > MAX_FRAME_SIZE) _frame_len = MAX_FRAME_SIZE;    // truncate
+#endif
           memcpy(dest, rx_buf, _frame_len);
           _state = RECV_STATE_IDLE;  // reset state, for next frame
           return _frame_len;
