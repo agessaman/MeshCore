@@ -213,6 +213,15 @@ const Companion = (() => {
     logout: key => bytes(29, unhex(key,32)),
     status: key => bytes(27, unhex(key,32)),
     remoteTelemetry: key => bytes(39, 0, 0, 0, unhex(key,32)),
+    owner: key => bytes(50, unhex(key,32), 7),
+    anonOwner({key, path = 0, raw}) {
+      // The repeater only accepts direct packets. Reverse hops, keeping each
+      // multi-byte hash intact. Unknown keys use the radio's zero-hop slot.
+      if (path === 255) throw Error("Log in to the repeater or learn a direct path first.");
+      const hashes = pathHashes(path, raw ? raw.subarray(36,100) : []);
+      const reply = hashes.reverse().map(hash => unhex(hash,1 + (path >> 6)));
+      return bytes(57, unhex(key,32), 2, hashes.length ? path : 0, ...reply);
+    },
     neighbors: (key, offset = 0, random = nonce()) =>
       bytes(50, unhex(key,32), 6, 0, 10, offset, offset >> 8, 0, 6, random),
     acl: (key, random = nonce()) => bytes(50, unhex(key,32), 5, 0, 0, random),
@@ -241,16 +250,32 @@ const Companion = (() => {
     remove: key => bytes(15, unhex(key, 32)),
     share: key => bytes(16, unhex(key, 32)),
     add: contact => bytes(9, contact.raw.slice(1)),
-    addNearby({key,type}, name) {
-      const data = new Uint8Array(144);
-      data.set(bytes(9, unhex(key,32), type));
-      // Direct path, no flags, no advert or GPS fix. The radio sets lastmod.
-      data.set(text(name,31),100);
+    contact({key, raw, path = 255}, {name, type, favorite, reset}) {
+      // CMD_ADD_UPDATE_CONTACT replaces the record. Omit lastmod so the
+      // radio timestamps the edit for other clients' incremental sync.
+      const data = raw ? raw.slice(0,144) : new Uint8Array(144);
+      data[0] = 9;
+      if (!raw) {
+        const publicKey = unhex(key,32);
+        if (!publicKey.some(Boolean)) throw Error("A public key cannot be all zeros.");
+        data.set(publicKey,1);
+        data[35] = path;
+      }
+      if (!raw || type !== undefined) {
+        if (![1,2,3,4].includes(type)) throw Error("Choose a contact type.");
+        data[33] = type;
+      }
+      if (favorite !== undefined) data[34] = (data[34] & ~1) | (favorite ? 1 : 0);
+      if (reset) data[35] = 255;
+      if (!raw || name !== undefined) {
+        data.fill(0,100,132);
+        data.set(text(name,31),100);
+      }
       return data;
     },
+    addNearby: ({key,type}, name) => cmd.contact({key,path:0},{type,name}),
     flags(contact, mask, value) {
-      // Leave lastmod to the radio clock so incremental sync sees the change.
-      const data = bytes(9, contact.raw.slice(1, 144));
+      const data = cmd.contact(contact,{});
       data[34] = (contact.flags & ~mask) | (value & mask);
       return data;
     }
@@ -380,8 +405,21 @@ const Companion = (() => {
   }
 
   function contactPath(contact) {
-    if (contact.path >= 192 || (contact.path & 63) * (1 + (contact.path >> 6)) > 64) return [];
+    if (!(contact.path & 63) || contact.path >= 192 || (contact.path & 63) * (1 + (contact.path >> 6)) > 64) return [];
     return pathHashes(contact.path, contact.raw.subarray(36,100));
+  }
+
+  function ownerInfo(data, anonymous = false) {
+    // The tag is already in the push header. Anonymous replies start with
+    // the remote clock. AES padding follows the last line of owner info.
+    const body = new TextDecoder("utf-8",{fatal:true}).decode(data.subarray(anonymous ? 4 : 0)).replace(/\0+$/, "");
+    const lines = body.split("\n");
+    const firmware = anonymous ? undefined : lines.shift();
+    const name = lines.shift();
+    if (!lines.length || !name?.trim() || body.includes("\0") || (!anonymous && !firmware.trim())) {
+      throw Error("Invalid owner response.");
+    }
+    return {firmware, name, owner:lines.join("\n")};
   }
 
   // Raw radio logs also include unrelated traffic. A direct route shrinks
@@ -501,7 +539,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl,
+  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

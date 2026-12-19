@@ -138,6 +138,31 @@ above other contacts. The star updates the radio’s favorite flag. Reset Path
 and Share Contact are in Contacts, alongside the last advert and per-contact
 telemetry permissions.
 
+In **Contacts → Contact info → Edit contact**, change the name (up to
+31 UTF-8 bytes), type or favorite, or reset the outbound path to flood.
+The public key stays fixed so the same chat keeps its history. The next
+advert from that node replaces the stored name and type. To add a contact
+manually, choose **Add contact by public key** and paste all 64 hex
+characters. Manual entries start with a flood path.
+
+**Fetch name** fills in a draft. Review it and choose **Save contact**.
+For a repeater, the browser sends a single owner request and also displays
+the owner’s notes. Without a login this needs a direct path. For a saved
+route the browser reverses the hops for the reply. A repeater can limit
+requests or be unable to use that return route. For a flood path, log in
+first. Room admins and admins on older repeaters can fetch the name through
+the **get name** command. Enter companion and sensor names manually.
+
+**Discover nearby** can fetch a repeater’s name before you add it when
+the companion supports requests to unknown keys (protocol 13 or later).
+These requests use a temporary zero-hop slot. Some firmware keeps the
+contact in that slot after saving it and skips it in the contact list
+until a radio restart. This tab remembers those public keys in session
+storage and checks them with the radio on reconnect. Allow the radio to
+finish saving before restarting it. Removing a contact while it occupies
+a temporary slot can hide another contact, so the browser defers removal
+until the radio lists it normally.
+
 Select a sender in a channel or a contact’s name above a chat to insert
 `@[Name]` at the cursor. Mentions of the connected node use a stronger
 highlight. Channel sender names come from the message text.
@@ -181,8 +206,9 @@ For rooms, **Chat** switches back to room messages. Enter the node’s admin
 or guest password (up to 15 UTF-8 bytes). A blank password tries existing
 access or an open guest login. A node may ignore an incorrect password.
 
-Choose **Refresh** in Status, Telemetry, Neighbors (repeaters only) or
-ACL (admins only). **Load more** requests another page of neighbors.
+Choose **Refresh** in Status, Telemetry, Neighbors (repeaters only),
+About (supported repeaters) or ACL (admins only). About shows the firmware,
+node name and owner info. **Load more** requests another page of neighbors.
 Requests run one at a time across all nodes. Admins can send individual
 commands and quick actions in Console. Reboot has no remote confirmation.
 Changing the radio settings can make the node unreachable after a reboot.

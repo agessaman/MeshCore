@@ -288,19 +288,36 @@
       } else this.admin?.receive(frame);
     }
 
-    async refreshContact(key) {
+    async lookup(key) {
       try {
         const contact = await this.request(cmd.lookup(key), 3);
-        contacts.set(key, contact);
-        discovered.delete(key);
+        if (contact.key !== key) throw Error("The radio returned a different public key.");
+        return contact;
       } catch (error) {
         if (error.radio !== 2) throw error;
-        contacts.delete(key);
       }
+    }
+
+    async refreshContact(key) {
+      const contact = await this.lookup(key);
+      const previous = contacts.get(key);
+      // CMD_SEND_ANON_REQ may leave a type-zero scratch entry visible by key.
+      if (previous && previous.type !== contact?.type) this.admin?.forget(key);
+      if (contact?.type) {
+        contacts.set(key, contact);
+        discovered.delete(key);
+      } else contacts.delete(key);
       if (this.ready) {
         renderContacts();
         renderChat(true);
       }
+    }
+
+    rememberSlots() {
+      try {
+        if (this.promoted.size) sessionStorage.setItem(this.slotStorage, [...this.promoted].join(","));
+        else sessionStorage.removeItem(this.slotStorage);
+      } catch {}
     }
 
     async drain() {
@@ -376,6 +393,18 @@
         contacts.set(row.key, row);
         discovered.delete(row.key);
       }
+      // Firmware 13+ can update an anonymous slot in place. GET_CONTACTS
+      // skips these slots until a radio restart. Recheck only their keys.
+      this.slotStorage = "contactSlots-" + self.key;
+      this.promoted = new Set();
+      let keys = [];
+      try { keys = sessionStorage.getItem(this.slotStorage)?.split(",") || []; } catch {}
+      for (const key of keys.slice(0,8)) {
+        if (!/^[0-9a-f]{64}$/.test(key) || contacts.has(key)) continue;
+        await this.refreshContact(key);
+        if (contacts.has(key)) this.promoted.add(key);
+      }
+      this.rememberSlots();
       const channels = [];
       for (let i = 0; i < 256; i++) {
         try {
@@ -964,17 +993,48 @@
   }
 
   const updating = new Set();
-  async function updateFlags(key, mask, value) {
+  async function changeContact(key, make) {
     if (updating.has(key)) throw Error("Wait for the contact update to finish.");
     const current = link;
     updating.add(key);
     try {
-      const latest = await current.request(cmd.lookup(key), 3);
-      await current.request(cmd.flags(latest, mask, value));
+      const latest = await current.lookup(key);
+      if (latest?.type && !contacts.has(key)) {
+        // The user can rediscover a promoted key from another tab. Distinguish
+        // it from a normal contact added while this dialog was open.
+        const listed = await current.request(cmd.contacts(),4);
+        if (!listed.some(row => row.key === key)) {
+          current.promoted.add(key);
+          current.rememberSlots();
+        }
+        await current.refreshContact(key);
+      }
+      const data = make(latest?.type ? latest : undefined);
+      if (data) {
+        // Promoted slots bypass the normal capacity check. The next boot
+        // loads all saved records into the regular table, which must fit.
+        if (!latest?.type && (latest || current.promoted.size) && device.maxContacts && contacts.size >= device.maxContacts) {
+          throw Error("Contact storage full. Remove a contact to make space.");
+        }
+        await current.request(data);
+        if (latest?.type === 0) {
+          current.promoted.add(key);
+          current.rememberSlots();
+        }
+      }
       await current.refreshContact(key);
+      if (!contacts.has(key)) throw Error("Contact could not be saved.");
+      return contacts.get(key);
     } finally {
       updating.delete(key);
     }
+  }
+
+  function updateFlags(key, mask, value) {
+    return changeContact(key, latest => {
+      if (!latest) throw Error("Contact no longer available.");
+      return cmd.flags(latest,mask,value);
+    });
   }
 
   function starButton(contact) {
@@ -988,11 +1048,144 @@
     return button;
   }
 
+  function outPath(contact) {
+    const path = storedPath(contact);
+    return "Outbound path · " + (contact.path === 255 ? "Flood" :
+      !path ? "Invalid path" : path.join(" → ") || "Direct (zero hops)");
+  }
+
+  const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
+  const contactType = $("contactType"), fetchName = $("fetchName"), saveContact = $("saveContact");
+  const ownerInfo = $("ownerInfo"), contactError = $("contactError");
+  for (let i = 1; i < types.length; i++) contactType.add(new Option(types[i],i));
+  $("newContact").onclick = () => editContact();
+  $("cancelContact").onclick = () => contactEditor.close();
+  $("contactForm").oninput = () => contactError.textContent = "";
+
+  function editContact(original, nearbyFrame, onSaved) {
+    const current = link, source = original || nearbyFrame;
+    const base = original || discovered.get(source?.key) || {path:nearbyFrame ? 0 : 255};
+    const key = () => source?.key || contactKey.value.trim().toLowerCase();
+    const validKey = value => /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value) && value !== self.key;
+    const activeEditor = () => link === current && contactEditor.open && fetchName.onclick === fetchDraft;
+    let fetchedName;
+    notice();
+    $("contactHeading").textContent = original ? "Edit contact" : source ? "Add contact" : "Add contact by public key";
+    contactKey.value = source?.key || "";
+    contactKey.readOnly = !!source;
+    contactName.value = base.name || "";
+    contactType.value = source?.type || 1;
+    $("contactFavorite").checked = !!original && favorite(original);
+    $("contactPath").textContent = outPath(base);
+    $("resetPath").checked = false;
+    $("resetPath").parentElement.hidden = base.path === 255;
+    $("contactFields").disabled = saveContact.disabled = $("cancelContact").disabled = false;
+    ownerInfo.textContent = contactError.textContent = "";
+
+    function options() {
+      const login = current.admin.loginFor(key());
+      const repeater = contactType.value === "2";
+      const room = contactType.value === "3" && original?.type === 3 && login?.admin;
+      fetchName.hidden = !repeater && !room;
+      const unavailable = !original && device.version < 13 ? "Save this contact first on this radio." :
+        !login && original?.path === 255 ? "Log in to fetch a name over a flood path." :
+        !login && device.version < 8 ? "This radio does not support anonymous requests." :
+        login && !login.admin && !(login.level >= 2) ? "Log in as an admin to read this node’s name." : "";
+      fetchName.disabled = !validKey(key()) || !!unavailable;
+      $("fetchHelp").textContent = !repeater ? "" : unavailable ||
+        (!login && !original ? "Name lookup only works for repeaters within direct radio range." : "");
+    }
+
+    async function fetchDraft() {
+      if (fetchName.disabled || fetchName.hidden || $("contactFields").disabled) return;
+      contactError.textContent = ownerInfo.textContent = "";
+      $("contactFields").disabled = saveContact.disabled = true;
+      try {
+        const saved = contacts.get(key());
+        if (!original && saved) throw Error("This key is already saved. Edit the existing contact.");
+        const contact = {...saved, key:key(), type:Number(contactType.value)};
+        const result = await current.admin.fetchName(contact, label => {
+          if (activeEditor()) ownerInfo.textContent = label;
+        });
+        if (!activeEditor()) return;
+        contactName.value = fetchedName = result.name;
+        $("fetchHelp").textContent = "";
+        dirtyDialogs.add(contactEditor);
+        ownerInfo.textContent = [
+          result.firmware && "Firmware · " + result.firmware,
+          result.owner !== undefined && "Owner info · " + (result.owner || "None provided"),
+          "Review the name before saving."
+        ].filter(Boolean).join("\n");
+      } catch (error) {
+        if (!activeEditor()) return;
+        ownerInfo.textContent = "";
+        contactError.textContent = error.message;
+      } finally {
+        if (activeEditor()) {
+          $("contactFields").disabled = saveContact.disabled = false;
+          contactName.focus();
+        }
+      }
+    }
+
+    contactKey.oninput = contactType.onchange = event => {
+      if (event.target === contactKey && contactName.value === fetchedName) contactName.value = "";
+      ownerInfo.textContent = contactError.textContent = "";
+      options();
+    };
+    fetchName.onclick = fetchDraft;
+    $("contactForm").onsubmit = async event => {
+      event.preventDefault();
+      if (saveContact.disabled) return;
+      const id = key(), type = Number(contactType.value), name = contactName.value;
+      const star = $("contactFavorite").checked, reset = $("resetPath").checked;
+      contactError.textContent = "";
+      $("contactFields").disabled = saveContact.disabled = $("cancelContact").disabled = true;
+      dirtyDialogs.add(contactEditor);
+      try {
+        if (!validKey(id)) throw Error("Enter another node’s nonzero public key using 64 hex characters.");
+        if (!original && [...contacts.values()].some(c => prefix(c) === id.slice(0,12) && c.key !== id)) {
+          throw Error("Another contact shares this key prefix. The radio can’t address them separately.");
+        }
+        const saved = await changeContact(id, latest => {
+          if (original && !latest) throw Error("Contact no longer available.");
+          if (!original && latest) throw Error("This key is already saved. Edit the existing contact.");
+          const changes = {reset};
+          if (!original || type !== original.type) changes.type = type;
+          if (!original || name !== original.name) changes.name = name;
+          if (!original || star !== favorite(original)) changes.favorite = star;
+          return cmd.contact(latest || discovered.get(id) || {key:id,path:base.path}, changes);
+        });
+        if (!activeEditor()) return;
+        contactEditor.close();
+        notice("Contact saved.");
+        if (onSaved) return onSaved(saved);
+        if (!$("contact-" + id)) {
+          $("type").value = "";
+          renderContacts();
+        }
+        $("contact-" + id).focus();
+      } catch (error) {
+        if (!activeEditor()) return;
+        $("contactFields").disabled = saveContact.disabled = $("cancelContact").disabled = false;
+        contactError.textContent = error.message;
+        contactError.scrollIntoView({block:"nearest"});
+        (validKey(id) ? contactName : contactKey).focus({preventScroll:true});
+      }
+    };
+    options();
+    contactEditor.showModal();
+    (source ? contactName : contactKey).focus();
+    if (nearbyFrame) fetchDraft();
+  }
+
   function contactDetails(contact) {
     const box = element("details", "");
-    box.append(element("summary", "Contact info"), element("small", "Public Key"), element("code", contact.key));
-    const hashes = Companion.contactPath(contact);
-    if (hashes.length) box.append(element("small", "Path · " + hashes.join(" → ")));
+    const edit = element("button","Edit contact");
+    edit.setAttribute("aria-haspopup","dialog");
+    edit.onclick = () => editContact(contact);
+    box.append(element("summary", "Contact info"), edit, element("small", "Public Key"), element("code", contact.key),
+      element("small",outPath(contact)));
     if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon));
     const result = element("small", "");
     box.append(action("Advert Path", async () => {
@@ -1063,8 +1256,12 @@
             notice("Contact shared with nearby nodes.");
           }),
           action("Remove", async () => {
+            // Removing an entry from the reserved prefix shifts an unrelated
+            // contact into that prefix, hiding it from the radio's iterator.
+            if (link.promoted.has(key)) throw Error("This contact is still in a temporary slot. Use Reboot in Settings before removing it.");
             if (!await confirmAction("Remove " + name + " from this radio?", "Remove")) return;
             await request(cmd.remove(key));
+            link.admin.forget(key);
             contacts.delete(key);
             renderLists();
           }, "danger"));
@@ -1074,10 +1271,8 @@
         details.open = !!previous?.open;
         row.append(details);
       } else {
-        buttons.append(action("Add contact", async () => {
-          await request(cmd.add(contact));
-          await link.refreshContact(key);
-        }, "primary"));
+        buttons.append(action("Add contact", () =>
+          changeContact(key, latest => latest ? null : cmd.add(contact)), "primary"));
       }
       list.append(row);
       if (parent?.id === row.id) {
@@ -1138,18 +1333,15 @@
     }
   };
 
-  async function saveNearby(frame) {
-    const current = link, {key,type} = frame;
-    // An advert may have added this contact since the response arrived.
-    await current.refreshContact(key);
-    if (!contacts.has(key)) {
+  function saveNearby(frame) {
+    const {key,type} = frame;
+    return changeContact(key, latest => {
+      // An advert may have added this contact since the response arrived.
+      if (latest) return;
       const advert = discovered.get(key);
       const name = types[type] + " " + key.slice(0,8);
-      await current.request(advert ? cmd.add(advert) : cmd.addNearby(frame,name));
-      await current.refreshContact(key);
-    }
-    if (!contacts.has(key)) throw Error("Contact could not be saved.");
-    return contacts.get(key);
+      return advert ? cmd.add(advert) : cmd.addNearby(frame,name);
+    });
   }
 
   function nearbyRow(frame) {
@@ -1159,7 +1351,9 @@
     const signal = element("small",""), time = element("small",""), error = element("small","","error");
     error.setAttribute("role","alert");
     info.append(name,time,signal,error);
-    row.append(badge(type),info,action);
+    const buttons = element("div","","buttons");
+    buttons.append(action);
+    row.append(badge(type),info,buttons);
     $("found").append(row);
 
     function showContact(contact) {
@@ -1173,6 +1367,16 @@
       };
     }
     const matches = [...contacts.values()].filter(c => c.key.startsWith(key));
+    if (type === 2 && key.length === 64 && (device.version >= 13 || contacts.has(key))) {
+      const fetch = element("button","Fetch name");
+      fetch.setAttribute("aria-haspopup","dialog");
+      fetch.setAttribute("aria-label","Fetch name for " + key.slice(0,16));
+      fetch.onclick = () => editContact(contacts.get(key),frame, contact => {
+        showContact(contact);
+        action.focus();
+      });
+      buttons.append(fetch);
+    }
     if (matches.length === 1) showContact(matches[0]);
     else if (key.length !== 64) action.replaceWith(element("small","Prefix only"));
     else {
