@@ -38,7 +38,7 @@ header, .bar, .actions, #compose, nav { display:flex; align-items:center; gap:10
 header, .bar, #compose { padding:12px 18px }
 header > div, .bar h2, #body { flex:1 }
 header button { padding:6px 9px }
-#notice { padding:8px 18px; background:var(--bg); color:var(--accent) }
+#notice, #volatile { padding:8px 18px; background:var(--bg); color:var(--accent) }
 nav { border-bottom:1px solid var(--line); gap:0; padding:0 8px }
 nav button { border:none; border-radius:0; border-bottom:3px solid transparent; color:var(--muted); padding:8px 16px }
 nav [aria-current] { color:var(--accent); border-color:var(--accent) }

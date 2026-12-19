@@ -1,0 +1,128 @@
+"use strict";
+
+function openMessages(name) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("messages", {keyPath:"seq"});
+    open.onerror = open.onblocked = reject;
+    open.onsuccess = () => {
+      const db = open.result;
+      const close = () => db.close();
+      db.onversionchange = close;
+      const run = change => new Promise((done, fail) => {
+        const tx = db.transaction("messages", "readwrite");
+        const request = change(tx.objectStore("messages"));
+        // A successful request can still be rolled back before commit.
+        tx.oncomplete = () => done(request?.result);
+        tx.onabort = fail;
+      });
+      resolve({close, run});
+    };
+  });
+}
+
+class MessageHistory {
+  constructor(key, unavailable) {
+    this.key = key;
+    this.unavailable = unavailable;
+    this.chats = new Map();
+    this.order = new Set();
+    this.seq = 0;
+  }
+
+  async load(open = openMessages) {
+    try {
+      this.store = await open("MeshCore-" + this.key);
+      for (const message of await this.store.run(s => s.getAll())) {
+        if (message.status === "Sending…") message.status = "Send uncertain";
+        this.insert(message);
+      }
+    } catch {
+      this.fallback();
+    }
+  }
+
+  fallback() {
+    this.store?.close();
+    this.store = null;
+    this.unavailable();
+  }
+
+  write(change) {
+    return this.store?.run(change).catch(() => this.fallback());
+  }
+
+  chat(id) {
+    if (!this.chats.has(id)) this.chats.set(id, {messages:[], unread:0, draft:""});
+    return this.chats.get(id);
+  }
+
+  insert(message) {
+    this.seq = message.seq;
+    this.order.add(message);
+    const thread = this.chat(message.id);
+    thread.messages.push(message);
+    if (message.unread) thread.unread++;
+  }
+
+  append(message, visible) {
+    const {id, time, sender, body} = message;
+    const {messages} = this.chat(id);
+    if (!message.mine && messages.some(m => !m.mine && m.time === time && m.sender === sender && m.body === body)) return;
+    message.seq = this.seq + 1;
+    message.unread = !message.mine && !visible;
+    this.insert(message);
+
+    // Use arrival order because sender clocks can disagree.
+    let oldest;
+    if (messages.length > 500) oldest = messages[0];
+    else if (this.order.size > 5000) oldest = this.order.values().next().value;
+    if (oldest) {
+      this.order.delete(oldest);
+      const thread = this.chat(oldest.id);
+      thread.messages.shift();
+      if (oldest.unread) thread.unread--;
+      if (!thread.messages.length && !thread.draft) this.chats.delete(oldest.id);
+    }
+    return this.write(s => {
+      s.put(message);
+      if (oldest) s.delete(oldest.seq);
+    });
+  }
+
+  markRead(thread) {
+    if (!thread.unread) return;
+    const changed = thread.messages.filter(m => m.unread);
+    for (const m of changed) m.unread = false;
+    thread.unread = 0;
+    return this.write(s => changed.forEach(m => s.put(m)));
+  }
+
+  status(message, status) {
+    if (!this.order.has(message)) return;
+    message.status = status;
+    return this.write(s => s.put(message));
+  }
+
+  forget(id) {
+    const thread = this.chats.get(id);
+    if (!thread) return;
+    this.chats.delete(id);
+    for (const m of thread.messages) this.order.delete(m);
+    return this.write(s => thread.messages.forEach(m => s.delete(m.seq)));
+  }
+
+  clear() {
+    for (const [id, thread] of this.chats) {
+      if (!thread.draft) this.chats.delete(id);
+      else {
+        thread.messages = [];
+        thread.unread = 0;
+      }
+    }
+    this.order.clear();
+    return this.write(s => s.clear());
+  }
+}
+
+if (typeof module !== "undefined") module.exports = MessageHistory;

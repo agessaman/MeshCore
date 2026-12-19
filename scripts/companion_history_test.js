@@ -1,0 +1,97 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const MessageHistory = require("../webui/companion/history.js");
+
+// Clone on both sides so a missed write cannot pass through a shared reference.
+const databases = new Map();
+function open(name) {
+  if (!databases.has(name)) databases.set(name, new Map());
+  const rows = databases.get(name);
+  const store = {
+    getAll: () => ({result:structuredClone([...rows.values()])}),
+    put: row => rows.set(row.seq, structuredClone(row)),
+    delete: seq => rows.delete(seq),
+    clear: () => rows.clear()
+  };
+  return {close() {}, run:async change => change(store)?.result};
+}
+
+const first = "01".repeat(32), second = "01".repeat(31) + "02";
+const peer = "ab".repeat(6);
+async function load(key = first) {
+  const history = new MessageHistory(key, assert.fail);
+  await history.load(open);
+  return history;
+}
+
+async function test() {
+  let history = await load();
+  const direct = {id:peer, time:45, body:"hello", sender:null};
+  await history.append({...direct});
+  await history.append({...direct, id:0});
+  history.chat(peer).draft = "private";
+  const other = await load(second);
+  assert.equal(other.chats.size, 0);
+  await other.append({...direct, body:"other radio"});
+
+  history = await load();
+  await history.append({...direct, path:3, snr:4});
+  assert.equal(history.chat(peer).draft, "");
+  assert.equal(history.chat(peer).unread, 1);
+  assert.equal(history.chat(peer).messages.length, 1);
+  assert.equal(history.chat(0).unread, 1);
+  await history.markRead(history.chat(peer));
+  await history.append({...direct}, true);
+  await history.append({...direct, body:"different"}, true);
+  await history.append({...direct, sender:"aabbccdd"});
+  await history.append({...direct, time:46});
+  for (const status of ["Sent", "Confirmed", "Failed", "Sending…"]) {
+    const mine = {...direct, mine:true, status:"Sending…"};
+    await history.append(mine);
+    await history.status(mine, status);
+  }
+  history = await load();
+  const thread = history.chat(peer);
+  assert.equal(thread.unread, 2);
+  assert.equal(thread.messages.length, 8);
+  assert.deepEqual(thread.messages.slice(4).map(m => m.status), ["Sent", "Confirmed", "Failed", "Send uncertain"]);
+  await history.forget(0);
+  assert.equal((await load()).chats.has(0), false);
+  await history.clear();
+  await history.status(thread.messages.at(-1), "Confirmed");
+  assert.equal((await load()).chats.size, 0);
+  assert.equal((await load(second)).chat(peer).messages[0].body, "other radio");
+
+  for (let i = 0; i < 501; i++) await history.append({id:0, time:501-i, body:"same"});
+  history = await load();
+  assert.equal(history.chat(0).messages.length, 500);
+  assert.equal(history.chat(0).messages[0].time, 500);
+  assert.equal(history.chat(0).unread, 500);
+  for (let i = 0; i < 4501; i++) await history.append({id:1 + i % 10, time:i, body:"new"});
+  history = await load();
+  assert.equal(history.order.size, 5000);
+  assert.equal(history.chat(0).messages[0].time, 499);
+  assert.equal(history.chat(0).unread, 499);
+
+  let failures = 0;
+  const temporary = new MessageHistory("private", () => failures++);
+  await temporary.load(() => { throw Error("blocked"); });
+  await temporary.append({...direct});
+  await temporary.append({...direct});
+  assert.equal(temporary.chat(peer).unread, 1);
+  assert.equal(failures, 1);
+  const full = new MessageHistory("full", () => failures++);
+  await full.load(open);
+  full.store.run = async () => { throw Error("quota"); };
+  await full.append({...direct});
+  await full.append({...direct, id:4});
+  assert.equal(full.order.size, 2);
+  assert.equal(failures, 2);
+  console.log("Companion history tests passed");
+}
+
+test().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

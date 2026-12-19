@@ -6,8 +6,8 @@
   const main = document.querySelector("main");
   const now = () => Math.floor(Date.now() / 1000);
   const stamp = time => new Date(time * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
-  const contacts = new Map(), discovered = new Map(), chats = new Map(), pending = new Map();
-  let slots = [], self, device, firmware, active, editing, link, reconnect, delay = 1, generation = 0;
+  const contacts = new Map(), discovered = new Map(), pending = new Map();
+  let slots = [], self, archive, device, firmware, active, editing, link, reconnect, delay = 1, generation = 0;
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -140,7 +140,7 @@
       } else if (frame.code === 0x82) {
         const entry = pending.get(frame.ack);
         if (entry) {
-          entry.status = "Confirmed";
+          archive.status(entry, "Confirmed");
           pending.delete(frame.ack);
           renderChat(true);
         }
@@ -161,8 +161,10 @@
         if (error.radio !== 2) throw error;
         contacts.delete(key);
       }
-      renderContacts();
-      renderChat(true);
+      if (this.ready) {
+        renderContacts();
+        renderChat(true);
+      }
     }
 
     async drain() {
@@ -174,7 +176,7 @@
           this.waiting = false;
           const message = await this.request(cmd.next(), 7, 8, 10, 16, 17, 27);
           if (message.code === 10 && !this.waiting) break;
-          if (message.body !== undefined) append(message);
+          if (message.body !== undefined) await append(message);
         }
       } catch (error) {
         this.fail(error);
@@ -183,9 +185,35 @@
       }
     }
 
+    async restoreHistory(key) {
+      const same = archive?.key === key;
+      if (same && !archive.store) return;
+      const next = new MessageHistory(key, () => {
+        if (archive === next) $("volatile").hidden = false;
+      });
+      // Another tab may have received or cleared messages while disconnected.
+      await next.load();
+      if (link !== this) return next.store?.close();
+      if (same) {
+        if (!next.store) return archive.fallback();
+        for (const [id, thread] of archive.chats) {
+          if (thread.draft) next.chat(id).draft = thread.draft;
+        }
+      } else {
+        discovered.clear();
+        active = undefined;
+        slots = [];
+        $("body").value = $("filter").value = "";
+      }
+      archive?.store?.close();
+      archive = next;
+      $("volatile").hidden = !!archive.store;
+    }
+
     async initialize() {
       device = await this.request(cmd.query(), 13);
       self = await this.request(cmd.start(), 5);
+      await this.restoreHistory(self.key);
       $("status").textContent = "Loading contacts and channels…";
       const rows = await this.request(cmd.contacts(), 4);
       contacts.clear();
@@ -197,14 +225,17 @@
       for (let i = 0; i < 256; i++) {
         try {
           const slot = await this.request(cmd.channel(i), 18);
-          if (slots[i] && slots[i].secret !== slot.secret) forgetChannel(i);
           channels.push(slot);
         } catch (error) {
           if (error.radio === 2) break;
           throw error;
         }
       }
-      for (let i = channels.length; i < slots.length; i++) forgetChannel(i);
+      for (const [id, thread] of archive.chats) {
+        if (typeof id === "number" && (thread.messages[0]?.channel ?? slots[id]?.tag) !== channels[id]?.tag) {
+          forgetChannel(id);
+        }
+      }
       slots = channels;
       await stats();
       fillSettings();
@@ -251,7 +282,7 @@
     else showError("Could not open a WebSocket to the radio.");
   }
 
-  async function connect(retried = false) {
+  async function connect(retried = false, resume = false) {
     const attempt = ++generation;
     $("login").hidden = true;
     main.hidden = false;
@@ -284,14 +315,18 @@
         clearTimeout(timer);
         current.abort?.(Error("Radio disconnected."));
         if (attempt !== generation) return;
+        pending.clear();
         link = null;
         if (opened || event.code === 4001) retry(event.code);
         else upgradeFailed(retried);
       };
     } catch (error) {
       if (attempt !== generation) return;
-      if (error.status === 401) location.reload();
-      else if (error.status || retried) showError(error.message);
+      if (error.status === 401) {
+        if (!resume) return location.reload();
+        main.hidden = true;
+        $("login").hidden = false;
+      } else if (error.status || retried) showError(error.message);
       else retry();
     }
   }
@@ -351,23 +386,19 @@
     return entries;
   }
 
-  function chat(id) {
-    if (!chats.has(id)) chats.set(id, {messages:[], unread:0, draft:""});
-    return chats.get(id);
-  }
-
   function append(message) {
-    const conversation = chat(message.id);
-    conversation.messages.push(message);
-    if (!message.mine) conversation.unread++;
-    if (active === message.id && !$("chats").hidden) renderChat(true);
+    if (typeof message.id === "number") message.channel = slots[message.id]?.tag;
+    const opened = active === message.id && !$("chats").hidden;
+    const saved = archive.append(message, opened && !document.hidden);
+    if (opened) renderChat(true);
     else renderThreads();
+    return saved;
   }
 
   function renderThreads() {
     const entries = targets();
     let total = 0;
-    for (const [id, thread] of chats) {
+    for (const [id, thread] of archive.chats) {
       total += thread.unread;
       if (!entries.has(id) && thread.messages.length) entries.set(id, "Unknown " + id);
     }
@@ -378,7 +409,7 @@
     list.replaceChildren();
     for (const [id, name] of entries) {
       if (!name.toLowerCase().includes(filter)) continue;
-      const thread = chats.get(id);
+      const thread = archive.chats.get(id);
       const messages = thread?.messages;
       const item = element("button", "");
       item.chatId = id;
@@ -398,7 +429,7 @@
 
   function openChat(id) {
     active = id;
-    $("body").value = id === undefined ? "" : chat(id).draft;
+    $("body").value = id === undefined ? "" : archive.chat(id).draft;
     show("chats");
     if (!$("compose").hidden) $("body").focus();
     else if (id === undefined) $("filter").focus();
@@ -415,17 +446,17 @@
     $("compose").hidden = !target;
     log.replaceChildren();
     if (opened) {
-      const thread = chat(active);
-      if (!$("chats").hidden && !document.hidden) thread.unread = 0;
+      const thread = archive.chat(active);
+      if (!$("chats").hidden && !document.hidden) archive.markRead(thread);
       for (const message of thread.messages) {
         const body = (message.sender ? message.sender + " · " : "") + message.body;
         const row = element("div", body, message.mine ? "message mine" : "message");
         row.append(element("small", stamp(message.time) + (message.status ? " · " + message.status : "")));
         log.append(row);
       }
-      if (!thread.messages.length) log.append(element("p", "No messages this session."));
+      if (!thread.messages.length) log.append(element("p", "No messages yet."));
     } else {
-      log.append(element("p", "Messages stay in this tab until you log out or reload."));
+      log.append(element("p", "Select a contact or channel to read and send messages."));
     }
     log.scrollTop = !scroll || nearEnd ? log.scrollHeight : previous;
     renderThreads();
@@ -433,7 +464,7 @@
 
   $("filter").oninput = renderThreads;
   $("back").onclick = () => openChat(undefined);
-  $("body").oninput = () => chat(active).draft = $("body").value;
+  $("body").oninput = () => archive.chat(active).draft = $("body").value;
   document.onvisibilitychange = () => {
     if (!document.hidden && !main.hidden && !$("chats").hidden) renderChat();
   };
@@ -444,21 +475,21 @@
     const data = group ? cmd.group(id,time,body,self.name) : cmd.direct(id,time,body);
     const message = {id, time, body, mine:true, status:"Sending…"};
     append(message);
-    chat(id).draft = $("body").value = "";
+    archive.chat(id).draft = $("body").value = "";
     try {
       const response = await request(data, group ? 0 : 6);
-      message.status = "Sent";
+      archive.status(message, "Sent");
       if (response.ack) {
         pending.set(response.ack, message);
         setTimeout(() => {
           if (pending.get(response.ack) !== message) return;
           pending.delete(response.ack);
-          message.status = "Sent · no confirmation";
+          archive.status(message, "Sent · no confirmation");
           renderChat(true);
         }, Math.max(10000, response.timeout * 2));
       }
     } catch (error) {
-      message.status = error.radio ? "Rejected" : "Send uncertain";
+      archive.status(message, error.radio ? "Failed" : "Send uncertain");
       throw error;
     } finally {
       renderChat(true);
@@ -546,7 +577,7 @@
   }
 
   function forgetChannel(index) {
-    chats.delete(index);
+    archive.forget(index);
     if (active === index) {
       active = undefined;
       $("body").value = "";
@@ -590,6 +621,15 @@
     $("power").max = self.maxPower;
   }
 
+  $("clear").onclick = () => run($("clear"), async () => {
+    if (!confirm("Clear all messages for this radio on this browser?")) return;
+    pending.clear();
+    const saved = archive.clear();
+    renderChat();
+    await saved;
+    if (archive.store) notice("Message history cleared.");
+    else notice("Cleared this tab only. Browser storage unavailable.", true);
+  });
   $("refresh").onclick = () => run($("refresh"), async () => {
     await stats();
     notice("Stats updated.");
@@ -637,4 +677,8 @@
     }
     notice("Radio saved.");
   });
+
+  if (location.protocol === "http:" && performance.getEntriesByType("navigation")[0]?.type === "reload") {
+    connect(false, true);
+  }
 })();

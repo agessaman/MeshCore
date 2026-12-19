@@ -22,6 +22,7 @@
     <button id="logout">Log out</button>
   </header>
   <div id="notice" role="status"></div>
+  <small id="volatile" role="status" hidden>Browser storage unavailable. New messages only stay in this tab.</small>
   <nav aria-label="Companion">
     <button data-view="chats">Chats <span id="unread"></span></button>
     <button data-view="contacts">Contacts</button>
@@ -63,6 +64,9 @@
     <div class="actions"><button id="refresh">Refresh stats</button><button id="sync">Sync time</button></div>
     <h3>Send advert</h3>
     <div class="actions"><button id="local">Zero-hop</button><button id="flood">Flood</button></div>
+    <h3>Message history</h3>
+    <p>This browser receives and stores queued messages from the radio, so other apps won’t get them.</p>
+    <button id="clear" class="danger">Clear message history on this browser</button>
     <form id="identity">
       <h3>Node</h3>
       <label>Name<input id="name" required maxlength="31"></label>
@@ -88,6 +92,7 @@
   </section>
 </main>
 <script src="protocol.js"></script>
+<script src="history.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

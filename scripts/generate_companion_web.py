@@ -23,6 +23,7 @@ FLAG = "ENABLE_COMPANION_WEB_UI"
 ASSETS = {
     '<link rel="stylesheet" href="style.css">': ("style.css", "style"),
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
+    '<script src="history.js"></script>': ("history.js", "script"),
     '<script src="app.js"></script>': ("app.js", "script"),
 }
 
