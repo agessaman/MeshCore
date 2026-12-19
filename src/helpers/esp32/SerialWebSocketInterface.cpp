@@ -2,64 +2,87 @@
 
 #include "SerialWebSocketInterface.h"
 #include <ESPAsyncWebServer.h>
+#include <WiFi.h>
 
 namespace {
 using Guard = std::lock_guard<std::recursive_mutex>;
-constexpr char protocolHeader[] = "Sec-WebSocket-Protocol";
-constexpr char protocol[] = "meshcore-companion-v1";
+constexpr char linkEpoch[] = "companion-link";
 
-bool offersProtocol(const char* list) {
-  while (*list) {
-    list += strspn(list, " \t,");
-    size_t len = strcspn(list, ",");
-    const char* end = list + len;
-    while (len && (list[len - 1] == ' ' || list[len - 1] == '\t')) --len;
-    if (len == sizeof(protocol) - 1 && !memcmp(list, protocol, len)) return true;
-    list = end;
-  }
-  return false;
-}
-
-// ESPAsyncWebServer echoes the whole offer by default.
-void selectProtocol(AsyncWebServerRequest* request, ArMiddlewareNext next) {
-  bool offered = false;
+// ESPAsyncWebServer echoes the entire protocol header.
+bool exactProtocol(AsyncWebServerRequest* request) {
+  bool found = false;
   for (const auto& header : request->getHeaders()) {
-    if (header.name().equalsIgnoreCase(protocolHeader) && offersProtocol(header.value().c_str())) {
-      offered = true;
-      break;
-    }
+    if (!header.name().equalsIgnoreCase("Sec-WebSocket-Protocol")) continue;
+    if (found || header.value() != "meshcore-companion-v1") return false;
+    found = true;
   }
-  request->removeHeader(protocolHeader);
-  next();
-  auto* response = request->getResponse();
-  if (offered && response && response->code() == 101) response->addHeader(protocolHeader, protocol);
+  return found;
 }
 }
 
 SerialWebSocketInterface::SerialWebSocketInterface() = default;
 
 void SerialWebSocketInterface::begin(AsyncWebServer& server, const char* path, Authorizer authorize, void* ctx) {
-  auto* ws = new AsyncWebSocket(path);
-  ws->handleHandshake([this, authorize, ctx](AsyncWebServerRequest* request) {
-    return isEnabled() && authorize && authorize(ctx, request);
+  if (_socket) return;
+  _socket = new AsyncWebSocket(path);
+  WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED || event == ARDUINO_EVENT_WIFI_STA_LOST_IP ||
+        event == ARDUINO_EVENT_WIFI_STA_STOP) invalidateLink();
   });
-  ws->addMiddleware(selectProtocol);
-  ws->onEvent([this](AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType event,
-                     void* arg, uint8_t* data, size_t len) {
+  _socket->handleHandshake([this, authorize, ctx](AsyncWebServerRequest* request) {
+    if (!authorize || !exactProtocol(request) || request->header("Sec-WebSocket-Version") != "13") return false;
+    {
+      Guard guard(_lock);
+      if (!isEnabled()) return false;
+      request->setAttribute(linkEpoch, (long)_linkEpoch);
+    }
+    return authorize(ctx, request);
+  });
+  _socket->onEvent([this](AsyncWebSocket* socket, AsyncWebSocketClient* client, AwsEventType event,
+                          void* arg, uint8_t* data, size_t len) {
     Guard guard(_lock);
+    const uint32_t id = client->id();
     if (event == WS_EVT_CONNECT) {
-      if (_client || !isEnabled()) {
+      auto* request = static_cast<AsyncWebServerRequest*>(arg);
+      if (!isEnabled() || !request || request->getAttribute(linkEpoch, -1L) != (long)_linkEpoch) {
+        client->close(1001);
+        return;
+      }
+      if (_clientId || _closingId) {
         client->close(4001, "busy");
         return;
       }
-      _client = client;
-      ++_generation;
-    } else if (client == _client) {
-      if (event == WS_EVT_DISCONNECT) disconnect();
-      if (event == WS_EVT_DATA) receive(arg, data, len);
+
+      _clientId = id;
+      _frames.transition();
+      client->setCloseClientOnQueueFull(false);
+      // WS_EVT_DISCONNECT runs in the destructor, too late to protect a concurrent send.
+      client->client()->onDisconnect([this, socket, id](void*, AsyncClient* tcp) {
+        {
+          Guard guard(_lock);
+          if (_clientId == id) detach();
+          if (_closingId == id) _closingId = 0;
+        }
+        // Mirror the library's disconnect handler on the single AsyncTCP task.
+        for (auto& peer : socket->getClients()) {
+          if (peer.id() != id) continue;
+          peer._onDisconnect();
+          break;
+        }
+        delete tcp;
+      });
+    } else if (id == _clientId) {
+      if (event == WS_EVT_DISCONNECT) detach();
+      if (event == WS_EVT_DATA) {
+        uint16_t code = receive(arg, data, len);
+        if (code) {
+          detach();
+          client->close(code, code == 1013 ? "queue full" : nullptr);
+        }
+      }
     }
   });
-  server.addHandler(ws);
+  server.addHandler(_socket);
 }
 
 void SerialWebSocketInterface::enable() {
@@ -69,99 +92,99 @@ void SerialWebSocketInterface::enable() {
 void SerialWebSocketInterface::disable() {
   Guard guard(_lock);
   _enabled = false;
-  disconnect(1001);
+  invalidateLink();
+}
+
+void SerialWebSocketInterface::invalidateLink() {
+  Guard guard(_lock);
+  ++_linkEpoch;
+  detach(1001);
 }
 
 bool SerialWebSocketInterface::isConnected() const {
   Guard guard(_lock);
-  return _client && _client->status() == WS_CONNECTED;
+  return _clientId != 0;
 }
 
 uint32_t SerialWebSocketInterface::connectionGeneration() const {
   Guard guard(_lock);
-  return _generation;
+  return _frames.generation;
 }
 
 void SerialWebSocketInterface::onSessionBusy() {
   Guard guard(_lock);
-  disconnect(4001, "busy");
+  detach(4001);
 }
 
-void SerialWebSocketInterface::disconnect(uint16_t code, const char* reason) {
-  if (!_client) return;
-  auto* client = _client;
-  _client = nullptr;
-  ++_generation;
-#ifdef COMPANION_EXCLUSIVE_SESSION
-  _receivedFrame = false;
-#endif
-  _recv.clear();
-  _send.clear();
+void SerialWebSocketInterface::detach(uint16_t code) {
+  if (!_clientId) return;
+  if (code) {
+    _closingId = _clientId;
+    _closeCode = code;
+  }
+  _clientId = 0;
+  _frames.transition();
   _assembling = false;
-  _used = _offset = 0;
-  if (code) client->close(code, reason);
+  _offset = 0;
 }
 
-void SerialWebSocketInterface::receive(const void* arg, const uint8_t* data, size_t len) {
+uint16_t SerialWebSocketInterface::receive(const void* arg, const uint8_t* data, size_t len) {
   const auto& info = *static_cast<const AwsFrameInfo*>(arg);
-  if (info.opcode == WS_TEXT) return disconnect(1003);
+  if (info.opcode == WS_TEXT) return 1003;
+  if (info.index != _offset || info.index > info.len || len > info.len - info.index) return 1002;
 
   // The TCP chunk index restarts at zero for each WebSocket continuation.
   if (info.index == 0) {
-    if (info.opcode != (_assembling ? WS_CONTINUATION : WS_BINARY)) return disconnect(1002);
-    if (info.len > MAX_FRAME_SIZE - _used) return disconnect(1009);
+    if (info.opcode != (_assembling ? WS_CONTINUATION : WS_BINARY)) return 1002;
+    if (info.len > MAX_FRAME_SIZE - _frames.used()) return 1009;
     _assembling = true;
   }
-  if (!_assembling || info.index != _offset || info.index > info.len || len > info.len - info.index) {
-    return disconnect(1002);
-  }
-  if (len > MAX_FRAME_SIZE - _used) return disconnect(1009);
-  if (len) memcpy(_message + _used, data, len);
-  _used += len;
+  if (!_frames.append(data, len)) return 1009;
   _offset += len;
-  if (_offset != info.len) return;
+  if (_offset != info.len) return 0;
   _offset = 0;
-  if (!info.final) return;
-  if (!_used) return disconnect(1003);
-  if (!_recv.push(_message, _used)) return disconnect(1013, "queue full");
-  _used = 0;
+  if (!info.final) return 0;
+  if (!_frames.used()) return 1003;
   _assembling = false;
+  return _frames.finish() ? 0 : 1013;
 }
 
 size_t SerialWebSocketInterface::checkRecvFrame(uint8_t dest[]) {
   Guard guard(_lock);
-  const size_t len = _recv.pop(dest);
-#ifdef COMPANION_EXCLUSIVE_SESSION
-  if (len) _receivedFrame = true;
-#endif
-  return len;
+  return _frames.read(dest);
 }
 
 size_t SerialWebSocketInterface::writeFrame(const uint8_t src[], size_t len) {
   Guard guard(_lock);
-#ifdef COMPANION_EXCLUSIVE_SESSION
-  // A reconnect may occur after the manager checks the owner generation.
-  if (!_receivedFrame) return 0;
-#endif
-  if (!_client || _client->status() != WS_CONNECTED) return 0;
-  return _send.push(src, len) ? len : 0;
-}
-
-bool SerialWebSocketInterface::canSend() const {
-  return _client && _client->status() == WS_CONNECTED && _client->canSend() &&
-         _client->queueLen() < COMPANION_WS_QUEUE_SIZE;
+  return _clientId && _frames.write(src, len) ? len : 0;
 }
 
 bool SerialWebSocketInterface::isWriteBusy() const {
   Guard guard(_lock);
-  return _client && (_send.full() || !canSend());
+  return _frames.send.full();
 }
 
 void SerialWebSocketInterface::loop() {
+  uint32_t id;
+  {
+    Guard guard(_lock);
+    id = _closingId ? _closingId : _clientId;
+    if (!id) return;
+  }
+  // CONNECT holds the server lock before taking ours. Look up first and revalidate under ours.
+  auto* client = _socket->client(id);
   Guard guard(_lock);
-  while (const auto* frame = _send.front()) {
-    if (!canSend() || !_client->binary(frame->buf, frame->len)) break;
-    _send.pop();
+  if (id == _closingId) {
+    _closingId = 0;
+    if (client) client->close(_closeCode, _closeCode == 4001 ? "busy" : nullptr);
+    return;
+  }
+  if (id != _clientId) return;
+  if (!client) return detach();
+  while (const auto* frame = _frames.send.front()) {
+    if (!client->canSend() || client->queueLen() >= COMPANION_WS_QUEUE_SIZE ||
+        !client->binary(frame->buf, frame->len)) break;
+    _frames.send.pop();
   }
 }
 

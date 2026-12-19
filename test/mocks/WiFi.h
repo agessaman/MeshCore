@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -38,3 +39,12 @@ struct WiFiServer {
     return client;
   }
 };
+
+enum WiFiEvent_t { ARDUINO_EVENT_WIFI_STA_DISCONNECTED, ARDUINO_EVENT_WIFI_STA_LOST_IP, ARDUINO_EVENT_WIFI_STA_STOP };
+struct WiFiEventInfo_t {};
+struct MockWiFi {
+  using Callback = std::function<void(WiFiEvent_t, WiFiEventInfo_t)>;
+  Callback notify;
+  void onEvent(Callback handler) { notify = handler; }
+};
+inline MockWiFi WiFi;
