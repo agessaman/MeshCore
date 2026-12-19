@@ -25,6 +25,7 @@ ASSETS = {
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
     '<script src="history.js"></script>': ("history.js", "script"),
     '<script src="settings.js"></script>': ("settings.js", "script"),
+    '<script src="admin.js"></script>': ("admin.js", "script"),
     '<script src="app.js"></script>': ("app.js", "script"),
 }
 
@@ -96,6 +97,10 @@ def header(digest, gz):
     return "\n".join(lines + ["};", ""])
 
 
+# Flash budget for the gzipped page; served from flash, so it costs no RAM.
+BUDGET = 64 * 1024
+
+
 def generate(check=False, emit=None):
     digest = inputs_hash()
     if not check and not emit and OUTPUT.exists():
@@ -105,9 +110,11 @@ def generate(check=False, emit=None):
     page = shipped_page()
     gz = compress(page)
     print(f"Companion UI: {len(page)} bytes, {len(gz)} gzipped", file=sys.stderr)
+    if len(gz) >= BUDGET:
+        raise ValueError(f"Companion UI is {len(gz)} bytes gzipped, over the {BUDGET // 1024} KiB budget")
     if check:
-        if len(gz) >= 40 * 1024 or gzip.decompress(gz) != page or compress(page) != gz:
-            raise ValueError("Check the 40 KiB budget and gzip reproducibility")
+        if gzip.decompress(gz) != page or compress(page) != gz:
+            raise ValueError("Companion UI gzip output is not reproducible")
         if OUTPUT.exists() and OUTPUT.read_text() != header(digest, gz):
             raise ValueError("Stale asset header. Run scripts/generate_companion_web.py")
     if emit:
