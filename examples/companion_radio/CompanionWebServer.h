@@ -1,0 +1,49 @@
+#pragma once
+
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+
+#ifndef ENABLE_WIFI_INTERFACE
+#error "ENABLE_COMPANION_WS requires ENABLE_WIFI_INTERFACE"
+#endif
+#ifndef COMPANION_HTTP_PORT
+#define COMPANION_HTTP_PORT 80
+#endif
+#ifndef COMPANION_WS_PORT
+#define COMPANION_WS_PORT 8765
+#endif
+
+#include <ESPAsyncWebServer.h>
+#include <helpers/esp32/SerialWebSocketInterface.h>
+#include <mutex>
+#include "CompanionWebAuth.h"
+
+class CompanionWebServer {
+public:
+  CompanionWebServer();
+  void begin(const char* version);
+  void loop(const char* nodeName);
+  bool handleCommand(const char* command, char* reply);
+  SerialWebSocketInterface& interface() { return _ws; }
+
+private:
+  SerialWebSocketInterface _ws;
+  AsyncWebServer _http, _wsServer;
+  std::mutex _mutex;
+  CompanionWebAuth _auth;
+  char _password[CompanionWebAuth::MaxPassword + 1] = {};
+  bool _seen = false;
+  char _node[32] = {};
+  const char* _version = nullptr;
+  uint32_t _lastCheck = 0;
+
+  bool loadPassword();
+  bool savePassword(const char* password, bool seen);
+  void login(AsyncWebServerRequest* request);
+  void logout(AsyncWebServerRequest* request);
+  void session(AsyncWebServerRequest* request, bool issueTicket);
+  static bool authorize(void* ctx, AsyncWebServerRequest* request);
+};
+
+extern CompanionWebServer companion_web;
+
+#endif
