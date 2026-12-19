@@ -70,15 +70,6 @@ static bool fillRandomBytes(uint8_t* output, size_t byte_count) {
   return true;
 }
 
-static void bytesToHex(char* output, const uint8_t* bytes, size_t byte_count) {
-  static const char HEX_DIGITS[] = "0123456789ABCDEF";
-  for (size_t i = 0; i < byte_count; ++i) {
-    output[i * 2] = HEX_DIGITS[bytes[i] >> 4];
-    output[i * 2 + 1] = HEX_DIGITS[bytes[i] & 0x0f];
-  }
-  output[byte_count * 2] = '\0';
-}
-
 // Key classification (allowlist, secret detection, slot-prefix parsing) lives in
 // helpers/WebConfigKeys.h so it can be unit-tested on the host. Thin aliases keep
 // the call sites below readable.
@@ -394,9 +385,10 @@ bool WebConfigServer::startLanMode(bool initial_setup, char reply[], bool pin_ne
     return false;
   }
   memcpy(_session_secret, session_entropy, sizeof(_session_secret));
+  _login = WebConfigLogin();
   _session_generation = 0;
   if (_initial_setup) {
-    bytesToHex(_setup_code, session_entropy + sizeof(_session_secret), 6);
+    wcBytesToHex(_setup_code, session_entropy + sizeof(_session_secret), 6);
   } else {
     _setup_code[0] = 0;
   }
@@ -578,6 +570,10 @@ void WebConfigServer::tick(uint32_t now) {
     return;
   }
   if (_mode == MODE_OFF) return;
+  {
+    WCLock lock(_mux);
+    _login.expire(millis());  // fresh under the lock, or a just-issued challenge reads as expired
+  }
 
   if (!_board_cmds_probed) probeBoardCommands();
 
@@ -755,8 +751,11 @@ void WebConfigServer::drainBatch(uint32_t now) {
   // Wi-Fi onboarding is recorded by the stored SSID; only Ethernet LAN setup needs the marker.
   if (_initial_setup && _admin_pwd_set && _batch_all_ok && _mode == MODE_LAN) {
     if (_cb->onInitialSetupComplete()) {
+      // Under _mux: handleLogin picks the credential from these two fields.
+      WCLock lock(_mux);
       _initial_setup = false;
       _setup_code[0] = 0;
+      _login.clear();
     } else {
       _batch_all_ok = false;
     }
@@ -848,6 +847,7 @@ void WebConfigServer::registerRoutes() {
     dispatchRequest(r, &WebConfigServer::handleRoot, false); });
   _server->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleStatus); });
   _server->on("/api/presets", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handlePresets); });
+  _server->on("/api/login", HTTP_GET, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleLogin); });
   _server->on("/api/login", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleLogin); },
               NULL, collectBody);
   _server->on("/api/logout", HTTP_POST, [](AsyncWebServerRequest* r) { dispatchRequest(r, &WebConfigServer::handleLogout); });
@@ -991,17 +991,37 @@ void WebConfigServer::handleLogin(AsyncWebServerRequest* req) {
     req->send(429, "application/json", "{\"error\":\"locked, retry in 30s\"}");
     return;
   }
+  if (req->method() == HTTP_GET) {
+    char json[48];
+    snprintf(json, sizeof(json), "{\"nonce\":\"%s\"}", _login.issue(now, _session_secret));
+    auto* res = req->beginResponse(200, "application/json", json);
+    res->addHeader("Cache-Control", "no-store");
+    req->send(res);
+    return;
+  }
   const char* body = (const char*)req->_tempObject;
   DynamicJsonDocument doc(256);
   if (!body || deserializeJson(doc, body) != DeserializationError::Ok) {
     req->send(400, "application/json", "{\"error\":\"bad request\"}");
     return;
   }
-  const char* pwd = doc["password"] | "";
+  if (doc["password"].is<const char*>()) {
+    req->send(400, "application/json", "{\"error\":\"reload the page to log in\"}");
+    return;
+  }
+  const char* nonce = doc["nonce"] | "";
+  const char* proof = doc["proof"] | "";
   const char* expected = _initial_setup ? _setup_code : _prefs->password;
   const size_t expected_size = _initial_setup ? sizeof(_setup_code)
                                                : sizeof(_prefs->password);
-  if (!fixedTimeEquals(pwd, expected, expected_size)) {
+  const WebConfigLogin::Result result =
+      _login.verify(now, nonce, proof, expected, expected_size, !_initial_setup);
+  if (result == WebConfigLogin::Stale) {
+    // Not counted toward the lockout: a second tab or an idle page can cause it.
+    req->send(409, "application/json", "{\"error\":\"login expired, try again\",\"retry\":true}");
+    return;
+  }
+  if (result != WebConfigLogin::Ok) {
     if (++_login_fails >= 5) {
       _login_lock_until = now + 30000;
       if (_login_lock_until == 0) _login_lock_until = 1;
@@ -1026,7 +1046,7 @@ void WebConfigServer::handleLogin(AsyncWebServerRequest* req) {
   token_hmac.finalizeHMAC(_session_secret, sizeof(_session_secret),
                           token_bytes, sizeof(token_bytes));
   char session_token[33];
-  bytesToHex(session_token, token_bytes, sizeof(token_bytes));
+  wcBytesToHex(session_token, token_bytes, sizeof(token_bytes));
   memset(token_bytes, 0, sizeof(token_bytes));
   {
     WCLock lock(_mux);

@@ -697,17 +697,78 @@ function show(v){["#v-login","#v-wizard","#v-app"].forEach(function(id){$(id).cl
 function showLogin(){show("#v-login")}
 
 /* ---------- login ---------- */
+// HTTP LAN origins lack SubtleCrypto. Only the login form uses this SHA-256.
+function loginSha256(bytes){
+  var k=[
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  var state=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  var size=Math.ceil((bytes.length+9)/64)*64,buf=new Uint8Array(size),view=new DataView(buf.buffer);
+  buf.set(bytes);buf[bytes.length]=128;view.setUint32(size-4,bytes.length*8);
+  function rot(x,n){return(x>>>n)|(x<<(32-n))}
+  var w=new Uint32Array(64);
+  for(var offset=0;offset<size;offset+=64){
+    var a=state[0],b=state[1],c=state[2],d=state[3],e=state[4],f=state[5],g=state[6],h=state[7];
+    for(var i=0;i<64;i++){
+      if(i<16)w[i]=view.getUint32(offset+4*i);
+      else{
+        var x=w[i-15],y=w[i-2];
+        w[i]=w[i-16]+(rot(x,7)^rot(x,18)^(x>>>3))+w[i-7]+(rot(y,17)^rot(y,19)^(y>>>10));
+      }
+      var t=h+(rot(e,6)^rot(e,11)^rot(e,25))+((e&f)^(~e&g))+k[i]+w[i];
+      var u=(rot(a,2)^rot(a,13)^rot(a,22))+((a&b)^(a&c)^(b&c));
+      h=g;g=f;f=e;e=(d+t)|0;d=c;c=b;b=a;a=(t+u)|0;
+    }
+    state[0]+=a;state[1]+=b;state[2]+=c;state[3]+=d;
+    state[4]+=e;state[5]+=f;state[6]+=g;state[7]+=h;
+  }
+  for(var j=0;j<8;j++)view.setUint32(j*4,state[j]);
+  return buf.slice(0,32);
+}
+
+function loginProof(password,nonce){
+  var utf8=new TextEncoder(),key=utf8.encode(password),msg=utf8.encode("WebConfig login v1:"+nonce);
+  if(key.length>64)key=loginSha256(key);
+  function paddedHash(pad,data){
+    var block=new Uint8Array(64+data.length);
+    block.fill(pad);
+    for(var i=0;i<key.length;i++)block[i]^=key[i];
+    block.set(data,64);
+    return loginSha256(block);
+  }
+  var mac=paddedHash(0x5c,paddedHash(0x36,msg)),hex="";
+  for(var i=0;i<mac.length;i++)hex+=("0"+mac[i].toString(16)).slice(-2);
+  return hex.toUpperCase();
+}
+
+function loginAttempt(password,retries){
+  return api("/api/login").then(function(challenge){
+    if(!/^[0-9A-F]{32}$/.test(challenge.nonce))throw new Error("Reload the login page");
+    return fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({nonce:challenge.nonce,proof:loginProof(password,challenge.nonce)})});
+  })
+  .then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})
+  .then(function(x){ // 409: the challenge went stale (another tab, idle page); fetch a fresh one once
+    return x.s===409&&x.j.retry&&retries>0?loginAttempt(password,retries-1):x;
+  });
+}
 $("#login-form").addEventListener("submit",function(ev){
   ev.preventDefault();
   var btn=$("#login-btn");btn.disabled=true;$("#login-err").textContent="";
-  fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({password:$("#login-pwd").value})})
-  .then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})
+  if(typeof TextEncoder==="undefined"){btn.disabled=false;
+    $("#login-err").textContent="This browser is too old to log in. Use a current browser.";return}
+  loginAttempt($("#login-pwd").value,1)
   .then(function(x){
     btn.disabled=false;
     if(x.s===200){st.authed=true;$("#login-pwd").value="";enterApp()}
     else $("#login-err").textContent=x.j.error||"login failed";
-  }).catch(function(){btn.disabled=false;$("#login-err").textContent="connection error"});
+  }).catch(function(e){btn.disabled=false;$("#login-err").textContent=e.message||"connection error"});
 });
 function doLogout(){post("/api/logout",{}).then(function(){st.authed=false;showLogin()}).catch(function(){})}
 

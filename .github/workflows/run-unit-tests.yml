@@ -28,7 +28,10 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
       - name: Run Unit Tests
-        run: pio test -e native -e native_ota_channel -e native_kiss_modem -e native_jwt_helper -vv
+        run: pio test -e native -e native_ota_channel -e native_kiss_modem -e native_jwt_helper -e native_webconfig_login -vv
+
+      - name: Run login page test
+        run: node test/test_webconfig_login/browser.js webui/index.html
 
       - name: Upload Test Results
         # Upload test results even if the test step failed.
