@@ -28,8 +28,8 @@ def now():
     return int(time.time())
 
 
-def contact(seed, name, kind, hops):
-    return struct.pack("<32sBBB64s32sIiiI", bytes([seed]) * 32, kind, 0, hops, b"", name.encode(),
+def contact(seed, name, kind, hops, flags=0):
+    return struct.pack("<32sBBB64s32sIiiI", bytes([seed]) * 32, kind, flags, hops, b"\x12\x34", name.encode(),
                        now() - 300, 47500000, -122250000, now())
 
 
@@ -53,10 +53,20 @@ class Radio:
         self.params = struct.pack("<IIBB", 915125, 62500, 8, 5)
         self.manual = 1
         self.repeat = 0
-        self.clock = 0
+        self.clock_offset = -30
+        self.start = time.monotonic()
+        self.path_mode = 0
+        self.pin = 0
+        self.multi, self.policy, self.telemetry = 0, 0, 1
+        self.tuning = struct.pack("<II", 0, 1000)
+        self.auto = bytes([4, 0])
+        self.variables = {b"gps": b"1", b"gps_interval": b"60"}
+        self.scope = self.override = b""
+        self.restarting = False
         self.slots = [channel("Public", bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")),
                       bytes(48), channel("#ridge", hashlib.sha256(b"#ridge").digest()), bytes(48)]
-        people = [contact(1, "River", 1, 2), contact(2, "Summit", 2, 255), contact(3, "Camp", 3, 1)]
+        people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255),
+                  contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0)]
         self.people = {row[:32]: row for row in people}
         self.new = contact(4, "Lookout", 1, 0)
         self.messages = deque([message(people[0], "Are you at the trailhead?", True),
@@ -67,10 +77,11 @@ class Radio:
     def command(self, data, writer):
         code, arg = data[0], data[1:]
         if code == 22 and len(arg) == 1:
-            return [struct.pack("<4BI12s40s20sBB", 13, 14, 32, len(self.slots), 0, b"", b"Mock", b"1.0", self.repeat, 0)]
+            return [struct.pack("<4BI12s40s20sBB", 13, 14, 32, len(self.slots), self.pin,
+                                b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
         if code == 1 and len(arg) >= 7:
             return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
-                    bytes([0, 0, 0, self.manual]) + self.params + self.name]
+                    bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
             return [struct.pack("<BI", 2, len(self.people)), *(bytes([3]) + row for row in self.people.values()),
                     struct.pack("<BI", 4, now())]
@@ -85,6 +96,33 @@ class Radio:
             return [struct.pack("<BBII", 6, 0, ack, 3000)]
         if code == 3 and len(data) >= 7 and data[2] < len(self.slots):
             return [OK]
+        if code == 5:
+            return [struct.pack("<BI", 9, now() + self.clock_offset)]
+        if code == 39 and arg == bytes(3):
+            return [bytes([139, 0]) + bytes([99])*6 + bytes.fromhex("00 74 0187 00 67 00d2 01 68 69")]
+        if code == 56 and len(arg) == 1:
+            if arg[0] == 0:
+                return [struct.pack("<BBHIHB", 24, 0, 3910, int(time.monotonic() - self.start), 0, 0)]
+            if arg[0] == 1:
+                return [struct.pack("<BBhbbII", 24, 1, -117, -92, -11, 18, 92)]
+            if arg[0] == 2:
+                return [struct.pack("<BB7I", 24, 2, 64, 17, 9, 8, 52, 12, 1)]
+            return [INVALID]
+        if code == 43:
+            return [bytes([23]) + self.tuning]
+        if code == 40:
+            return [bytes([21]) + b",".join(k + b":" + v for k, v in self.variables.items())]
+        if code == 42 and len(arg) == 33:
+            row = self.people.get(arg[1:])
+            if not row or row[34] == 255:
+                return [MISSING]
+            return [struct.pack("<BIB", 22, now() - 300, row[34]) + row[35:35+row[34]]]
+        if code == 59:
+            return [bytes([25]) + self.auto]
+        if code == 60:
+            return [struct.pack("<B6I", 26, 433000, 433000, 869495, 869495, 918000, 918000)]
+        if code == 64:
+            return [bytes([28]) + self.scope]
         if code == 20:
             return [struct.pack("<BHII", 12, 3910, 112, 1024)]
         if code == 31 and len(arg) == 1:
@@ -101,23 +139,63 @@ class Radio:
                 self.people[arg] = row[:34] + bytes([255]) + row[35:]
             if code == 15:
                 del self.people[arg]
-        elif code == 9 and len(arg) == 147:
-            self.people[arg[:32]] = arg
+        elif code == 9 and len(arg) in (143, 147):
+            self.people[arg[:32]] = arg if len(arg) == 147 else arg + struct.pack("<I", now())
         elif code == 8 and 1 <= len(arg) <= 31:
             self.name = arg
         elif code == 14 and len(arg) == 8:
             self.location = arg
-        elif code == 38 and len(arg) == 1:
+        elif code == 38 and 1 <= len(arg) <= 4:
             self.manual = arg[0]
+            if len(arg) > 1:
+                self.telemetry = arg[1] & 63
+            if len(arg) > 2:
+                self.policy = arg[2]
+            if len(arg) > 3:
+                self.multi = arg[3]
+        elif code == 21 and len(arg) == 8:
+            self.tuning = arg
+        elif code == 37 and len(arg) == 4:
+            pin = int.from_bytes(arg, "little")
+            if pin != 0 and not 100000 <= pin <= 999999:
+                return [INVALID]
+            self.pin = pin
+        elif code == 41 and b":" in arg:
+            key, value = arg.split(b":", 1)
+            if key not in self.variables or not value.isdigit():
+                return [INVALID]
+            if int(value) > (1 if key == b"gps" else 86400):
+                return [INVALID]
+            self.variables[key] = value
+        elif code == 58 and len(arg) in (1, 2):
+            self.auto = arg if len(arg) == 2 else arg + self.auto[1:]
+        elif code == 61 and len(arg) == 2 and not arg[0] and arg[1] < 3:
+            self.path_mode = arg[1]
+        elif code == 63 and len(arg) in (0, 47):
+            if arg and (not arg[0] or arg[30]):
+                return [INVALID]
+            self.scope = arg
+        elif code == 54 and (arg in (bytes([1]), bytes([0])) or len(arg) == 17 and not arg[0]):
+            self.override = arg
+        elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
+            if code == 51:
+                self.__init__()
+            self.restarting = True
+            return []
         elif code == 11 and len(arg) == 11:
+            freq, bw, sf, cr, repeat = struct.unpack("<IIBBB", arg)
+            if repeat and freq not in (433000, 869495, 918000):
+                return [INVALID]
+            if not (150000 <= freq <= 2500000 and 7000 <= bw <= 500000 and 5 <= sf <= 12 and 5 <= cr <= 8):
+                return [INVALID]
             self.params, self.repeat = arg[:10], arg[10]
         elif code == 12 and len(arg) == 1:
             self.power = struct.unpack("b", arg)[0]
         elif code == 6 and len(arg) == 4:
             seconds = int.from_bytes(arg, "little")
-            if seconds < self.clock:
+            if seconds < now() + self.clock_offset:
                 return [INVALID]
-            self.clock = seconds
+            self.clock_offset = seconds - now()
         elif code != 7 or arg not in (bytes([0]), bytes([1])):
             return [INVALID]
         return [OK]
@@ -125,7 +203,7 @@ class Radio:
     async def pushes(self, writer, interval):
         await asyncio.sleep(1)
         if self.new[:32] not in self.people:
-            if not self.manual:
+            if not (self.manual & 1) or self.auto[0] & (1 << self.new[32]):
                 self.people[self.new[:32]] = self.new
             send_frame(writer, bytes([138]) + self.new)
         count = 0
@@ -279,6 +357,7 @@ class Mock:
             send_frame(writer, struct.pack("!H", 4001) + b"busy", 8)
             return
         self.owner, self.owner_sid = writer, sid
+        self.radio.override = b""
         pushes = asyncio.create_task(self.radio.pushes(writer, self.args.interval))
         try:
             while True:
@@ -310,6 +389,12 @@ class Mock:
                 else:
                     for frame in self.radio.command(data, writer):
                         send_frame(writer, frame)
+                    if self.radio.restarting:
+                        self.radio.restarting = False
+                        self.radio.start = time.monotonic()
+                        for session in list(self.sessions):
+                            self.revoke(session)
+                        return
                 await writer.drain()
         finally:
             if self.owner is writer:

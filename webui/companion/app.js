@@ -16,6 +16,52 @@
     return el;
   }
 
+  const paths = {
+    dish:"M4 5a10 10 0 0 0 14 14L4 5Zm6 12-3 5h10M11 12l4-4m-1 0a1 1 0 1 1 2 0 1 1 0 1 1-2 0m1-5a5 5 0 0 1 5 5m-5-8a8 8 0 0 1 8 8",
+    chats:"M4 4h13v11H9l-5 4V4Zm16 4h1v13l-5-3h-4",
+    people:"M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM1 21v-1a7 6 0 0 1 14 0v1m1-17a4 4 0 0 1 0 8m2 3q5 1 5 6",
+    hash:"M10 3 6 21M18 3l-4 18M4 9h17M3 15h17",
+    settings:"M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8M7 4h4v4H7zm7 6h4v4h-4zm-5 6h4v4H9z",
+    logout:"M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5",
+    battery:"M2 6h17v12H2zM22 10v4M5 9v6m3-6v6m3-6v6",
+    sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+    moon:"M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z",
+    search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
+    back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
+    plus:"M4 12h16M12 4v16", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+    refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
+    star:"m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z",
+    person:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0Z",
+    tower:"m8 21 4-12 4 12M9 18h6M8 5q-4 4 0 8M5 2q-7 7 0 14M16 5q4 4 0 8m3-11q7 7 0 14M11 9h2",
+    room:"M3 4h18v7H3zM3 14h18v7H3zM7 7.5h1m-1 10h1",
+    sensor:"M10 14V5a3 3 0 1 1 6 0v9a5 5 0 1 1-6 0ZM13 17V8M4 5h2m-2 4h2m-2 4h2"
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", paths[name]);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.append(path);
+    return svg;
+  }
+  for (const el of document.querySelectorAll("[data-icon]")) el.prepend(icon(el.dataset.icon));
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const next = theme === "light" ? "dark" : "light";
+    for (const button of document.querySelectorAll(".theme")) {
+      button.title = "Switch to " + next + " mode";
+      button.setAttribute("aria-label", button.title);
+      button.replaceChildren(icon(next === "light" ? "sun" : "moon"));
+      if (!button.classList.contains("plain")) button.append(button.title);
+      button.onclick = () => {
+        setTheme(next);
+        try { localStorage.setItem("theme", next); } catch {}
+      };
+    }
+  }
+  setTheme(document.documentElement.dataset.theme);
+
   function notice(message = "", error = false) {
     $("notice").textContent = message;
     $("notice").classList.toggle("error", error);
@@ -43,7 +89,7 @@
   function submit(id, fn) {
     $(id).onsubmit = event => {
       event.preventDefault();
-      run($(id).querySelector("button"), fn);
+      run($(id).querySelector("button.primary"), fn);
     };
   }
 
@@ -83,7 +129,8 @@
         if (link !== this) return;
         try {
           const frame = parse(event.data);
-          if (frame.code >= 128) this.push(frame);
+          if (frame.code === 0x8b && frame.prefix === self?.key.slice(0,12)) this.receive?.(frame);
+          else if (frame.code >= 128) this.push(frame);
           else if (this.receive) this.receive(frame);
         } catch (error) {
           this.fail(error);
@@ -110,7 +157,7 @@
         };
         const finish = (error, value) => {
           clearTimeout(timer);
-          this.receive = this.abort = null;
+          this.receive = this.abort = this.restart = null;
           if (error) reject(error);
           else resolve(value);
         };
@@ -119,7 +166,7 @@
           if (frame.code === 1 || frame.code === 15) {
             const reason = ["", "Unsupported command", "Entry not found", "Radio queue or storage full",
               "Radio busy", "Storage error", "Invalid setting or earlier device time"][frame.error];
-            finish(Object.assign(Error(reason || "Command rejected."), {radio:frame.error}));
+            finish(Object.assign(Error(reason || "Command rejected."), {radio:frame.error, disabled:frame.code === 15}));
           } else if (data[0] === 4 && (frame.code === 2 || frame.code === 3)) {
             if (frame.code === 3) rows.push(frame);
             reset();
@@ -129,6 +176,11 @@
         };
         reset();
         this.socket.send(data);
+        // Reboot has no reply and factory reset disables the transport before replying.
+        if (data[0] === 19 || data[0] === 51) this.restart = () => {
+          finish(null);
+          return data[0];
+        };
       }));
       this.tail = next.catch(() => {});
       return next;
@@ -237,13 +289,14 @@
         }
       }
       slots = channels;
-      await stats();
-      fillSettings();
+      await setupSettings({link:this, device, self, firmware, $, element, clearHistory, isCurrent:() => link === this});
+      if (link !== this) return;
       renderLists();
       this.ready = true;
       delay = 1;
       notice();
       $("status").textContent = "Connected";
+      $("status").classList.add("online");
       document.querySelector("nav").hidden = false;
       show("chats");
       this.drain();
@@ -256,6 +309,8 @@
   }
 
   function offline() {
+    $("status").classList.remove("online");
+    $("voltage").hidden = true;
     document.querySelector("nav").hidden = true;
     main.querySelectorAll("section").forEach(section => section.hidden = true);
     $("editor").hidden = true;
@@ -313,11 +368,13 @@
       };
       socket.onclose = event => {
         clearTimeout(timer);
-        current.abort?.(Error("Radio disconnected."));
+        const restart = current.restart?.();
+        if (!restart) current.abort?.(Error("Radio disconnected."));
         if (attempt !== generation) return;
         pending.clear();
         link = null;
-        if (opened || event.code === 4001) retry(event.code);
+        if (restart === 51) showError("Reset requested. Check the USB console before reconnecting.");
+        else if (opened || event.code === 4001) retry(event.code);
         else upgradeFailed(retried);
       };
     } catch (error) {
@@ -382,7 +439,7 @@
   function targets() {
     const entries = new Map();
     for (const slot of slots.filter(channelUsed)) entries.set(slot.index, slot.name || "Channel " + slot.index);
-    for (const contact of contacts.values()) entries.set(prefix(contact), contact.name || prefix(contact));
+    for (const contact of [...contacts.values()].sort(byFavourite)) entries.set(prefix(contact), contact.name || prefix(contact));
     return entries;
   }
 
@@ -395,8 +452,28 @@
     return saved;
   }
 
+  const types = ["Unknown", "Companion", "Repeater", "Room Server", "Sensor"];
+  const favourite = contact => !!(contact.flags & 1);
+  const byFavourite = (a,b) => Number(favourite(b)) - Number(favourite(a));
+  const timeFormat = new Intl.DateTimeFormat([], {hour:"numeric", minute:"2-digit"});
+  const dateFormat = new Intl.DateTimeFormat([], {month:"short", day:"numeric", year:"numeric"});
+  const timeOnly = time => timeFormat.format(time*1000);
+  const day = time => dateFormat.format(time*1000);
+  const hops = path => (path & 63) + ((path & 63) === 1 ? " hop" : " hops");
+  const route = contact => contact.path === 255 ? "Path unknown" : hops(contact.path);
+  function badge(type) {
+    const channel = type === "channel";
+    const name = channel ? "Channel" : types[type] || types[0];
+    const mark = element("span", "", "badge role-" + type);
+    mark.title = name;
+    mark.append(icon(channel ? "hash" : ["person","person","tower","room","sensor"][type] || "person"),
+      element("span", name, "sr"));
+    return mark;
+  }
+
   function renderThreads() {
     const entries = targets();
+    const byId = new Map([...contacts.values()].map(c => [prefix(c), c]));
     let total = 0;
     for (const [id, thread] of archive.chats) {
       total += thread.unread;
@@ -404,25 +481,48 @@
     }
     $("unread").textContent = total || "";
     const filter = $("filter").value.trim().toLowerCase();
+    const today = day(now());
     const list = $("threads");
     const focused = document.activeElement.chatId;
     list.replaceChildren();
-    for (const [id, name] of entries) {
-      if (!name.toLowerCase().includes(filter)) continue;
-      const thread = archive.chats.get(id);
-      const messages = thread?.messages;
-      const item = element("button", "");
-      item.chatId = id;
-      const caption = element("div", "");
-      const kind = typeof id === "number" ? "Channel" : "Direct";
-      const preview = messages?.length ? " · " + messages[messages.length-1].body : "";
-      caption.append(element("strong", name), element("small", kind + preview));
-      item.append(caption);
-      if (thread?.unread) item.append(element("span", thread.unread, "count"));
-      if (active === id) item.setAttribute("aria-current", "true");
-      item.onclick = () => openChat(id);
-      list.append(item);
-      if (focused === id) item.focus({preventScroll:true});
+    for (const group of [true,false]) {
+      const rows = [...entries].filter(([id,name]) => (typeof id === "number") === group && name.toLowerCase().includes(filter));
+      if (!rows.length) continue;
+      const heading = element("h3", group ? "Channels" : "Contacts");
+      heading.append(element("span", rows.length));
+      list.append(heading);
+      for (const [id,name] of rows) {
+        const contact = byId.get(id);
+        const type = group ? "channel" : contact?.type || 0;
+        const thread = archive.chats.get(id);
+        const last = thread?.messages.at(-1);
+        const item = element("button", "");
+        item.chatId = id;
+        const caption = element("span", "", "grow");
+        const top = element("span", "", "line");
+        const title = element("strong", name);
+        top.append(title);
+        if (contact && favourite(contact)) {
+          const star = icon("star");
+          star.classList.add("star");
+          top.append(star, element("span", "Favourite", "sr"));
+        }
+        const preview = last ? (last.mine ? "You · " : "") + last.body :
+          contact ? types[type] + " · " + route(contact) : "No messages yet";
+        const bottom = element("span", "", "line");
+        bottom.append(element("small", preview));
+        if (last) {
+          const stampText = day(last.time) === today ? timeOnly(last.time) : day(last.time);
+          top.append(element("time", stampText));
+        }
+        if (thread?.unread) bottom.append(element("span", thread.unread, "count"));
+        caption.append(top,bottom);
+        item.append(badge(type),caption);
+        if (active === id) item.setAttribute("aria-current", "true");
+        item.onclick = () => openChat(id);
+        list.append(item);
+        if (focused === id) item.focus({preventScroll:true});
+      }
     }
     if (!list.childElementCount) list.append(element("p", filter ? "No matching chats. Try a shorter name." : "Add a channel or wait for a contact advert."));
   }
@@ -431,8 +531,10 @@
     active = id;
     $("body").value = id === undefined ? "" : archive.chat(id).draft;
     show("chats");
-    if (!$("compose").hidden) $("body").focus();
-    else if (id === undefined) $("filter").focus();
+    if (!matchMedia("(pointer:coarse)").matches) {
+      if (!$("compose").hidden) $("body").focus();
+      else if (id === undefined) $("filter").focus();
+    }
   }
 
   function renderChat(scroll = false) {
@@ -442,21 +544,55 @@
     const previous = log.scrollTop;
     const nearEnd = log.scrollHeight - log.clientHeight - previous < 50;
     $("chats").classList.toggle("open", opened);
-    $("title").textContent = opened ? target || "Unknown " + active : "Choose a chat";
+    $("chatBar").hidden = !opened;
     $("compose").hidden = !target;
     log.replaceChildren();
     if (opened) {
+      const group = typeof active === "number";
+      const contact = [...contacts.values()].find(c => prefix(c) === active);
+      $("title").textContent = target || "Unknown " + active;
+      $("route").textContent = group ? "Channel · Slot " + active :
+        contact ? types[contact.type] + " · " + route(contact) : "Contact unavailable";
+      const actions = $("chatActions");
+      const focus = [...actions.children].indexOf(document.activeElement);
+      actions.replaceChildren();
+      if (contact) actions.append(starButton(contact));
+      if (target) actions.append(action(group ? "Channel info" : "Contact info", () => {
+        $("type").value = "";
+        renderContacts();
+        show(group ? "channels" : "contacts");
+        const row = $(group ? "channel-" + active : "contact-" + contact.key);
+        if (contact) row.querySelector("details").open = true;
+        row.focus();
+      }));
+      if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       const thread = archive.chat(active);
       if (!$("chats").hidden && !document.hidden) archive.markRead(thread);
+      const today = day(now());
+      let date;
       for (const message of thread.messages) {
-        const body = (message.sender ? message.sender + " · " : "") + message.body;
-        const row = element("div", body, message.mine ? "message mine" : "message");
-        row.append(element("small", stamp(message.time) + (message.status ? " · " + message.status : "")));
+        const sent = day(message.time);
+        if (sent !== date) {
+          log.append(element("div", sent === today ? "Today" : sent, "date"));
+          date = sent;
+        }
+        const row = element("div", "", message.mine ? "message mine" : "message");
+        const split = group && !message.mine ? message.body.indexOf(": ") : -1;
+        const sender = split > 0 ? message.body.slice(0,split) : message.sender;
+        if (sender) row.append(element("strong", sender));
+        row.append(element("div", split > 0 ? message.body.slice(split+2) : message.body));
+        const meta = [timeOnly(message.time)];
+        if (message.status) meta.push(message.status);
+        if (message.path !== undefined) meta.push(message.path === 255 ? "Direct" : hops(message.path));
+        if (message.snr != null) meta.push("SNR " + message.snr + " dB");
+        row.append(element("small", meta.join(" · ")));
         log.append(row);
       }
       if (!thread.messages.length) log.append(element("p", "No messages yet."));
     } else {
-      log.append(element("p", "Select a contact or channel to read and send messages."));
+      const empty = element("div", "", "empty");
+      empty.append(icon("chats"), element("h2", "Choose a chat"), element("p", "Select a channel or contact to read and send messages."));
+      log.append(empty);
     }
     log.scrollTop = !scroll || nearEnd ? log.scrollHeight : previous;
     renderThreads();
@@ -496,29 +632,96 @@
     }
   });
 
+  const updating = new Set();
+  async function updateFlags(key, mask, value) {
+    if (updating.has(key)) throw Error("Wait for the contact update to finish.");
+    const current = link;
+    updating.add(key);
+    try {
+      const latest = await current.request(cmd.lookup(key), 3);
+      await current.request(cmd.flags(latest, mask, value));
+      await current.refreshContact(key);
+    } finally {
+      updating.delete(key);
+    }
+  }
+
+  function starButton(contact) {
+    const on = favourite(contact);
+    const label = (on ? "Remove from favourites" : "Add to favourites") + " · " + (contact.name || prefix(contact));
+    const button = action("", () => updateFlags(contact.key, 1, on ? 0 : 1), "plain favourite");
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", on);
+    button.append(icon("star"));
+    return button;
+  }
+
+  function contactDetails(contact) {
+    const box = element("details", "");
+    box.append(element("summary", "Contact info"), element("small", "Public Key"), element("code", contact.key));
+    const hashes = Companion.contactPath(contact);
+    if (hashes.length) box.append(element("small", "Path · " + hashes.join(" → ")));
+    if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon));
+    const result = element("small", "");
+    box.append(action("Advert Path", async () => {
+      try {
+        const data = await request(cmd.advertPath(contact.key), 22);
+        result.textContent = stamp(data.time) + " · " + (data.hashes.join(" → ") || "Zero Hop");
+      } catch (error) {
+        if (error.radio !== 2) throw error;
+        result.textContent = "No recent advert path.";
+      }
+    }), result);
+    if (device.version < 5) return box;
+    box.append(element("h4", "Telemetry permissions"));
+    const flags = element("div", "", "actions");
+    for (const [i,name] of ["Base","Location","Environment"].entries()) {
+      const label = element("label", name, "check");
+      const input = element("input", "");
+      input.type = "checkbox";
+      input.checked = !!(contact.flags & (2 << i));
+      label.prepend(input);
+      flags.append(label);
+    }
+    box.append(flags, action("Save permissions", async () => {
+      const bits = [...flags.querySelectorAll("input")].reduce((n,el,i) => el.checked ? n | (2 << i) : n, 0);
+      await updateFlags(contact.key, 14, bits);
+      notice("Permissions saved.");
+    }));
+    return box;
+  }
+
   function renderContacts() {
-    const list = $("people");
+    const list = $("people"), filter = $("type").value;
+    const focused = document.activeElement;
+    const parent = focused.closest("#people .entry");
+    const old = new Map([...list.children].map(row => [row.id, row]));
     list.replaceChildren();
-    const types = ["Unknown", "Chat", "Repeater", "Room", "Sensor"];
-    for (const contact of [...discovered.values(), ...contacts.values()]) {
+    const saved = [...contacts.values()].sort(byFavourite);
+    for (const contact of [...saved, ...discovered.values()]) {
       const key = contact.key;
+      if (filter === "fav" ? !favourite(contact) : filter && Number(filter) !== contact.type) continue;
       const name = contact.name || prefix(contact);
-      const count = contact.path & 63;
-      const hops = contact.path === 255 ? "Path unknown" : count + (count === 1 ? " hop" : " hops");
       const last = contact.advert ? stamp(contact.advert) : "unknown";
       const row = element("div", "", "entry");
+      row.id = "contact-" + key;
+      row.tabIndex = -1;
+      const heading = element("div", "", "bar");
+      const summary = element("div", "", "grow");
+      summary.append(element("strong", name), element("small", (types[contact.type] || "Unknown") + " · " + route(contact)));
+      heading.append(badge(contact.type), summary);
       const buttons = element("div", "", "actions");
-      row.append(element("strong", name), element("small", (types[contact.type] || "Unknown") + " · " + prefix(contact)),
-        element("small", "Last advert " + last + " · " + hops), buttons);
+      row.append(heading, element("small", "Last advert · " + last + " · " + prefix(contact)), buttons);
       if (contacts.has(key)) {
-        buttons.append(action("Chat", () => openChat(prefix(contact))),
-          action("Reset path", async () => {
+        heading.append(starButton(contact));
+        buttons.append(action("Chat", () => openChat(prefix(contact)), "primary"),
+          action("Reset Path", async () => {
             await request(cmd.reset(key));
-            contact.path = 255;
-            renderContacts();
+            await link.refreshContact(key);
             notice("Path reset.");
           }),
-          action("Share", async () => {
+          action("Share Contact", async () => {
             await request(cmd.share(key));
             notice("Contact shared with nearby nodes.");
           }),
@@ -528,16 +731,26 @@
             contacts.delete(key);
             renderLists();
           }, "danger"));
+        const previous = old.get(row.id)?.querySelector("details");
+        const details = previous?.contact === contact ? previous : contactDetails(contact);
+        details.contact = contact;
+        details.open = !!previous?.open;
+        row.append(details);
       } else {
         buttons.append(action("Add contact", async () => {
           await request(cmd.add(contact));
           await link.refreshContact(key);
-        }));
+        }, "primary"));
       }
       list.append(row);
+      if (parent?.id === row.id) {
+        const target = focused.isConnected ? focused : focused.classList.contains("favourite") ? row.querySelector(".favourite") : row;
+        target.focus({preventScroll:true});
+      }
     }
-    if (!list.childElementCount) list.append(element("p", "Waiting for nearby nodes to advertise."));
+    if (!list.childElementCount) list.append(element("p", filter ? "No matching contacts." : "Waiting for nearby nodes to advertise."));
   }
+  $("type").onchange = renderContacts;
 
   function edit(slot) {
     editing = slot;
@@ -565,6 +778,8 @@
     for (const slot of slots.filter(channelUsed)) {
       const row = element("div", "", "entry");
       const buttons = element("div", "", "actions");
+      row.id = "channel-" + slot.index;
+      row.tabIndex = -1;
       row.append(element("strong", slot.name || "Unnamed channel"), element("small", "Slot " + slot.index), buttons);
       buttons.append(action("Chat", () => openChat(slot.index)), action("Edit", () => edit(slot)),
         action("Remove", async () => {
@@ -608,75 +823,15 @@
     renderChat(true);
   }
 
-  async function stats() {
-    const data = await request(cmd.battery(), 12);
-    $("stats").textContent = "Battery " + (data.mv ? data.mv + " mV" : "unavailable") +
-      " · Storage " + data.used + " of " + data.total + " KB · Firmware " + firmware;
-  }
-
-  function fillSettings() {
-    $("node").textContent = self.name;
-    for (const key of ["name","lat","lon","freq","bw","sf","cr","power"]) $(key).value = self[key];
-    $("manual").checked = !!(self.manual & 1);
-    $("power").max = self.maxPower;
-  }
-
-  $("clear").onclick = () => run($("clear"), async () => {
+  async function clearHistory() {
     if (!confirm("Clear all messages for this radio on this browser?")) return;
     pending.clear();
     const saved = archive.clear();
     renderChat();
     await saved;
-    if (archive.store) notice("Message history cleared.");
-    else notice("Cleared this tab only. Browser storage unavailable.", true);
-  });
-  $("refresh").onclick = () => run($("refresh"), async () => {
-    await stats();
-    notice("Stats updated.");
-  });
-  $("sync").onclick = () => run($("sync"), async () => {
-    await request(cmd.time(now()));
-    notice("Device time synced.");
-  });
-  for (const id of ["local","flood"]) {
-    $(id).onclick = () => run($(id), async () => {
-      await request(cmd.advert(id === "flood"));
-      notice("Advert sent.");
-    });
+    if (!archive.store) throw Error("Cleared this tab only. Browser storage unavailable.");
+    return "Message history cleared.";
   }
-
-  submit("identity", async () => {
-    const name = $("name").value.trim();
-    const lat = +$("lat").value, lon = +$("lon").value;
-    const manual = (self.manual & ~1) | Number($("manual").checked);
-    if (name !== self.name) {
-      await request(cmd.name(name));
-      self.name = $("node").textContent = name;
-    }
-    if (lat !== self.lat || lon !== self.lon) {
-      await request(cmd.position(lat, lon));
-      Object.assign(self, {lat, lon});
-    }
-    if (manual !== self.manual) {
-      await request(cmd.manual(manual));
-      self.manual = manual;
-    }
-    notice("Node saved.");
-  });
-
-  submit("radio", async () => {
-    const freq = +$("freq").value, bw = +$("bw").value, sf = +$("sf").value, cr = +$("cr").value;
-    const power = +$("power").value;
-    if (freq !== self.freq || bw !== self.bw || sf !== self.sf || cr !== self.cr) {
-      await request(cmd.radio(freq,bw,sf,cr,device.repeat));
-      Object.assign(self, {freq,bw,sf,cr});
-    }
-    if (power !== self.power) {
-      await request(cmd.power(power));
-      self.power = power;
-    }
-    notice("Radio saved.");
-  });
 
   if (location.protocol === "http:" && performance.getEntriesByType("navigation")[0]?.type === "reload") {
     connect(false, true);

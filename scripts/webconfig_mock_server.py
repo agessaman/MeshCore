@@ -45,7 +45,7 @@ INDEX_HTML = os.path.join(HERE, "..", "webui", "index.html")
 sys.path.insert(0, HERE)
 # The build-time comment stripper, shared so --minify serves byte-for-byte what
 # the generator embeds rather than a second implementation that could drift.
-from webconfig_minify import strip_source  # noqa: E402
+from web_asset_strip import strip_source  # noqa: E402
 
 MINIFY = False
 # Overridable with --fw-version to exercise the console's channel labelling:

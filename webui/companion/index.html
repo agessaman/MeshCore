@@ -1,54 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MeshCore Companion</title>
+<script>
+try {
+  if (localStorage.getItem("theme") === "light") document.documentElement.dataset.theme = "light";
+} catch {}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <form id="login">
-  <h1>MeshCore Companion</h1>
-  <p>Use the web password from your radio’s USB console. Run <code>get web.password</code> to see it.</p>
+  <div class="bar">
+    <h1 data-icon="dish">MeshCore Companion</h1>
+    <button type="button" class="theme plain"></button>
+  </div>
+  <p>Use your radio’s web password. Run <code>get web.password</code> on the USB console to see it.</p>
   <label>Web password<input id="password" type="password" autocomplete="current-password" required></label>
-  <button class="primary">Log in</button>
+  <button class="primary" type="submit">Log in</button>
   <p id="loginError" role="alert"></p>
   <small>Use a trusted network. This connection is unencrypted.</small>
 </form>
 <main hidden>
   <header>
-    <div><h1 id="node"></h1><small id="status" role="status"></small></div>
-    <button id="retry" hidden>Reconnect</button>
-    <button id="logout">Log out</button>
+    <h1 data-icon="dish"><span id="node"></span></h1>
+    <nav aria-label="Companion" hidden>
+      <button data-view="chats" data-icon="chats">Chats <span class="count" id="unread"></span></button>
+      <button data-view="contacts" data-icon="people">Contacts</button>
+      <button data-view="channels" data-icon="hash">Channels</button>
+      <button data-view="device" data-icon="settings">Settings</button>
+    </nav>
+    <div id="connection">
+      <span id="voltage" data-icon="battery" hidden><span></span></span>
+      <span id="status" role="status"></span>
+      <button id="retry" hidden>Reconnect</button>
+    </div>
+    <button class="theme plain"></button>
+    <button id="logout" data-icon="logout" aria-label="Log out" title="Log out"><span>Log out</span></button>
   </header>
   <div id="notice" role="status"></div>
   <small id="volatile" role="status" hidden>Browser storage unavailable. New messages only stay in this tab.</small>
-  <nav aria-label="Companion">
-    <button data-view="chats">Chats <span id="unread"></span></button>
-    <button data-view="contacts">Contacts</button>
-    <button data-view="channels">Channels</button>
-    <button data-view="device">Device</button>
-  </nav>
-  <section id="chats">
+  <section id="chats" hidden>
     <aside>
-      <label class="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"></label>
+      <label class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"></label>
       <div id="threads"></div>
     </aside>
     <article>
-      <div class="bar"><button id="back">All chats</button><h2 id="title">Choose a chat</h2></div>
+      <div id="chatBar" class="bar" hidden>
+        <button id="back" class="plain" data-icon="back" aria-label="All chats"></button>
+        <div class="grow"><h2 id="title"></h2><small id="route"></small></div>
+        <div id="chatActions" class="bar"></div>
+      </div>
       <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
       <form id="compose" hidden>
         <input id="body" aria-label="Message" autocomplete="off" required placeholder="Message">
-        <button class="primary">Send</button>
+        <button class="primary" data-icon="send">Send</button>
       </form>
     </article>
   </section>
   <section id="contacts" class="page" hidden>
-    <h2>Contacts</h2>
+    <div class="bar">
+      <h2 data-icon="people">Contacts</h2>
+      <select id="type" aria-label="Filter contacts">
+        <option value="">All types</option><option value="fav">Favourites</option>
+        <option value="1">Companion</option><option value="2">Repeater</option>
+        <option value="3">Room Server</option><option value="4">Sensor</option>
+      </select>
+    </div>
     <div id="people"></div>
   </section>
   <section id="channels" class="page" hidden>
-    <div class="bar"><h2>Channels</h2><button id="newChannel" class="primary">Add channel</button></div>
+    <div class="bar"><h2 data-icon="hash">Channels</h2><button id="newChannel" class="primary" data-icon="plus">Add channel</button></div>
     <form id="editor" hidden autocomplete="off">
       <h3 id="slot"></h3>
       <label>Name<input id="channelName" required maxlength="31" autocapitalize="none"></label>
@@ -58,41 +82,160 @@
     </form>
     <div id="groups"></div>
   </section>
-  <section id="device" class="page" hidden>
-    <h2>Device</h2>
-    <p id="stats"></p>
-    <div class="actions"><button id="refresh">Refresh stats</button><button id="sync">Sync time</button></div>
-    <h3>Send advert</h3>
-    <div class="actions"><button id="local">Zero-hop</button><button id="flood">Flood</button></div>
-    <h3>Message history</h3>
-    <p>This browser receives and stores queued messages from the radio, so other apps won’t get them.</p>
-    <button id="clear" class="danger">Clear message history on this browser</button>
-    <form id="identity">
-      <h3>Node</h3>
-      <label>Name<input id="name" required maxlength="31"></label>
-      <div class="pair">
-        <label>Latitude<input id="lat" required type="number" min="-90" max="90" step="0.000001"></label>
-        <label>Longitude<input id="lon" required type="number" min="-180" max="180" step="0.000001"></label>
+  <section id="device" hidden>
+    <div id="settingsIndex">
+      <h2 data-icon="settings">Settings</h2>
+      <select id="jump" aria-label="Jump to setting"></select>
+      <div id="sections"></div>
+    </div>
+    <div id="panels">
+      <div class="panel" id="info">
+        <h3>Device Info</h3>
+        <dl id="details"></dl>
+        <label>Public Key<input id="key" readonly class="mono"></label>
+        <div class="actions"><button id="sync" data-icon="clock">Sync time</button><button id="reboot">Reboot</button></div>
+        <output></output>
       </div>
-      <label class="check"><input id="manual" type="checkbox"> Add contacts manually</label>
-      <small>Any configured auto-add exceptions still apply.</small>
-      <button class="primary">Save node</button>
-    </form>
-    <form id="radio">
-      <h3>Radio</h3>
-      <div class="pair">
-        <label>Frequency (MHz)<input id="freq" required type="number" min="150" max="2500" step="0.001"></label>
-        <label>Bandwidth (kHz)<input id="bw" required type="number" min="7" max="500" step="0.001"></label>
-        <label>Spreading factor<input id="sf" required type="number" min="5" max="12"></label>
-        <label>Coding rate (4/x)<input id="cr" required type="number" min="5" max="8"></label>
-        <label>TX power (dBm)<input id="power" required type="number" min="-9"></label>
+      <form class="panel" id="identity">
+        <h3>Public Info</h3>
+        <label>Node name<input id="name" required maxlength="31"></label>
+        <div class="pair">
+          <label>Latitude<input id="lat" required type="number" min="-90" max="90" step="0.000001"></label>
+          <label>Longitude<input id="lon" required type="number" min="-180" max="180" step="0.000001"></label>
+        </div>
+        <label class="check"><input id="policy" type="checkbox">Share position in adverts</label>
+        <button class="primary">Save public info</button>
+        <output></output>
+      </form>
+      <div class="panel" id="advert">
+        <h3>Send Advert</h3>
+        <p id="advertInfo"></p>
+        <small>Zero Hop reaches nearby nodes. Flood lets repeaters forward your advert.</small>
+        <div class="actions"><button id="local">Zero Hop</button><button id="flood">Flood</button></div>
+        <output></output>
       </div>
-      <button class="primary">Save radio</button>
-    </form>
+      <form class="panel" id="radio">
+        <h3>Radio Settings</h3>
+        <label>Radio preset<select id="preset">
+          <option value="">Choose a preset…</option>
+          <option value="current">Restore saved radio parameters</option>
+          <option value="910.525">910.525 MHz · 62.5 kHz · SF7 · 4/5</option>
+          <option value="869.618">869.618 MHz · 62.5 kHz · SF8 · 4/5</option>
+        </select></label>
+        <div class="pair">
+          <label>Frequency (MHz)<input id="freq" required type="number" min="150" max="2500" step="0.001"></label>
+          <label>Bandwidth (kHz)<input id="bw" required type="number" min="7.8" max="500" step="0.001" list="bandwidths"></label>
+          <label>Spreading Factor<input id="sf" required type="number" min="5" max="12"></label>
+          <label>Coding Rate (4/x)<input id="cr" required type="number" min="5" max="8"></label>
+          <label>TX Power (dBm)<input id="power" required type="number" min="-9"></label>
+          <label>Path Hash Mode<select id="pathMode"><option value="0">1 byte</option><option value="1">2 bytes</option><option value="2">3 bytes</option></select></label>
+        </div>
+        <datalist id="bandwidths"><option>7.8</option><option>15.6</option><option>31.25</option><option>62.5</option><option>125</option><option>250</option><option>500</option></datalist>
+        <div id="repeatSettings">
+          <label class="check"><input id="repeat" type="checkbox">Client Repeat</label>
+          <small id="ranges"></small>
+        </div>
+        <button class="primary">Save radio</button>
+        <output></output>
+      </form>
+      <form class="panel" id="tuning">
+        <h3>Tuning</h3>
+        <div class="pair">
+          <label>RX Delay Base<input id="rx" required type="number" min="0" max="20" step="0.001"></label>
+          <label>Airtime Factor<input id="airtime" required type="number" min="0" max="9" step="0.001"></label>
+        </div>
+        <small>RX delay prioritises stronger signals. Airtime factor sets the pause after each transmission as a multiple of its duration.</small>
+        <button class="primary">Save tuning</button>
+        <output></output>
+      </form>
+      <form class="panel" id="adding">
+        <h3>Contact Settings</h3>
+        <label class="check"><input id="manual" type="checkbox">Add contacts manually</label>
+        <div id="autoConfig">
+          <fieldset id="exceptions">
+            <legend>Auto-add exceptions</legend>
+            <div class="pair">
+              <label class="check"><input type="checkbox" id="auto1">Companion</label>
+              <label class="check"><input type="checkbox" id="auto2">Repeater</label>
+              <label class="check"><input type="checkbox" id="auto3">Room Server</label>
+              <label class="check"><input type="checkbox" id="auto4">Sensor</label>
+            </div>
+          </fieldset>
+          <label>Maximum hops to auto-add<input type="number" id="hops" min="0" max="63" placeholder="No limit"></label>
+          <small id="hopHint">Leave blank for no limit. Set to 0 for direct contacts only.</small>
+          <label class="check"><input type="checkbox" id="auto0">Replace oldest non-favourite when full</label>
+        </div>
+        <button class="primary">Save contact settings</button>
+        <output></output>
+      </form>
+      <form class="panel" id="other">
+        <h3>Telemetry &amp; ACKs</h3>
+        <p>Allow telemetry requests from contacts. Base access is required for all replies. Set individual permissions in Contacts.</p>
+        <label>Base telemetry<select id="base"></select></label>
+        <label>Location telemetry<select id="location"></select></label>
+        <label>Environment telemetry<select id="environment"></select></label>
+        <label class="check"><input type="checkbox" id="multi">Multi-ACKs</label>
+        <button class="primary">Save preferences</button>
+        <output></output>
+      </form>
+      <form class="panel" id="scope" autocomplete="off">
+        <h3>Default Flood Scope</h3>
+        <label>Scope name<input id="scopeName" maxlength="30"></label>
+        <label>Scope key (32 hex characters)<input type="password" id="scopeKey" maxlength="32" autocomplete="new-password"></label>
+        <small>Clear both fields to remove the default for messages and flood adverts.</small>
+        <button class="primary">Save scope</button>
+        <output></output>
+      </form>
+      <form class="panel" id="override" autocomplete="off">
+        <h3>Session Flood Scope</h3>
+        <label>Flood messages<select id="scopeMode"><option value="default">Use radio default</option><option value="custom">Use a different key</option><option value="none">Send unscoped</option></select></label>
+        <label hidden>Session key (32 hex characters)<input type="password" id="sessionKey" maxlength="32" autocomplete="new-password"></label>
+        <small>Applies to messages in this session. Adverts always use the radio default.</small>
+        <button class="primary">Apply scope</button>
+        <output></output>
+      </form>
+      <form class="panel" id="bluetooth" autocomplete="off">
+        <h3>Bluetooth</h3>
+        <label>BLE PIN<input id="pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="0|[1-9][0-9]{5}" maxlength="6" required></label>
+        <label class="check"><input id="showPin" type="checkbox">Show PIN</label>
+        <small>Enter 100000 to 999999, or 0 for the board default. Applies after reboot on radios with Bluetooth.</small>
+        <button class="primary">Save PIN</button>
+        <output></output>
+      </form>
+      <form class="panel" id="custom">
+        <h3>Custom Variables</h3>
+        <div id="variables"></div>
+        <button class="primary">Save variables</button>
+        <output></output>
+      </form>
+      <div class="panel" id="statistics">
+        <h3>Stats</h3>
+        <dl id="stats"></dl>
+        <dl id="sensors"></dl>
+        <div class="actions"><button id="refresh" data-icon="refresh">Refresh stats</button><button id="readSensors">Read sensors</button></div>
+        <output></output>
+      </div>
+      <div class="panel" id="browser">
+        <h3>Web Client</h3>
+        <button class="theme"></button>
+        <p>This browser receives and stores queued messages, so other apps won’t get them. Logging out keeps your history.</p>
+        <p>To change the web password, use the radio’s USB console.</p>
+        <div class="actions"><button id="endSession">Log out</button><button id="clear" class="danger">Clear message history on this browser</button></div>
+        <output></output>
+      </div>
+      <form class="panel" id="danger" autocomplete="off">
+        <h3>Danger Zone</h3>
+        <p>Factory reset erases the radio’s identity, contacts, channels, Wi-Fi settings and web password. You’ll need USB access to set it up again.</p>
+        <label>Type RESET to confirm<input required id="confirmReset" pattern="RESET" autocomplete="off"></label>
+        <button class="danger" disabled>Factory reset</button>
+        <output></output>
+      </form>
+    </div>
   </section>
 </main>
 <script src="protocol.js"></script>
 <script src="history.js"></script>
+<script src="settings.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

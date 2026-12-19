@@ -128,8 +128,27 @@ port or browser opens separate history. If storage is unavailable, a notice
 appears and new messages last only in the current tab.
 
 Logging out leaves history on the browser. To remove it for the connected
-radio, open **Device**, choose **Clear message history on this browser** and
-confirm.
+radio, open **Settings → Web Client**, choose **Clear message history on this
+browser** and confirm.
+
+## Chats and settings
+
+Channels stay in slot order. Star a contact in Chats or Contacts to move it
+above other contacts. The star updates the radio’s favourite flag. Reset Path
+and Share Contact are in Contacts, alongside the last advert and per-contact
+telemetry permissions.
+
+Settings reads the connected radio’s values. Each section saves separately.
+On builds with custom sensor variables, only the names the radio returns are
+editable. The BLE PIN is the stored preference, which may differ from the
+active PIN until reboot. A session flood scope overrides the default for
+messages only. Adverts use the saved default.
+
+The theme defaults to dark. The light/dark button stores the choice in this
+browser for the current address. Change the web password from the USB console.
+Reboot ends active sessions. Factory reset requires typing `RESET` and
+confirming. It erases the radio’s filesystem, including its identity, contacts,
+Wi-Fi settings and web password. Browser history is separate.
 
 ## Web password
 
