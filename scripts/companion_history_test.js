@@ -28,7 +28,8 @@ async function load(key = first) {
 async function test() {
   let history = await load();
   const direct = {id:peer, time:45, body:"hello", sender:null};
-  await history.append({...direct});
+  const pathInfo = {path:66, snr:-2.75, rx:{hashes:["1122","0304"],rssi:-91}, outPath:["7f"]};
+  await history.append({...direct,...pathInfo});
   await history.append({...direct, id:0});
   history.chat(peer).draft = "private";
   const other = await load(second);
@@ -40,6 +41,7 @@ async function test() {
   assert.equal(history.chat(peer).draft, "");
   assert.equal(history.chat(peer).unread, 1);
   assert.equal(history.chat(peer).messages.length, 1);
+  assert.deepEqual(history.chat(peer).messages[0],{...direct,...pathInfo,seq:1,unread:true});
   assert.equal(history.chat(0).unread, 1);
   await history.markRead(history.chat(peer));
   await history.append({...direct}, true);

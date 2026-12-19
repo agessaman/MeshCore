@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
-const {parse, cmd, hashtag, contactPath} = require("../webui/companion/protocol.js");
+const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbours, acl} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -136,5 +136,62 @@ assert.deepEqual(parse(frame("8b 00 000102030405 00 74 0187 01 67 ffec 02 88 002
 });
 for (const bad of ["09","0c","0d","16 00000000 82 01","17 01","18 00","18 01","18 02","19","1a 00","1c 01","8b"]) {
   assert.throws(() => parse(frame(bad)), /length/);
+}
+// MyMesh::handleCmdFrame and onContactResponse, including legacy and guest login.
+assert.deepEqual(cmd.login(key,"pass"), frame("1a " + key + " 70617373"));
+assert.deepEqual(cmd.login(key,""), frame("1a " + key));
+assert.throws(() => cmd.login(key,"é".repeat(8)));
+assert.deepEqual(cmd.logout(key), frame("1d " + key));
+assert.deepEqual(parse(frame("85 01 " + prefix + " 78563412 03 02")), {code:133,prefix,admin:true,time,permissions:3,level:2});
+assert.deepEqual(parse(frame("85 00 " + prefix)), {code:133,prefix,admin:false});
+assert.equal(parse(frame("85 02 " + prefix + " 78563412 00 01")).admin,false);
+assert.deepEqual(parse(frame("86 00 " + prefix)), {code:134,prefix,data:frame("")});
+assert.deepEqual(cmd.status(key),frame("1b " + key));
+assert.deepEqual(cmd.remoteTelemetry(key),frame("27 00 00 00 " + key));
+assert.deepEqual(cmd.cli(prefix,time,"az|get tx"),frame("02 01 00 78563412 " + prefix + " 617a7c676574207478"));
+assert.deepEqual(parse(frame("10 f3 0000 " + prefix + " ff 01 78563412 617a7c3e203137")),
+  {code:16,snr:-3.25,id:prefix,path:255,type:1,time,sender:null,body:"az|> 17"});
+assert.throws(() => cmd.cli(prefix,time,"a".repeat(161)));
+
+// RepeaterStats and ServerStats have a shared 48-byte prefix and different tails.
+const common = "100e 0201 83ff a0ff 01000000 02000000 03000000 78563412 04000000 05000000 06000000 07000000 0800 f3ff 0900 0a00";
+const repeater = parse(frame("87 00 " + prefix + common + " 0b000000 0c000000"));
+assert.equal(repeater.prefix,prefix);
+const base = {mv:3600,queue:258,noise:-125,rssi:-96,received:1,sent:2,txAir:3,uptime:time,txFlood:4,
+  txDirect:5,rxFlood:6,rxDirect:7,errors:8,snr:-3.25,directDups:9,floodDups:10};
+assert.deepEqual(remoteStatus(repeater.data,false),{...base,rxAir:11,rxErrors:12});
+assert.deepEqual(remoteStatus(frame(common + " 0b00 0c00"),true),{...base,posted:11,pushes:12});
+assert.deepEqual(remoteStatus(frame(common),false),base);
+assert.throws(() => remoteStatus(frame("01")));
+
+// simple_repeater/MyMesh.cpp::handleRequest, six-byte prefixes and little-endian offsets.
+const random = frame("11223344");
+assert.deepEqual(cmd.neighbours(key,258,random),frame("32 " + key + " 06 00 0a 0201 00 06 11223344"));
+assert.deepEqual(cmd.acl(key,random),frame("32 " + key + " 05 0000 11223344"));
+const binary = parse(frame("8c 00 78563412 0500 0100 " + prefix + " 01010000 f3"));
+assert.equal(binary.tag,time);
+assert.deepEqual(neighbours(binary.data),{total:5,rows:[{prefix,age:257,snr:-3.25}]});
+assert.deepEqual(neighbours(frame("00000000")),{total:0,rows:[]});
+assert.deepEqual(acl(parse(frame("8c 00 78563412 " + prefix + " 83")).data),[{prefix,permissions:131}]);
+assert.throws(() => acl(frame(prefix)));
+assert.throws(() => neighbours(binary.data.slice(0,-1)));
+for (const bad of ["06","85 00","86","87 00","8c 00"]) assert.throws(() => parse(frame(bad)),/length/);
+
+// logRxRaw sends an outer SNR/RSSI, then a radio packet with optional transport codes.
+const payload = "0000" + "00".repeat(16);
+for (const [path,hashes] of [["02 12 34",["12","34"]],["42 1234 abcd",["1234","abcd"]],["82 123456 abcdef",["123456","abcdef"]]]) {
+  const {rx} = parse(frame("88 f5 a1 14 11223344 " + path + " 42 " + payload));
+  const message = {path:parseInt(path,16),snr:-2.75,body:"River: Hi",id:0};
+  const slot = {tag:"42ff"};
+  assert.deepEqual(matchRx([rx],message,null,slot),{hashes,rssi:-95});
+  assert.equal(matchRx([rx,rx],message,null,slot),undefined);
+  assert.equal(matchRx([rx],message,null,{tag:"43"}),undefined);
+  assert.equal(matchRx([rx],{...message,snr:null},null,slot),undefined);
+  assert.equal(matchRx([rx],{...message,body:"x".repeat(12)},null,slot),undefined);
+}
+const dm = parse(frame("88 04 a2 09 01 ff 63 00 " + payload)).rx;
+assert.deepEqual(matchRx([dm],{snr:1,path:1,id:prefix,body:"Hi"},{key:"63"}),{hashes:["ff"],rssi:-94});
+for (const bad of ["88","88 00 00 15 82 ff","88 04 a1 15 c1 01020304 42","88 04 a1 16 01 ff 42"]) {
+  assert.equal(parse(frame(bad + payload)).rx,undefined);
 }
 console.log("Companion protocol tests passed");

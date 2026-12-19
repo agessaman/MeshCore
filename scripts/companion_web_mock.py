@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a loopback companion at http://127.0.0.1:8080 with password meshcore."""
+"""Loopback radio at http://127.0.0.1:8080. Web password meshcore, remote admin or guest."""
 
 import argparse
 import asyncio
@@ -28,8 +28,9 @@ def now():
     return int(time.time())
 
 
-def contact(seed, name, kind, hops, flags=0):
-    return struct.pack("<32sBBB64s32sIiiI", bytes([seed]) * 32, kind, flags, hops, b"\x12\x34", name.encode(),
+def contact(seed, name, kind, hops, flags=0, prefix=b""):
+    key = prefix + bytes([seed]) * (32 - len(prefix))
+    return struct.pack("<32sBBB64s32sIiiI", key, kind, flags, hops, b"\x12\x34", name.encode(),
                        now() - 300, 47500000, -122250000, now())
 
 
@@ -37,12 +38,66 @@ def channel(name, key):
     return struct.pack("<32s16s", name.encode(), key)
 
 
-def message(source, body, legacy=False):
+def message(source, body, legacy=False, path=2, kind=0):
     direct = isinstance(source, bytes)
     code = (7 if legacy else 16) + (0 if direct else 1)
     meta = b"" if legacy else bytes([245, 0, 0])
     target = source[:6] if direct else bytes([source])
-    return bytes([code]) + meta + target + struct.pack("<BBI", 2, 0, now()) + body.encode()
+    return bytes([code]) + meta + target + struct.pack("<BBI", path, kind, now()) + body.encode()
+
+
+class Remote:
+    def __init__(self, room):
+        self.room = room
+        self.password = b"admin"
+        self.role = None
+        self.values = {"name": "Camp" if room else "Summit", "radio": "915.125,62.5,8,5", "tx": "17",
+                       "advert.interval": "120", "flood.max": "10", "repeat": "on"}
+
+    def cli(self, command):
+        if command == "ver":
+            return "> Mock 1.0"
+        if command == "advert":
+            return "OK - Advert sent"
+        if command in ("reboot", "timeout"):
+            return None
+        if command.startswith("password "):
+            self.password = command[9:].encode()
+            return "password now: " + command[9:]
+        if command.startswith("get ") and command[4:] in self.values:
+            return "> " + self.values[command[4:]]
+        if command.startswith("set "):
+            key, _, value = command[4:].partition(" ")
+            if key in self.values and value:
+                self.values[key] = value
+                return "OK - reboot to apply" if key == "radio" else "OK"
+        return "Unknown command"
+
+    def response(self, code, key, arg, tag):
+        prefix = key[:6]
+        if code == 26:
+            if arg not in (self.password, b"guest", b""):
+                return bytes([0x86, 0]) + prefix
+            self.role = 3 if arg == self.password else 0
+            return bytes([0x85, int(self.role == 3)]) + prefix + struct.pack("<IBB", now(), self.role, 2)
+        if self.role is None:
+            return None
+        if code == 27:
+            common = struct.pack("<HHhh8IHhHH", 4085, 1, -113, -96, 12049, 875, 502, 135780,
+                                 512, 363, 8231, 3818, 0, -13, 5, 34)
+            extra = struct.pack("<HH", 123, 420) if self.room else struct.pack("<II", 4506, 12)
+            return bytes([0x87, 0]) + prefix + common + extra
+        if code == 39:
+            return bytes([0x8b, 0]) + prefix + bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a")
+        header = struct.pack("<BBI", 0x8c, 0, tag)
+        if arg[:3] == bytes([5, 0, 0]) and self.role == 3:
+            return header + bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7)
+        if not self.room and arg[:2] == bytes([6, 0]) and len(arg) == 11 and arg[5:7] == bytes([0, 6]):
+            offset = int.from_bytes(arg[3:5], "little")
+            entries = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
+            rows = entries[offset:offset+arg[2]]
+            return header + struct.pack("<HH", len(entries), len(rows)) + b"".join(rows)
+        return None
 
 
 class Radio:
@@ -66,11 +121,12 @@ class Radio:
         self.slots = [channel("Public", bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")),
                       bytes(48), channel("#ridge", hashlib.sha256(b"#ridge").digest()), bytes(48)]
         people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255),
-                  contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0)]
+                  contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03")]
         self.people = {row[:32]: row for row in people}
+        self.remotes = {row[:32]: Remote(row[32] == 3) for row in people if row[32] in (2, 3)}
         self.new = contact(4, "Lookout", 1, 0)
         self.messages = deque([message(people[0], "Are you at the trailhead?", True),
-                               message(0, "River: Radio check", True), message(people[2], "Camp is open."),
+                               message(0, "River: Radio check, @[Trailhead] and @[Camp].", True), message(people[2], "Camp is open."),
                                message(2, "River: Clear above the pass.")], maxlen=64)
         self.sequence = 0
 
@@ -87,9 +143,37 @@ class Radio:
                     struct.pack("<BI", 4, now())]
         if code == 10:
             return [self.messages.popleft() if self.messages else bytes([10])]
-        if code == 2 and len(data) >= 14:
-            if not any(key.startswith(data[7:13]) for key in self.people):
+        if code in (26, 27, 29, 50) or (code == 39 and len(arg) == 35):
+            key = arg[3:] if code == 39 else arg[:32]
+            remote = self.remotes.get(key)
+            if key not in self.people or not remote:
                 return [MISSING]
+            if code == 29:
+                remote.role = None
+                return [OK]
+            self.sequence += 1
+            tag = int.from_bytes(key[:4], "little") if code == 26 else self.sequence
+            response = remote.response(code, key, arg[32:], tag)
+            if response:
+                asyncio.get_running_loop().call_later(0.25, send_frame, writer, response)
+            return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), tag, 3000)]
+        if code == 2 and len(data) >= 14:
+            key = next((key for key in self.people if key.startswith(data[7:13])), None)
+            if not key:
+                return [MISSING]
+            if data[1] == 1:
+                remote = self.remotes.get(key)
+                if not remote or remote.role != 3:
+                    return [INVALID]
+                command = data[13:].decode(errors="replace")
+                tag = command[:3] if command[2:3] == "|" else ""
+                reply = remote.cli(command[len(tag):])
+                if reply:
+                    def deliver():
+                        self.messages.append(message(key, tag + reply, path=255, kind=1))
+                        send_frame(writer, bytes([0x83]))
+                    asyncio.get_running_loop().call_later(0.25, deliver)
+                return [struct.pack("<BBII", 6, 0, 0, 3000)]
             self.sequence += 1
             ack = self.sequence
             asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
@@ -116,7 +200,8 @@ class Radio:
             row = self.people.get(arg[1:])
             if not row or row[34] == 255:
                 return [MISSING]
-            return [struct.pack("<BIB", 22, now() - 300, row[34]) + row[35:35+row[34]]]
+            size = (row[34] & 63) * (1 + (row[34] >> 6))
+            return [struct.pack("<BIB", 22, now() - 300, row[34]) + row[35:35+size]]
         if code == 59:
             return [bytes([25]) + self.auto]
         if code == 60:
@@ -212,7 +297,15 @@ class Radio:
             target = next((i for i, slot in enumerate(self.slots) if any(slot)), next(iter(self.people), None))
             if target is not None:
                 count += 1
-                self.messages.append(message(target, f"River: Signal check {count}"))
+                body = f"River: Signal check {count}"
+                if isinstance(target, int):
+                    address = hashlib.sha256(self.slots[target][32:]).digest()[:1]
+                    padding = bytes(2 + 16 * math.ceil((5 + len(body.encode())) / 16))
+                    raw = bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + address + padding
+                    send_frame(writer, raw)
+                    self.messages.append(message(target, body, path=0x43))
+                else:
+                    self.messages.append(message(target, body))
                 send_frame(writer, bytes([131]))
 
 

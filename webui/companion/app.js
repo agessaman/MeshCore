@@ -8,6 +8,7 @@
   const stamp = time => new Date(time * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
   const contacts = new Map(), discovered = new Map(), pending = new Map();
   let slots = [], self, archive, device, firmware, active, editing, link, reconnect, delay = 1, generation = 0;
+  let roomChat = false;
 
   function element(tag, text, style = "") {
     const el = document.createElement(tag);
@@ -125,6 +126,7 @@
     constructor(socket) {
       this.socket = socket;
       this.tail = Promise.resolve();
+      this.logs = [];
       socket.onmessage = event => {
         if (link !== this) return;
         try {
@@ -187,7 +189,15 @@
     }
 
     push(frame) {
-      if (frame.code === 0x83) {
+      if (frame.code === 0x88) {
+        if (this.synced && frame.rx) {
+          this.logs.push({...frame.rx, at:performance.now()});
+          if (this.logs.length > 32) this.logs.shift();
+        }
+      } else if (frame.code === 0x83) {
+        // A burst of waiting notifications cannot be paired reliably with individual packets.
+        const logs = this.logs.splice(0);
+        this.candidates = this.candidates ? [] : logs.filter(rx => performance.now() - rx.at < 5000);
         this.drain();
       } else if (frame.code === 0x82) {
         const entry = pending.get(frame.ack);
@@ -201,7 +211,7 @@
       } else if ([0x80,0x81,0x8a,0x8f].includes(frame.code)) {
         if (frame.code === 0x8a) discovered.set(frame.key, frame);
         this.refreshContact(frame.key).catch(error => notice(error.message, true));
-      }
+      } else this.admin?.receive(frame);
     }
 
     async refreshContact(key) {
@@ -227,8 +237,26 @@
         for (;;) {
           this.waiting = false;
           const message = await this.request(cmd.next(), 7, 8, 10, 16, 17, 27);
-          if (message.code === 10 && !this.waiting) break;
-          if (message.body !== undefined) await append(message);
+          if (message.code === 10) {
+            if (this.waiting) continue;
+            this.synced = true;
+            this.candidates = null;
+            break;
+          }
+          const candidates = this.candidates;
+          this.candidates = null;
+          if (message.body === undefined) continue;
+          if (message.type === 1 && typeof message.id === "string") {
+            this.admin.receive(message);
+            continue;
+          }
+          if (candidates?.length) message.rx = Companion.matchRx(candidates,message,self,slots[message.id]);
+          const contact = messageContact(message);
+          if (contact) {
+            if (typeof message.id === "number") message.contactKey = contact.key;
+            message.outPath = storedPath(contact);
+          }
+          await append(message);
         }
       } catch (error) {
         this.fail(error);
@@ -289,6 +317,7 @@
         }
       }
       slots = channels;
+      this.admin = setupAdmin({link:this, $, element, contacts, resolveHash, stamp});
       await setupSettings({link:this, device, self, firmware, $, element, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
       renderLists();
@@ -309,6 +338,8 @@
   }
 
   function offline() {
+    $("pathView").close();
+    link?.admin?.close();
     $("status").classList.remove("online");
     $("voltage").hidden = true;
     document.querySelector("nav").hidden = true;
@@ -368,6 +399,7 @@
       };
       socket.onclose = event => {
         clearTimeout(timer);
+        current.admin?.close();
         const restart = current.restart?.();
         if (!restart) current.abort?.(Error("Radio disconnected."));
         if (attempt !== generation) return;
@@ -435,6 +467,11 @@
   }
 
   const prefix = contact => contact.key.slice(0,12);
+  const managed = contact => contact?.type === 2 || contact?.type === 3;
+  function storedPath(contact) {
+    const hashes = Companion.contactPath(contact);
+    if (hashes.length || (contact.path < 192 && !(contact.path & 63))) return hashes;
+  }
   const channelUsed = slot => slot.name || !/^0+$/.test(slot.secret);
   function targets() {
     const entries = new Map();
@@ -445,7 +482,7 @@
 
   function append(message) {
     if (typeof message.id === "number") message.channel = slots[message.id]?.tag;
-    const opened = active === message.id && !$("chats").hidden;
+    const opened = active === message.id && !$("chats").hidden && $("admin").hidden;
     const saved = archive.append(message, opened && !document.hidden);
     if (opened) renderChat(true);
     else renderThreads();
@@ -529,34 +566,154 @@
 
   function openChat(id) {
     active = id;
+    roomChat = false;
     $("body").value = id === undefined ? "" : archive.chat(id).draft;
     show("chats");
     if (!matchMedia("(pointer:coarse)").matches) {
-      if (!$("compose").hidden) $("body").focus();
+      if (!$("admin").hidden) {
+        $("admin").querySelector('form:not([hidden]) input, [aria-pressed="true"]')?.focus();
+      } else if (!$("compose").hidden) $("body").focus();
       else if (id === undefined) $("filter").focus();
     }
   }
+
+  function mention(name, style) {
+    const button = element("button", name, "inline " + style);
+    button.title = "Mention " + name;
+    button.setAttribute("aria-label", button.title);
+    button.onclick = () => {
+      const input = $("body");
+      const start = input.selectionStart, end = input.selectionEnd;
+      const before = start && !/\s/.test(input.value[start-1]) ? " " : "";
+      const after = /[\s.,!?:;)]/.test(input.value[end] || "") ? "" : " ";
+      input.setRangeText(before + "@[" + name + "]" + after,start,end,"end");
+      input.oninput();
+      input.focus();
+    };
+    return button;
+  }
+
+  function messageText(text) {
+    const body = element("div","");
+    let offset = 0;
+    for (const match of text.matchAll(/@\[([^\]\r\n]+)\]/g)) {
+      const mine = match[1].toLowerCase() === self.name.toLowerCase();
+      body.append(text.slice(offset,match.index),element("span","@" + match[1],mine ? "mention own" : "mention"));
+      offset = match.index + match[0].length;
+    }
+    body.append(text.slice(offset));
+    return body;
+  }
+
+  function messageContact(message) {
+    if (message.contactKey) return contacts.get(message.contactKey);
+    const group = typeof message.id === "number";
+    const split = message.body.indexOf(": ");
+    if (group && split <= 0) return;
+    const matches = [...contacts.values()].filter(c => group ? c.name === message.body.slice(0,split) : prefix(c) === message.id);
+    if (matches.length === 1) return matches[0];
+  }
+
+  function hashNames(hash) {
+    const matches = [self,...contacts.values(),...discovered.values()].filter(c => c.key.startsWith(hash));
+    const names = matches.map(c => c.name || prefix(c));
+    return names.length > 1 ? "Ambiguous · " + names.join(" / ") : names[0];
+  }
+
+  function resolveHash(hash) {
+    const name = hashNames(hash);
+    return name ? name + " · " + hash : hash;
+  }
+
+  function pathList(hashes) {
+    if (!hashes.length) return element("small","Zero Hop");
+    const list = element("ol","");
+    for (const hash of hashes) {
+      const item = element("li","");
+      item.append(element("code",hash),element("span",hashNames(hash) || "Unknown node"));
+      list.append(item);
+    }
+    return list;
+  }
+
+  function viewPath(message, sender) {
+    const box = $("pathInfo"), contact = messageContact(message);
+    const summary = [message.path === 255 ? "Direct" : hops(message.path)];
+    if (message.snr != null) summary.push("Final SNR " + message.snr + " dB");
+    if (message.rx) summary.push("RSSI " + message.rx.rssi + " dBm");
+    box.replaceChildren(element("p",(sender || contact?.name || message.id) + " → " + self.name),
+      element("small",summary.join(" · ")));
+    if (message.rx) {
+      box.append(element("h3","Likely route · RX log"),pathList(message.rx.hashes),
+        element("small","Matched by packet details and arrival time. The radio supplies no message ID to confirm the match."));
+    } else if (message.path === 255 || (message.path & 63)) {
+      box.append(element("p","The radio didn’t supply a route for this message."));
+    } else box.append(element("p","Received without repeaters."));
+    const out = message.outPath || (contact && storedPath(contact));
+    if (out || contact) {
+      const name = contact?.name || sender || message.id;
+      box.append(element("h3","Other routes · " + name));
+      if (typeof message.id === "number") box.append(element("small","Contact matched by sender name only."));
+      if (out) box.append(element("small",message.outPath ? "Outbound path when saved" : "Current outbound path"),pathList(out));
+      if (contact) {
+        const info = element("div","");
+        info.setAttribute("role","status");
+        const button = action("Advert Path",async () => {
+          try {
+            const data = await request(cmd.advertPath(contact.key),22);
+            info.replaceChildren(element("small","Last advert · " + stamp(data.time)),pathList(data.hashes));
+          } catch (error) {
+            info.textContent = error.radio === 2 ? "No recent advert path." : error.message;
+          }
+        });
+        box.append(button,info);
+      }
+    }
+    const dialog = $("pathView");
+    dialog.onclose = () => {
+      const button = $("log").querySelector('[data-seq="' + message.seq + '"] .path');
+      if (button && document.activeElement === document.body) button.focus({preventScroll:true});
+    };
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+  $("closePath").onclick = () => $("pathView").close();
 
   function renderChat(scroll = false) {
     const log = $("log");
     const target = targets().get(active);
     const opened = active !== undefined;
+    const contact = [...contacts.values()].find(c => prefix(c) === active);
+    const admin = managed(contact) && !(roomChat && contact.type === 3);
     const previous = log.scrollTop;
     const nearEnd = log.scrollHeight - log.clientHeight - previous < 50;
     $("chats").classList.toggle("open", opened);
     $("chatBar").hidden = !opened;
-    $("compose").hidden = !target;
+    $("compose").hidden = !target || admin;
+    log.hidden = admin;
+    link?.admin?.select(admin ? contact : null);
+    const focused = document.activeElement;
+    const messageFocus = focused.closest(".message")?.dataset.seq;
     log.replaceChildren();
     if (opened) {
       const group = typeof active === "number";
-      const contact = [...contacts.values()].find(c => prefix(c) === active);
       $("title").textContent = target || "Unknown " + active;
+      if (contact?.name && !admin) {
+        const restore = $("title").contains(document.activeElement);
+        $("title").replaceChildren(mention(contact.name,"contactName"));
+        if (restore) $("title").firstChild.focus({preventScroll:true});
+      }
       $("route").textContent = group ? "Channel · Slot " + active :
         contact ? types[contact.type] + " · " + route(contact) : "Contact unavailable";
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
       actions.replaceChildren();
       if (contact) actions.append(starButton(contact));
+      if (contact?.type === 3) actions.append(action(admin ? "Chat" : "Manage",() => {
+        roomChat = admin;
+        renderChat();
+        if (roomChat) $("body").focus();
+      }));
       if (target) actions.append(action(group ? "Channel info" : "Contact info", () => {
         $("type").value = "";
         renderContacts();
@@ -566,6 +723,7 @@
         row.focus();
       }));
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
+      if (admin) return renderThreads();
       const thread = archive.chat(active);
       if (!$("chats").hidden && !document.hidden) archive.markRead(thread);
       const today = day(now());
@@ -577,16 +735,24 @@
           date = sent;
         }
         const row = element("div", "", message.mine ? "message mine" : "message");
+        row.dataset.seq = message.seq;
         const split = group && !message.mine ? message.body.indexOf(": ") : -1;
         const sender = split > 0 ? message.body.slice(0,split) : message.sender;
-        if (sender) row.append(element("strong", sender));
-        row.append(element("div", split > 0 ? message.body.slice(split+2) : message.body));
-        const meta = [timeOnly(message.time)];
-        if (message.status) meta.push(message.status);
-        if (message.path !== undefined) meta.push(message.path === 255 ? "Direct" : hops(message.path));
-        if (message.snr != null) meta.push("SNR " + message.snr + " dB");
-        row.append(element("small", meta.join(" · ")));
+        if (sender) row.append(split > 0 && target ? mention(sender,"sender") : element("strong",sender));
+        row.append(messageText(split > 0 ? message.body.slice(split+2) : message.body));
+        const meta = element("small",timeOnly(message.time));
+        if (message.status) meta.append(" · " + message.status);
+        if (message.path !== undefined) {
+          const path = element("button",message.path === 255 ? "Direct" : hops(message.path),"inline path");
+          path.title = "View message path";
+          path.setAttribute("aria-haspopup","dialog");
+          path.onclick = () => viewPath(message,group ? sender : contact?.name);
+          meta.append(" · ",path);
+        }
+        if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
+        row.append(meta);
         log.append(row);
+        if (row.dataset.seq === messageFocus) row.querySelector(focused.classList.contains("sender") ? ".sender" : ".path")?.focus({preventScroll:true});
       }
       if (!thread.messages.length) log.append(element("p", "No messages yet."));
     } else {
@@ -709,13 +875,19 @@
       row.tabIndex = -1;
       const heading = element("div", "", "bar");
       const summary = element("div", "", "grow");
-      summary.append(element("strong", name), element("small", (types[contact.type] || "Unknown") + " · " + route(contact)));
+      const title = element("strong", name);
+      if (managed(contact) && contacts.has(key)) {
+        const button = element("button",name,"inline");
+        button.onclick = () => openChat(prefix(contact));
+        title.replaceChildren(button);
+      }
+      summary.append(title, element("small", (types[contact.type] || "Unknown") + " · " + route(contact)));
       heading.append(badge(contact.type), summary);
       const buttons = element("div", "", "actions");
       row.append(heading, element("small", "Last advert · " + last + " · " + prefix(contact)), buttons);
       if (contacts.has(key)) {
         heading.append(starButton(contact));
-        buttons.append(action("Chat", () => openChat(prefix(contact)), "primary"),
+        buttons.append(action(managed(contact) ? "Manage" : "Chat", () => openChat(prefix(contact)), "primary"),
           action("Reset Path", async () => {
             await request(cmd.reset(key));
             await link.refreshContact(key);

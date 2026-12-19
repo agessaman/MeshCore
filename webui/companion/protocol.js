@@ -60,7 +60,7 @@ const Companion = (() => {
 
   function pathHashes(path, data) {
     const width = 1 + (path >> 6), size = (path & 63) * width;
-    if (size > data.length || size > 64) throw Error("Invalid companion frame length.");
+    if (width > 3 || size > data.length || size > 64) throw Error("Invalid companion frame length.");
     const hashes = [];
     for (let i = 0; i < size; i += width) hashes.push(hex(data.slice(i,i+width)));
     return hashes;
@@ -106,6 +106,7 @@ const Companion = (() => {
   }
 
   const optionalByte = value => value === undefined ? [] : [Number(value)];
+  const nonce = () => crypto.getRandomValues(new Uint8Array(4));
 
   const cmd = {
     query: () => bytes(22, 3),
@@ -138,6 +139,14 @@ const Companion = (() => {
     clock: () => bytes(5),
     stats: type => bytes(56, type),
     telemetry: () => bytes(39, 0, 0, 0),
+    login: (key, password) => bytes(26, unhex(key,32), password === "" ? [] : text(password,15)),
+    logout: key => bytes(29, unhex(key,32)),
+    status: key => bytes(27, unhex(key,32)),
+    remoteTelemetry: key => bytes(39, 0, 0, 0, unhex(key,32)),
+    neighbours: (key, offset = 0, random = nonce()) =>
+      bytes(50, unhex(key,32), 6, 0, 10, offset, offset >> 8, 0, 6, random),
+    acl: (key, random = nonce()) => bytes(50, unhex(key,32), 5, 0, 0, random),
+    cli: (prefix, time, command) => bytes(2, 1, 0, word(time), unhex(prefix,6), text(command,160)),
     pin: value => bytes(37, word(value)),
     variables: () => bytes(40),
     setVariable(name, value) {
@@ -219,7 +228,7 @@ const Companion = (() => {
           id:direct ? hex(b.slice(start,offset)) : b[start], path:b[offset], type, time:u32(offset+2),
           sender:signed ? hex(b.slice(offset+6,offset+10)) : null, body:string(offset + (signed ? 10 : 6))};
       }
-      case 6: return {code, flood:!!b[1], ack:u32(2), timeout:u32(6)};
+      case 6: need(10); return {code, flood:!!b[1], ack:u32(2), timeout:u32(6)};
       case 0x82: return {code, ack:u32(1), trip:u32(5)};
       case 9: need(5); return {code, time:u32(1)};
       case 12:
@@ -268,6 +277,18 @@ const Companion = (() => {
         if (b.length === 1) return {code, name:"", key:""};
         need(48);
         return {code, name:string(1,32), key:hex(b.slice(32,48))};
+      case 0x85:
+        need(8);
+        return {code, prefix:hex(b.slice(2,8)), admin:!!(b[1] & 1),
+          ...(b.length >= 12 ? {time:u32(8), permissions:b[12], level:b[13]} : {})};
+      case 0x86: case 0x87:
+        need(8);
+        return {code, prefix:hex(b.slice(2,8)), data:b.slice(8)};
+      case 0x88:
+        return {code, rx:rxPath(b)};
+      case 0x8c:
+        need(6);
+        return {code, tag:u32(2), data:b.slice(6)};
       case 0x8b:
         need(8);
         return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8))};
@@ -276,9 +297,66 @@ const Companion = (() => {
   }
 
   function contactPath(contact) {
-    if ((contact.path & 63) * (1 + (contact.path >> 6)) > 64) return [];
+    if (contact.path >= 192 || (contact.path & 63) * (1 + (contact.path >> 6)) > 64) return [];
     return pathHashes(contact.path, contact.raw.subarray(36,100));
   }
-  return {cmd, parse, hashtag, contactPath};
+
+  // Raw radio logs include unrelated and malformed packets. Keep only flood text metadata.
+  function rxPath(b) {
+    const header = b[3], group = header >> 2 === 5;
+    if ((header & 3) > 1 || (!group && header >> 2 !== 2)) return;
+    const i = header & 1 ? 4 : 8;
+    const path = b[i], size = (path & 63) * (1 + (path >> 6));
+    const start = i + 1 + size, length = b.length - start - (group ? 3 : 4);
+    if (path >= 192 || !size || size > 64 || length < 16 || length % 16) return;
+    const signed = n => n < 128 ? n : n - 256;
+    return {path, hashes:pathHashes(path,b.subarray(i+1)), group, length,
+      address:hex(b.slice(start,start+(group ? 1 : 2))), snr:signed(b[1])/4, rssi:signed(b[2])};
+  }
+
+  function matchRx(candidates, message, self, channel) {
+    if (!message.path || message.path === 255 || message.snr == null) return;
+    const group = typeof message.id === "number";
+    const address = group ? channel?.tag.slice(0,2) : self.key.slice(0,2) + message.id.slice(0,2);
+    const size = encoder.encode(message.body).length + (message.sender ? 9 : 5);
+    const matches = candidates.filter(rx => rx.group === group && rx.address === address &&
+      rx.path === message.path && rx.snr === message.snr && rx.length === Math.ceil(size/16)*16);
+    if (matches.length === 1) return {hashes:matches[0].hashes, rssi:matches[0].rssi};
+  }
+
+  function remoteStatus(data, room) {
+    const view = new DataView(data.buffer,data.byteOffset,data.length);
+    const u16 = i => view.getUint16(i,true), i16 = i => view.getInt16(i,true), u32 = i => view.getUint32(i,true);
+    if (data.length < 44) throw Error("Incomplete status response.");
+    const stats = {mv:u16(0), queue:u16(2), noise:i16(4), rssi:i16(6), received:u32(8), sent:u32(12),
+      txAir:u32(16), uptime:u32(20), txFlood:u32(24), txDirect:u32(28), rxFlood:u32(32), rxDirect:u32(36),
+      errors:u16(40), snr:i16(42)/4};
+    if (data.length >= 48) Object.assign(stats,{directDups:u16(44), floodDups:u16(46)});
+    if (data.length >= 52) {
+      if (room) Object.assign(stats,{posted:u16(48), pushes:u16(50)});
+      else stats.rxAir = u32(48);
+    }
+    if (!room && data.length >= 56) stats.rxErrors = u32(52);
+    return stats;
+  }
+
+  function neighbours(data) {
+    const view = new DataView(data.buffer,data.byteOffset,data.length);
+    if (data.length < 4) throw Error("Incomplete neighbours response.");
+    const total = view.getUint16(0,true), count = view.getUint16(2,true), rows = [];
+    if (count > total || data.length !== 4 + count*11) throw Error("Invalid neighbour count.");
+    for (let i = 4; i < data.length; i += 11) {
+      rows.push({prefix:hex(data.slice(i,i+6)), age:view.getUint32(i+6,true), snr:view.getInt8(i+10)/4});
+    }
+    return {total, rows};
+  }
+
+  function acl(data) {
+    if (data.length % 7) throw Error("Incomplete access list.");
+    const rows = [];
+    for (let i = 0; i < data.length; i += 7) rows.push({prefix:hex(data.slice(i,i+6)), permissions:data[i+6]});
+    return rows;
+  }
+  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbours, acl};
 })();
 if (typeof module !== "undefined") module.exports = Companion;
