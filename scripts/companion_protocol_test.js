@@ -21,6 +21,24 @@ assert.deepEqual(parse(raw), {code:3, key, type:2, flags:1, path:66, name:"Ridge
   lat:47.5, lon:-122.25, modified:1, raw});
 assert.deepEqual(cmd.add(parse(raw)), frame("09" + Buffer.from(raw.slice(1)).toString("hex")));
 
+// Companion MyMesh.cpp:820-839, 2050-2057 and the repeater and sensor control handlers.
+assert.deepEqual(cmd.discover(4,time), frame("37 80 04 78563412"));
+assert.deepEqual(cmd.discover(16,time,true), frame("37 81 10 78563412"));
+assert.deepEqual(cmd.discover(20,0xff332211,false,time), frame("37 80 14 112233ff 78563412"));
+const nearby = parse(frame("8e f5 a1 00 92 07 78563412 " + key));
+assert.deepEqual(nearby, {code:142, snrIn:-2.75, rssi:-95, path:0, type:2, snrOut:1.75, tag:time, key});
+const short = parse(frame("8e 0b 81 40 94 e1 112233ff 0001020304050607"));
+assert.deepEqual(short, {code:142, snrIn:2.75, rssi:-127, path:64, type:4, snrOut:-7.75,
+  tag:0xff332211, key:key.slice(0,16)});
+for (const invalid of ["8e","8e f5 a1 00 80 04 78563412","8e f5 a1 00 82 07 78563412 " + key,
+  "8e f5 a1 00 92 07 78563412 " + key.slice(2), "8e f5 a1 00 92 07 78563412 " + key + "ff"]) {
+  assert.deepEqual(parse(frame(invalid)), {code:142});
+}
+assert.deepEqual(cmd.addNearby(nearby,"Ridge"),frame("09 " + key + " 02 00 00 " + "00".repeat(64)
+  + "5269646765" + "00".repeat(39)));
+assert.throws(() => cmd.addNearby(short,"Sensor"));
+assert.throws(() => cmd.addNearby(nearby,"é".repeat(16)));
+
 // MyMesh.cpp:441-469 and 564-590, v3 inserts signed quarter-dB SNR and two reserved bytes.
 for (const [header, id, snr] of [
   ["07 000102030405", prefix, null], ["08 04", 4, null],

@@ -10,7 +10,6 @@ if (screenshots) require("node:fs").mkdirSync(screenshots,{recursive:true});
 
 async function login(page, wrong = false) {
   page.on("pageerror", error => errors.push(error.message));
-  page.on("dialog", dialog => dialog.accept());
   page.setDefaultTimeout(8000);
   await page.goto(url);
   assert.equal(await page.locator("#login code").evaluate(el => el.getClientRects().length), 1);
@@ -88,6 +87,7 @@ async function reducedDevice(browser) {
   });
   await login(page);
   await page.click("[data-view=device]");
+  assert(await page.locator("#discover").evaluate(el => el.hidden));
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
   for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger"]) {
     assert(await page.isHidden("#" + id), id);
@@ -169,8 +169,36 @@ async function passTwo(page) {
   await path.getByText("Ambiguous · Camp / Weather Station").waitFor();
   await path.getByText("Final SNR -2.75 dB").waitFor();
   await shot("path-view");
+  const rect = await path.boundingBox();
+  await page.mouse.click(rect.x+8,rect.y+18);
+  assert(await path.isVisible());
+  await page.mouse.move(rect.x+45,rect.y+40);
+  await page.mouse.down();
+  await page.mouse.move(5,5,{steps:10});
+  await page.mouse.up();
+  assert(await path.isVisible());
+  await page.mouse.click(5,5);
+  await path.waitFor({state:"hidden"});
+  await live.locator(".path").click();
   await page.keyboard.press("Escape");
   assert(await path.isHidden());
+  await page.evaluate(() => {
+    const dialog = document.createElement("dialog"), form = document.createElement("form");
+    dialog.id = "dirty";
+    form.append(document.createElement("input"));
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  await page.fill("#dirty input","unsaved");
+  await page.mouse.click(5,5);
+  await page.keyboard.press("Escape");
+  assert(await page.isVisible("#dirty"));
+  assert.equal(await page.inputValue("#dirty input"),"unsaved");
+  await page.locator("#dirty").evaluate(dialog => {
+    dialog.close();
+    dialog.remove();
+  });
   await click("#threads strong:text-is('River')");
   await click("#title button");
   assert.equal(await page.inputValue("#body"),"@[River] ");
@@ -217,9 +245,28 @@ async function passTwo(page) {
   await click("#refreshRemote");
   await page.locator("#reportRows").getByText("Admin (3)").waitFor();
   await click("[data-panel=cli]");
-  await page.fill("#command","get name");
+  assert(await page.locator("#command").evaluate(el => el === document.activeElement));
+  await page.fill("#command","get na");
+  await page.press("#command","Tab");
+  assert.equal(await page.inputValue("#command"),"get name");
   await page.press("#command","Enter");
+  assert(await page.isDisabled("#command"));
+  assert(await page.isDisabled("#cliRun"));
   await page.locator("#transcript").getByText("Summit",{exact:true}).waitFor();
+  await page.fill("#command","draft");
+  await page.press("#command","ArrowUp");
+  assert.equal(await page.inputValue("#command"),"get name");
+  await page.press("#command","ArrowDown");
+  assert.equal(await page.inputValue("#command"),"draft");
+  await page.fill("#command","set repeat ");
+  await page.press("#command","ArrowDown");
+  await page.press("#command","Enter");
+  assert.equal(await page.inputValue("#command"),"set repeat on");
+  await page.press("#command","Escape");
+  await page.fill("#command","get ");
+  assert.equal(await page.locator("#suggestions").getByText("get acl",{exact:true}).count(),0);
+  await page.press("#command","Escape");
+  assert(await page.isHidden("#suggestions"));
   await page.selectOption("#quick",{label:"Set TX power"});
   await page.fill("#command","15");
   await page.press("#command","Enter");
@@ -229,15 +276,43 @@ async function passTwo(page) {
   await page.press("#command","Enter");
   await page.locator("#transcript").getByText("15",{exact:true}).waitFor();
   await shot("repeater-console");
+  await click("header .theme");
+  await shot("repeater-console-light");
+  await click("header .theme");
+  await page.fill("#command","get r");
+  await shot("console-suggestions");
+  await page.locator("#suggestions b").filter({hasText:/^get radio$/}).click();
+  assert.equal(await page.inputValue("#command"),"get radio");
+  await page.press("#command","Enter");
+  await page.locator("#transcript").getByText("915.125,62.5,8,5").waitFor();
   await viewport(390,844);
   await shot("mobile-console");
+  await viewport(320,700);
+  assert(await page.locator(".term").evaluate(el => el.scrollWidth === el.clientWidth));
+  await viewport(390,844);
+  await click("#cliHelp");
+  await page.locator("#transcript").getByText(/completions/).waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text => window.copied = text}});
+  });
+  await click("#cliCopy");
+  await page.locator("#cliStatus").filter({hasText:"Console copied."}).waitFor();
+  assert.match(await page.evaluate(() => window.copied),/> get name\nSummit/);
+  await click("#cliClear");
+  assert.equal(await page.locator("#transcript .prompt").count(),0);
+  await page.press("#command","ArrowUp");
+  assert.equal(await page.inputValue("#command"),"get radio");
   await page.evaluate(() => {
     const timer = window.setTimeout;
-    window.setTimeout = (fn,ms,...args) => timer(fn,ms === 30000 ? 250 : ms,...args);
+    window.setTimeout = (fn,ms,...args) => {
+      if (ms !== 30000) return timer(fn,ms,...args);
+      window.setTimeout = timer;
+      return timer(fn,250,...args);
+    };
   });
   await page.fill("#command","timeout");
   await page.press("#command","Enter");
-  await page.locator("#remoteResult.error").filter({hasText:"No reply after 30 s"}).waitFor();
+  await page.locator("#transcript .error").filter({hasText:"No reply after 30 s"}).waitFor();
   assert(await page.isEnabled("#remoteLogout"));
   await page.fill("#command","unknown");
   await page.press("#command","Enter");
@@ -254,16 +329,40 @@ async function passTwo(page) {
   ]) {
     await page.selectOption("#quick",{label});
     if (value) await page.fill("#command",value);
-    await click("#consoleForm button");
+    await click("#cliRun");
+    if (["Change radio","Disable repeat","Reboot"].includes(label)) await click("#approve");
     await page.waitForFunction(expected => {
       const lines = document.getElementById("transcript").children;
       return lines[lines.length-2]?.textContent === expected && /^(OK|Reboot sent)/.test(lines[lines.length-1].textContent);
     },expected);
   }
   await page.selectOption("#quick",{label:"Change admin password"});
+  assert(await page.locator("#transcript").evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
   await page.fill("#command","private-example");
   await page.press("#command","Enter");
+  assert(!(await page.textContent("#question")).includes("private-example"));
+  await shot("confirmation");
+  await page.mouse.click(5,5);
+  assert.equal(await page.inputValue("#command"),"private-example");
+  await page.locator("#confirmation").waitFor({state:"detached"});
+  await page.press("#command","Enter");
+  await click("#approve");
   await page.locator("#transcript").getByText("Password changed.").waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,"clipboard",{value:undefined});
+    document.execCommand = command => {
+      const field = document.activeElement;
+      window.copied = field.value.slice(field.selectionStart,field.selectionEnd);
+      return command === "copy";
+    };
+  });
+  await click("#cliCopy");
+  const copied = await page.evaluate(() => window.copied);
+  assert.match(copied,/> Private command\nPassword changed\./);
+  assert(!copied.includes("private-example"));
+  await page.selectOption("#quick","0");
+  await page.press("#command","ArrowUp");
+  assert.equal(await page.inputValue("#command"),"reboot");
   assert(!(await page.textContent("body")).includes("private-example"));
   assert(await page.evaluate(() => !JSON.stringify(localStorage).includes("private-example") &&
     !JSON.stringify(sessionStorage).includes("private-example")));
@@ -293,11 +392,76 @@ async function passTwo(page) {
   await click("#refreshRemote");
   await page.locator("#reportRows").getByText("123 / 420").waitFor();
   await shot("mobile-room");
+  await click("[data-panel=cli]");
+  await page.fill("#command","room.");
+  await page.press("#command","Tab");
+  assert.equal(await page.inputValue("#command"),"room.post ");
+  await page.press("#command","ArrowUp");
+  assert.equal(await page.inputValue("#command"),"room.post ");
+  assert.equal(await page.locator("#transcript .prompt").count(),0);
   await click("#remoteLogout");
   await click("#chatActions button:text-is('Chat')");
   await page.locator("#log").getByText("Camp is open.").waitFor();
   await click("#back");
   await click("#threads strong:text-is('Public')");
+
+  await click("[data-view=contacts]");
+  await click("#discover");
+  const found = page.locator("#found");
+  assert.deepEqual(await page.evaluate(() => window.scans),[]);
+  const dialogY = (await page.locator("#nearby").boundingBox()).y;
+  await click("[data-mask='20']");
+  await found.getByText("Summit",{exact:true}).waitFor();
+  assert(await page.isDisabled("[data-mask='4']"));
+  await found.getByText("SNR in -2.75 dB · out 1.75 dB").waitFor();
+  await found.getByText("Weather Station").waitFor();
+  await found.getByText("6ba141d37c84ac02").waitFor();
+  assert.equal((await page.locator("#nearby").boundingBox()).y,dialogY);
+  await shot("discover-mobile");
+  await viewport(1440,900);
+  await page.getByText("4 nodes replied.").waitFor();
+  await shot("discover-results");
+  assert.deepEqual(await page.evaluate(() => window.scans.map(f => f.slice(0,3))),[[55,128,20]]);
+  const inject = () => page.evaluate(() => {
+    const tag = window.scans.at(-1).slice(3);
+    for (const [type,bytes,key] of [[2,tag,Array(8).fill(161)], [2,tag,Array(8).fill(161)],
+      [2,[tag[0]^1,...tag.slice(1)],Array(32).fill(21)], [4,tag,Array(32).fill(59)]]) {
+      const frame = Uint8Array.of(142,1,160,0,144|type,253,...bytes,...key);
+      window.mockSocket.dispatchEvent(new MessageEvent("message",{data:frame.buffer}));
+    }
+  });
+  await inject();
+  assert.equal(await found.locator(".nearbyRow").count(),4);
+  await found.getByRole("button",{name:"Add contact a5719eec38106b43"}).click();
+  await found.getByRole("button",{name:"Open Repeater a5719eec"}).waitFor();
+  await click("[data-mask='4']");
+  await page.locator("#scanStatus").filter({hasText:/Listening/}).waitFor();
+  await inject();
+  await found.getByText("Prefix only").waitFor();
+  await found.getByText("Repeater a5719eec").waitFor();
+  assert.equal(await found.locator(".nearbyRow").count(),3);
+  assert.equal(await found.getByText("Add contact").count(),0);
+  await page.keyboard.press("Escape");
+  await click("#discover");
+  await click("[data-mask='16']");
+  await found.getByText("6ba141d37c84ac02").waitFor();
+  assert.equal(await found.locator(".nearbyRow").count(),2);
+  assert.deepEqual(await page.evaluate(() => window.scans.map(f => f[2])),[20,4,16]);
+  await found.getByRole("button",{name:"Open Weather Station"}).click();
+  await page.locator("#title").filter({hasText:"Weather Station"}).waitFor();
+  await click("header .theme");
+  await click("[data-view=contacts]");
+  await click("#discover");
+  await click("[data-mask='20']");
+  await found.getByText("6ba141d37c84ac02").waitFor();
+  await shot("discover-light");
+  await viewport(320,700);
+  assert(await page.locator("#nearby").evaluate(el => el.scrollWidth === el.clientWidth));
+  await page.mouse.click(5,5);
+  assert(await page.isHidden("#nearby"));
+  await click("header .theme");
+  await click("[data-view=chats]");
+  await viewport(390,844);
 }
 
 async function test(browser) {
@@ -312,6 +476,7 @@ async function test(browser) {
     const Original = WebSocket;
     const put = IDBObjectStore.prototype.put;
     window.drained = [];
+    window.scans = [];
     let commits = 0;
     IDBObjectStore.prototype.put = function(...args) {
       this.transaction.addEventListener("complete", () => commits++);
@@ -331,6 +496,7 @@ async function test(browser) {
         });
       }
       send(data) {
+        if (data[0] === 55) window.scans.push([...data]);
         // An unknown contact prefix makes the mock reject the send.
         if (data[0] === 2 && window.rejectNext) {
           window.rejectNext = false;
@@ -435,6 +601,7 @@ async function test(browser) {
   await river.getByText("Share Contact").click();
   await see("Contact shared");
   await page.locator(".entry").filter({hasText:"Summit"}).getByText("Remove").click();
+  await click("#approve");
   await page.getByText("Summit", {exact:true}).last().waitFor({state:"hidden"});
   await fits();
   await button("Channels");
@@ -453,6 +620,7 @@ async function test(browser) {
   await page.fill("#secret", "ab".repeat(16));
   await button("Save channel");
   await page.locator(".entry").filter({hasText:"Crew"}).getByText("Remove").click();
+  await click("#approve");
   await see("Channel removed.");
   await button("Settings");
   await fits();
@@ -508,6 +676,9 @@ async function test(browser) {
   await see("Session scope applied.");
   await page.fill("#confirmReset", "RESET");
   assert(await page.isEnabled("#danger button"));
+  await click("#danger button");
+  await page.mouse.click(5,5);
+  assert.equal(await page.inputValue("#confirmReset"),"RESET");
   await page.fill("#confirmReset", "reset");
   assert(await page.isDisabled("#danger button"));
   await fits();
@@ -551,14 +722,13 @@ async function test(browser) {
   assert.equal(await page.isChecked("#manual"), false);
   assert.equal(await page.textContent("#node"), "<b>Test</b>");
   await see("other apps won’t get them");
-  page.removeAllListeners("dialog");
-  page.once("dialog", dialog => dialog.dismiss());
   await button("Clear message history on this browser");
+  await page.keyboard.press("Escape");
   await click("[data-view=chats]");
   await see("Camp is open.");
   await button("Settings");
-  page.once("dialog", dialog => dialog.accept());
   await button("Clear message history on this browser");
+  await click("#approve");
   await see("Message history cleared.");
   assert.deepEqual(await reload(), [10]);
   assert.equal(await page.textContent("#unread"), "");

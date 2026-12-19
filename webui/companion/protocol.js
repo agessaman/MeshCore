@@ -125,6 +125,8 @@ const Companion = (() => {
     direct: (prefix, time, body) => bytes(2, 0, 0, word(time), unhex(prefix, 6), text(body, 160)),
     group: (index, time, body, sender) => bytes(3, 0, index, word(time), text(body, 158 - encoder.encode(sender).length)),
     advert: flood => bytes(7, Number(flood)),
+    discover: (filter, tag, prefixOnly = false, since) =>
+      bytes(55, prefixOnly ? 0x81 : 0x80, filter, word(tag), since === undefined ? [] : word(since)),
     name: value => bytes(8, text(value, 31)),
     position: (lat, lon) => bytes(14, word(Math.round(lat * 1e6)), word(Math.round(lon * 1e6))),
     radio: (freq, bw, sf, cr, repeat) => bytes(11, word(Math.round(freq * 1000)), word(Math.round(bw * 1000)), sf, cr, optionalByte(repeat)),
@@ -171,6 +173,13 @@ const Companion = (() => {
     remove: key => bytes(15, unhex(key, 32)),
     share: key => bytes(16, unhex(key, 32)),
     add: contact => bytes(9, contact.raw.slice(1)),
+    addNearby({key,type}, name) {
+      const data = new Uint8Array(144);
+      data.set(bytes(9, unhex(key,32), type));
+      // Direct path, no flags, no advert or GPS fix. The radio sets lastmod.
+      data.set(text(name,31),100);
+      return data;
+    },
     flags(contact, mask, value) {
       // Leave lastmod to the radio clock so incremental sync sees the change.
       const data = bytes(9, contact.raw.slice(1, 144));
@@ -289,6 +298,12 @@ const Companion = (() => {
       case 0x8c:
         need(6);
         return {code, tag:u32(2), data:b.slice(6)};
+      case 0x8e: {
+        // Control pushes include unrelated traffic. Ignore malformed discovery payloads.
+        if ((b[4] & 0xf0) !== 0x90 || (b.length !== 18 && b.length !== 42)) return {code};
+        return {code, snrIn:view.getInt8(1)/4, rssi:view.getInt8(2), path:b[3],
+          type:b[4] & 15, snrOut:view.getInt8(5)/4, tag:u32(6), key:hex(b.slice(10))};
+      }
       case 0x8b:
         need(8);
         return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8))};

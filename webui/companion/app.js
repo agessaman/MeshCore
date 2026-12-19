@@ -63,6 +63,47 @@
   }
   setTheme(document.documentElement.dataset.theme);
 
+  const dirtyDialogs = new WeakSet();
+  let pressedOutside;
+  function backdrop(event) {
+    const dialog = event.target;
+    if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return;
+    const rect = dialog.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) return dialog;
+  }
+  document.addEventListener("pointerdown", event => pressedOutside = backdrop(event), true);
+  document.addEventListener("pointercancel", () => pressedOutside = null, true);
+  document.addEventListener("click", event => {
+    const dialog = pressedOutside;
+    pressedOutside = null;
+    if (!dialog || backdrop(event) !== dialog || dirtyDialogs.has(dialog)) return;
+    if (dialog.requestClose) dialog.requestClose();
+    else dialog.close();
+  }, true);
+  document.addEventListener("input", event => {
+    const dialog = event.target.closest("dialog");
+    if (dialog && event.target.form) dirtyDialogs.add(dialog);
+  });
+  document.addEventListener("cancel", event => {
+    if (dirtyDialogs.has(event.target)) event.preventDefault();
+  }, true);
+  document.addEventListener("close", event => dirtyDialogs.delete(event.target), true);
+
+  function confirmAction(message, label) {
+    const dialog = $("confirmTemplate").content.firstElementChild.cloneNode(true);
+    dialog.querySelector("h2").textContent = message;
+    dialog.querySelector(".danger").textContent = label;
+    document.body.append(dialog);
+    return new Promise(resolve => {
+      dialog.onclose = () => {
+        dialog.remove();
+        resolve(dialog.returnValue === "yes");
+      };
+      dialog.showModal();
+    });
+  }
+
   function notice(message = "", error = false) {
     $("notice").textContent = message;
     $("notice").classList.toggle("error", error);
@@ -70,6 +111,7 @@
 
   async function run(button, action) {
     if (button.disabled) return;
+    const focused = document.activeElement === button;
     button.disabled = true;
     notice();
     try {
@@ -78,6 +120,7 @@
       notice(error.message, true);
     } finally {
       button.disabled = false;
+      if (focused && document.activeElement === document.body) button.focus({preventScroll:true});
     }
   }
 
@@ -206,6 +249,8 @@
           pending.delete(frame.ack);
           renderChat(true);
         }
+      } else if (frame.code === 0x8e) {
+        receiveNearby(frame);
       } else if (frame.code === 0x90) {
         notice("Contact storage full. Remove a contact to make space.", true);
       } else if ([0x80,0x81,0x8a,0x8f].includes(frame.code)) {
@@ -317,9 +362,10 @@
         }
       }
       slots = channels;
-      this.admin = setupAdmin({link:this, $, element, contacts, resolveHash, stamp});
-      await setupSettings({link:this, device, self, firmware, $, element, clearHistory, isCurrent:() => link === this});
+      this.admin = setupAdmin({link:this, $, element, contacts, resolveHash, stamp, confirmAction});
+      await setupSettings({link:this, device, self, firmware, $, element, clearHistory, confirmAction, isCurrent:() => link === this});
       if (link !== this) return;
+      $("discover").hidden = device.version < 8;
       renderLists();
       this.ready = true;
       delay = 1;
@@ -338,7 +384,7 @@
   }
 
   function offline() {
-    $("pathView").close();
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
     link?.admin?.close();
     $("status").classList.remove("online");
     $("voltage").hidden = true;
@@ -898,7 +944,7 @@
             notice("Contact shared with nearby nodes.");
           }),
           action("Remove", async () => {
-            if (!confirm("Remove " + name + " from this radio?")) return;
+            if (!await confirmAction("Remove " + name + " from this radio?", "Remove")) return;
             await request(cmd.remove(key));
             contacts.delete(key);
             renderLists();
@@ -923,6 +969,121 @@
     if (!list.childElementCount) list.append(element("p", filter ? "No matching contacts." : "Waiting for nearby nodes to advertise."));
   }
   $("type").onchange = renderContacts;
+
+  const nearby = $("nearby"), scanStatus = $("scanStatus");
+  const scanButtons = [...$("discoverTypes").children];
+  const scanDuration = 5000;
+  let scan;
+
+  function endScan() {
+    clearTimeout(scan?.timer);
+    scan = null;
+    for (const button of scanButtons) button.disabled = false;
+  }
+  nearby.onclose = () => {
+    if (!nearby.open) endScan();
+  };
+  $("closeNearby").onclick = () => nearby.close();
+  $("discover").onclick = () => {
+    endScan();
+    $("found").replaceChildren();
+    scanStatus.textContent = "";
+    nearby.showModal();
+  };
+  for (const button of scanButtons) button.onclick = async () => {
+    if (scan) return;
+    const tag = crypto.getRandomValues(new Uint32Array(1))[0];
+    const mask = Number(button.dataset.mask);
+    const current = scan = {tag, mask, until:0, results:new Map()};
+    $("found").replaceChildren();
+    $("closeNearby").focus({preventScroll:true});
+    for (const option of scanButtons) option.disabled = true;
+    scanStatus.className = "";
+    scanStatus.textContent = "Sending request…";
+    try {
+      await request(cmd.discover(mask,tag));
+      if (scan !== current) return;
+      scanStatus.textContent = "Listening for nearby " + (mask === 20 ? "nodes" : button.textContent.toLowerCase()) + "…";
+      current.until = performance.now() + scanDuration;
+      current.timer = setTimeout(() => {
+        const count = current.results.size;
+        scanStatus.textContent = count ? count + (count === 1 ? " node replied." : " nodes replied.") :
+          "No replies. Try again closer to the node.";
+        endScan();
+      },scanDuration);
+    } catch (error) {
+      if (scan !== current) return;
+      endScan();
+      scanStatus.className = "error";
+      scanStatus.textContent = error.message;
+    }
+  };
+
+  async function saveNearby(frame) {
+    const current = link, {key,type} = frame;
+    // An advert may have added this contact since the response arrived.
+    await current.refreshContact(key);
+    if (!contacts.has(key)) {
+      const advert = discovered.get(key);
+      const name = types[type] + " " + key.slice(0,8);
+      await current.request(advert ? cmd.add(advert) : cmd.addNearby(frame,name));
+      await current.refreshContact(key);
+    }
+    if (!contacts.has(key)) throw Error("Contact could not be saved.");
+    return contacts.get(key);
+  }
+
+  function nearbyRow(frame) {
+    const {key,type} = frame;
+    const row = element("div","","nearbyRow"), info = element("div","","grow");
+    const name = element("strong",key.slice(0,16),"mono"), action = element("button","Add contact");
+    const signal = element("small",""), time = element("small",""), error = element("small","","error");
+    error.setAttribute("role","alert");
+    info.append(name,time,signal,error);
+    row.append(badge(type),info,action);
+    $("found").append(row);
+
+    function showContact(contact) {
+      name.className = "";
+      name.textContent = contact.name || prefix(contact);
+      action.textContent = "Open";
+      action.setAttribute("aria-label","Open " + name.textContent);
+      action.onclick = () => {
+        nearby.close();
+        openChat(prefix(contact));
+      };
+    }
+    const matches = [...contacts.values()].filter(c => c.key.startsWith(key));
+    if (matches.length === 1) showContact(matches[0]);
+    else if (key.length !== 64) action.replaceWith(element("small","Prefix only"));
+    else {
+      action.setAttribute("aria-label","Add contact " + name.textContent);
+      action.onclick = async () => {
+        action.disabled = true;
+        error.textContent = "";
+        try {
+          showContact(await saveNearby(frame));
+        } catch (err) {
+          error.textContent = err.message;
+        } finally {
+          action.disabled = false;
+          if (document.activeElement === document.body || document.activeElement === nearby) action.focus();
+        }
+      };
+    }
+    return {time,signal};
+  }
+
+  function receiveNearby(frame) {
+    const {tag,key,type,path,snrIn,snrOut} = frame;
+    if (!scan || !nearby.open || tag !== scan.tag || performance.now() >= scan.until ||
+        ![2,4].includes(type) || !(scan.mask & (1 << type)) || (path & 63) ||
+        self.key.startsWith(key) || /^0+$/.test(key)) return;
+    if (!scan.results.has(key)) scan.results.set(key,nearbyRow(frame));
+    const {time,signal} = scan.results.get(key);
+    time.textContent = types[type] + " · " + new Date().toLocaleTimeString();
+    signal.textContent = "SNR in " + snrIn + " dB · out " + snrOut + " dB";
+  }
 
   function edit(slot) {
     editing = slot;
@@ -955,7 +1116,7 @@
       row.append(element("strong", slot.name || "Unnamed channel"), element("small", "Slot " + slot.index), buttons);
       buttons.append(action("Chat", () => openChat(slot.index)), action("Edit", () => edit(slot)),
         action("Remove", async () => {
-          if (!confirm("Remove channel " + slot.name + " from this radio?")) return;
+          if (!await confirmAction("Remove channel " + slot.name + " from this radio?", "Remove")) return;
           await changeChannel(slot.index, cmd.clearChannel(slot.index));
         }, "danger"));
       list.append(row);
@@ -996,7 +1157,7 @@
   }
 
   async function clearHistory() {
-    if (!confirm("Clear all messages for this radio on this browser?")) return;
+    if (!await confirmAction("Clear all messages for this radio on this browser?", "Clear history")) return;
     pending.clear();
     const saved = archive.clear();
     renderChat();

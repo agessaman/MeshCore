@@ -1,6 +1,6 @@
 "use strict";
 
-async function setupSettings({link, device, self, firmware, $, element, clearHistory, isCurrent}) {
+async function setupSettings({link, device, self, firmware, $, element, clearHistory, confirmAction, isCurrent}) {
   const {cmd} = Companion;
   const request = (...args) => link.request(...args);
   const version = device.version;
@@ -40,6 +40,7 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
         return;
       }
       saving = true;
+      const focused = document.activeElement === button;
       button.disabled = true;
       result.className = "";
       result.textContent = "Working…";
@@ -54,6 +55,7 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
       } finally {
         saving = false;
         button.disabled = id === "danger" && $("confirmReset").value !== "RESET";
+        if (focused && document.activeElement === document.body) button.focus({preventScroll:true});
       }
     };
   }
@@ -119,7 +121,7 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
   });
   $("reboot").hidden = $("danger").hidden = version < 14;
   bind("reboot", async () => {
-    if (confirm("Reboot the radio and log out all sessions?")) {
+    if (await confirmAction("Reboot the radio and log out all sessions?", "Reboot")) {
       await request(cmd.reboot());
       return "Reboot requested.";
     }
@@ -129,7 +131,7 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
   resetButton.disabled = true;
   $("confirmReset").oninput = () => resetButton.disabled = $("confirmReset").value !== "RESET";
   bind("danger", async () => {
-    if ($("confirmReset").value === "RESET" && confirm("Erase everything on this radio? This cannot be undone.")) {
+    if ($("confirmReset").value === "RESET" && await confirmAction("Erase everything on this radio? This cannot be undone.", "Factory reset")) {
       $("confirmReset").value = "";
       await request(cmd.factoryReset());
       return "Factory reset requested. Check the USB console.";
