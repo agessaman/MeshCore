@@ -114,6 +114,23 @@ owner drains it.
 
 Without the flag the existing broadcast behavior is unchanged.
 
+## Message history
+
+Connecting the web client takes queued messages off the radio. Other apps
+won’t receive them. The browser loads history before draining the queue and
+waits for each IndexedDB write to commit before requesting the next message.
+Reloading resumes a valid login session.
+
+This browser keeps direct and channel messages, send status and unread counts
+for each radio’s public key. It keeps the latest 500 messages per chat and
+5,000 per radio in arrival order. Using a different address (IP or `.local`),
+port or browser opens separate history. If storage is unavailable, a notice
+appears and new messages last only in the current tab.
+
+Logging out leaves history on the browser. To remove it for the connected
+radio, open **Device**, choose **Clear message history on this browser** and
+confirm.
+
 ## Web password
 
 On first boot with `ENABLE_COMPANION_WS` a random 12-character password is

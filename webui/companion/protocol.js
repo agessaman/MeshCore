@@ -21,9 +21,10 @@ const Companion = (() => {
     return data;
   }
 
-  // Plain HTTP lacks SubtleCrypto. A channel name fits in one SHA-256 block.
-  function hashtag(name) {
-    const input = text(name, 31);
+  const hashtag = name => hash(text(name, 31));
+
+  // Plain HTTP lacks SubtleCrypto. A channel name or key fits in one SHA-256 block.
+  function hash(input) {
     const block = new DataView(new ArrayBuffer(64));
     new Uint8Array(block.buffer).set(input);
     block.setUint8(input.length, 128);
@@ -115,7 +116,7 @@ const Companion = (() => {
           advert:u32(132), lat:view.getInt32(136,true)/1e6, lon:view.getInt32(140,true)/1e6, modified:u32(144), raw:b};
       case 18:
         need(50);
-        return {code, index:b[1], name:string(2,34), secret:hex(b.slice(34,50))};
+        return {code, index:b[1], name:string(2,34), secret:hex(b.slice(34,50)), tag:hash(b.slice(34,50))};
       case 7: case 8: case 16: case 17: {
         const direct = code === 7 || code === 16;
         const start = code >= 16 ? 4 : 1;

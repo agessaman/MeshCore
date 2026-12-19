@@ -45,6 +45,9 @@ assert.deepEqual(cmd.position(47.5,-122.25), frame("0e e0cad402 f09cb6f8"));
 assert.deepEqual(cmd.query(), frame("16 03"));
 assert.deepEqual(cmd.start(), frame("01 00000000000000 576562"));
 assert.equal(hashtag("#test"), "9cd8fcf22a47333b591d96a2b848b73f");
+const secret = frame(key.slice(0,32));
+const channel = parse(frame("12 01 " + "00".repeat(32) + key.slice(0,32)));
+assert.equal(channel.tag, createHash("sha256").update(secret).digest("hex").slice(0,32));
 for (const name of ["#Café", "#" + "x".repeat(30)]) {
   assert.equal(hashtag(name), createHash("sha256").update(name).digest("hex").slice(0,32));
 }

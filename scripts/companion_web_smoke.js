@@ -73,15 +73,55 @@ async function test(browser) {
   page.on("websocket", socket => tickets.push(socket.url()));
   await page.addInitScript(() => {
     const Original = WebSocket;
+    const put = IDBObjectStore.prototype.put;
+    window.drained = [];
+    let commits = 0;
+    IDBObjectStore.prototype.put = function(...args) {
+      this.transaction.addEventListener("complete", () => commits++);
+      return put.apply(this, args);
+    };
     window.WebSocket = class extends Original {
       constructor(...args) {
         super(...args);
         window.mockSocket = this;
+        this.addEventListener("message", event => {
+          const bytes = new Uint8Array(event.data);
+          const code = bytes[0];
+          // Simulate a different radio at the same address with the same key prefix.
+          if (code === 5 && window.otherRadio) bytes[35] ^= 1;
+          if (code === 18 && bytes[1] === 2 && sessionStorage.rekey) bytes[34] ^= 1;
+          if ([7, 8, 10, 16, 17].includes(code)) window.drained.push(code);
+        });
+      }
+      send(data) {
+        // An unknown contact prefix makes the mock reject the send.
+        if (data[0] === 2 && window.rejectNext) {
+          window.rejectNext = false;
+          data[7] = 255;
+        }
+        // Pause before the third dequeue so the test can reload mid-drain.
+        if (data[0] === 10 && !sessionStorage.paused && window.drained.length === 2) {
+          sessionStorage.paused = "yes";
+          window.pausedAt = commits;
+          return;
+        }
+        super.send(data);
       }
     };
   });
+  const reload = async () => {
+    await page.reload();
+    await page.waitForFunction(() => window.drained.includes(10));
+    return page.evaluate(() => window.drained);
+  };
   await login(page, true);
   await page.getByText("Connected", {exact:true}).waitFor();
+  await page.waitForFunction(() => window.pausedAt !== undefined);
+  assert.deepEqual(await page.evaluate(() => window.drained), [7, 8]);
+  assert.equal(await page.evaluate(() => window.pausedAt), 2);
+  assert.deepEqual(await reload(), [16, 17, 10]);
+  assert.equal(await page.textContent("#unread"), "4");
+  await see("River: Radio check");
   await see("Camp is open.");
   await fits();
   await page.fill("#filter", "river");
@@ -91,6 +131,10 @@ async function test(browser) {
   await button("Send");
   await see("Confirmed");
   assert.equal(await page.locator("#log em").count(), 0);
+  await page.evaluate(() => window.rejectNext = true);
+  await page.fill("#body", "Second try");
+  await button("Send");
+  await see("Failed");
   await fits();
   await button("All chats");
   await page.fill("#filter", "");
@@ -99,6 +143,31 @@ async function test(browser) {
   await button("Send");
   await see("Sent");
   await see("Signal check");
+  await page.waitForFunction(() => window.drained.filter(code => code === 10).length >= 2);
+  assert.deepEqual(await reload(), [10]);
+  assert.equal(await page.textContent("#unread"), "2");
+  await click("#threads strong:text-is('River')");
+  await see("Are you at the trailhead?");
+  await see("<em>hello</em>");
+  await see("Confirmed");
+  await see("Failed");
+  assert.equal(await page.locator("#log .message").count(), 3);
+  assert.equal(await page.locator("#log em").count(), 0);
+  await button("All chats");
+  await click("#threads button:has-text('Public')");
+  await see("River: Radio check");
+  await see("On my way");
+  await see("Sent");
+  await see("Signal check");
+  await button("All chats");
+  await see("Clear above the pass.");
+  await page.evaluate(() => sessionStorage.rekey = "yes");
+  assert.deepEqual(await reload(), [10]);
+  await click("#threads strong:text-is('#ridge')");
+  await see("No messages yet.");
+  await button("All chats");
+  await click("#threads strong:text-is('Public')");
+  await see("On my way");
   await button("Contacts");
   await button("Add contact");
   const river = page.locator(".entry").filter({hasText:"River"});
@@ -145,18 +214,55 @@ async function test(browser) {
   await see("Radio saved.");
   await page.setViewportSize({width:1280,height:800});
   await page.emulateMedia({colorScheme:"light"});
-  await page.evaluate(() => window.mockSocket.close());
-  await see("Disconnected");
-  await page.getByText("Connected", {exact:true}).waitFor();
-  assert.equal(tickets.length, 2);
-  assert(tickets[0] !== tickets[1]);
+  const reconnect = async other => {
+    await page.evaluate(other => {
+      window.otherRadio = other;
+      window.mockSocket.close();
+    }, other);
+    await see("Disconnected");
+    await page.getByText("Connected", {exact:true}).waitFor();
+  };
+  await reconnect(false);
+  await see("On my way");
+  await reconnect(true);
+  assert.equal(await page.textContent("#unread"), "");
+  await click("#threads strong:text-is('River')");
+  await see("No messages yet.");
+  await page.fill("#body", "Other radio");
+  await button("Send");
+  await see("Confirmed");
+  await reconnect(false);
+  await click("#threads strong:text-is('River')");
+  await see("Are you at the trailhead?");
+  assert.equal(await page.locator("#log .message").count(), 3);
+  assert.equal(tickets.length, 7);
+  assert.equal(new Set(tickets).size, tickets.length);
   await fits();
   await button("Device");
   assert.equal(await page.inputValue("#power"), "-3");
   assert.equal(await page.inputValue("#lat"), "42");
   assert.equal(await page.isChecked("#manual"), false);
   assert.equal(await page.textContent("#node"), "<b>Test</b>");
+  await see("other apps won’t get them");
+  page.removeAllListeners("dialog");
+  page.once("dialog", dialog => dialog.dismiss());
+  await button("Clear message history on this browser");
+  await click("[data-view=chats]");
+  await see("Camp is open.");
+  await button("Device");
+  page.once("dialog", dialog => dialog.accept());
+  await button("Clear message history on this browser");
+  await see("Message history cleared.");
+  assert.deepEqual(await reload(), [10]);
+  assert.equal(await page.textContent("#unread"), "");
+  await click("#threads strong:text-is('River')");
+  await see("No messages yet.");
+  await click("#threads strong:text-is('Public')");
+  await see("No messages yet.");
   const second = await browser.newPage();
+  await second.addInitScript(() => Object.defineProperty(window, "indexedDB", {
+    get() { throw new DOMException("Blocked", "SecurityError"); }
+  }));
   let attempts = 0;
   second.on("websocket", () => attempts++);
   await login(second);
@@ -167,6 +273,8 @@ async function test(browser) {
   await page.waitForSelector("#login");
   await second.click("#retry");
   await second.getByText("Connected", {exact:true}).waitFor();
+  await second.getByText("Browser storage unavailable.").waitFor();
+  await second.getByText("Signal check").first().waitFor();
   await second.click("#logout");
   await second.waitForSelector("#login");
   await failedUpgrade(browser, 1);
