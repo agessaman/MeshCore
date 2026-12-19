@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
-const {parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
+const {publicChannelKey, byteLength, channelAccess, telemetryAccess, parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
   aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -104,6 +104,19 @@ assert.deepEqual(cmd.position(47.5,-122.25), frame("0e e0cad402 f09cb6f8"));
 assert.deepEqual(cmd.query(), frame("16 03"));
 assert.deepEqual(cmd.start(), frame("01 00000000000000 576562"));
 assert.equal(hashtag("#test"), "9cd8fcf22a47333b591d96a2b848b73f");
+assert.equal(publicChannelKey,Buffer.from("izOH6cXN6mrJ5e26oRXNcg==","base64").toString("hex"));
+assert.equal(channelAccess({name:"#ridge",secret:publicChannelKey}),"Public");
+assert.equal(channelAccess({name:"Public",secret:"ab".repeat(16)}),"Shared key");
+assert.equal(channelAccess({name:"#ridge",secret:"ab".repeat(16)}),"Shared key");
+assert.equal(channelAccess({name:"#ridge",secret:hashtag("#ridge")}),"Hashtag");
+assert.equal(byteLength("#" + "é".repeat(15)),31);
+for (const invalid of ["#", "# ", "ridge", "#" + "é".repeat(16)]) assert.throws(() => hashtag(invalid));
+assert.deepEqual(telemetryAccess(0,14),[false,false,false]);
+assert.deepEqual(telemetryAccess(0b101000,14),[false,false,false]);
+assert.deepEqual(telemetryAccess(0b010101,12),[false,false,false]);
+assert.deepEqual(telemetryAccess(0b010101,6),[true,true,false]);
+assert.deepEqual(telemetryAccess(0b100110,0),[true,false,true]);
+assert.deepEqual(telemetryAccess(0b111111,14),[false,false,false]);
 const secret = frame(key.slice(0,32));
 const channel = parse(frame("12 01 " + "00".repeat(32) + key.slice(0,32)));
 assert.equal(channel.tag, createHash("sha256").update(secret).digest("hex").slice(0,32));

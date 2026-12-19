@@ -7,7 +7,7 @@
   const now = () => Math.floor(Date.now() / 1000);
   const stamp = time => new Date(time * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
   const contacts = new Map(), discovered = new Map(), pending = new Map();
-  let slots = [], self, archive, device, firmware, active, editing, link, reconnect, delay = 1, generation = 0;
+  let slots = [], self, archive, device, firmware, active, link, reconnect, delay = 1, generation = 0;
   let roomChat = false;
 
   function element(tag, text, style = "") {
@@ -21,6 +21,9 @@
     dish:"M4 5a10 10 0 0 0 14 14L4 5Zm6 12-3 5h10M11 12l4-4m-1 0a1 1 0 1 1 2 0 1 1 0 1 1-2 0m1-5a5 5 0 0 1 5 5m-5-8a8 8 0 0 1 8 8",
     chats:"M4 4h13v11H9l-5 4V4Zm16 4h1v13l-5-3h-4",
     people:"M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM1 21v-1a7 6 0 0 1 14 0v1m1-17a4 4 0 0 1 0 8m2 3q5 1 5 6",
+    globe:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3q-8 9 0 18 8-9 0-18Z",
+    key:"M15 3a6 6 0 1 1-2 11.65L7 21H3v-4l6.35-6A6 6 0 0 1 15 3ZM17 7h.01",
+    archive:"M3 4h18v4H3zM5 8v12h14V8m-9 5h4",
     hash:"M10 3 6 21M18 3l-4 18M4 9h17M3 15h17",
     settings:"M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8M7 4h4v4H7zm7 6h4v4h-4zm-5 6h4v4H9z",
     logout:"M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5",
@@ -360,10 +363,14 @@
       if (same) {
         if (!next.store) return archive.fallback();
         for (const [id, thread] of archive.chats) {
-          if (thread.draft) next.chat(id).draft = thread.draft;
+          if (!thread.draft) continue;
+          const copy = next.chat(id);
+          copy.draft = thread.draft;
+          if (thread.archived) Object.assign(copy,{archived:true,label:thread.label});
         }
       } else {
         discovered.clear();
+        resetDirectories();
         active = undefined;
         slots = [];
         $("body").value = $("filter").value = "";
@@ -409,7 +416,7 @@
       }
       for (const [id, thread] of archive.chats) {
         if (typeof id === "number" && (thread.messages[0]?.channel ?? slots[id]?.tag) !== channels[id]?.tag) {
-          forgetChannel(id);
+          await retireChannel(id,true);
         }
       }
       slots = channels;
@@ -448,7 +455,7 @@
     $("voltage").hidden = true;
     document.querySelector("nav").hidden = true;
     main.querySelectorAll("section").forEach(section => section.hidden = true);
-    $("editor").hidden = true;
+    endScan();
     $("secret").value = "";
     $("retry").hidden = true;
   }
@@ -562,11 +569,18 @@
       else button.removeAttribute("aria-current");
     }
     if (id === "chats") renderChat();
+    if (id === "contacts") renderContacts();
+    if (id === "channels") renderChannels();
   }
   for (const button of main.querySelectorAll("nav button")) {
     button.onclick = () => {
       notice();
-      show(button.dataset.view);
+      const page = button.dataset.view;
+      if (page === "contacts" || page === "channels") {
+        $(page).classList.remove("showing");
+        if (page === "contacts") contactOrder = [];
+      }
+      show(page);
     };
   }
 
@@ -601,7 +615,7 @@
   const timeOnly = time => timeFormat.format(time*1000);
   const day = time => dateFormat.format(time*1000);
   const hops = path => (path & 63) + ((path & 63) === 1 ? " hop" : " hops");
-  const route = contact => contact.path === 255 ? "Path unknown" : hops(contact.path);
+  const route = contact => !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
   function badge(type) {
     const channel = type === "channel";
     const name = channel ? "Channel" : types[type] || types[0];
@@ -617,8 +631,9 @@
     const byId = new Map([...contacts.values()].map(c => [prefix(c), c]));
     let total = 0;
     for (const [id, thread] of archive.chats) {
+      if (thread.archived) continue;
       total += thread.unread;
-      if (!entries.has(id) && thread.messages.length) entries.set(id, "Unknown " + id);
+      if (!entries.has(id) && thread.messages.length) entries.set(id, thread.label || "Unknown " + id);
     }
     $("unread").textContent = total || "";
     const filter = $("filter").value.trim().toLowerCase();
@@ -641,7 +656,9 @@
         item.chatId = id;
         const caption = element("span", "", "grow");
         const top = element("span", "", "line");
-        const title = element("strong", name);
+        const slot = group && slots[id];
+        const duplicate = slot && sameName(slot.name,id);
+        const title = element("strong", duplicate ? name + " · Slot " + id : name);
         top.append(title);
         if (contact && favorite(contact)) {
           const star = icon("star");
@@ -658,7 +675,8 @@
         }
         if (thread?.unread) bottom.append(element("span", thread.unread, "count"));
         caption.append(top,bottom);
-        item.append(badge(type),caption);
+        item.append(duplicate ? channelBadge(slot) : badge(type),caption);
+        if (duplicate) item.setAttribute("aria-label",slotIdentity(slot) + " · " + preview);
         if (active === id) item.setAttribute("aria-current", "true");
         item.onclick = () => openChat(id);
         list.append(item);
@@ -668,9 +686,11 @@
     if (!list.childElementCount) list.append(element("p", filter ? "No matching chats. Try a shorter name." : "Add a channel or wait for a contact advert."));
   }
 
-  function openChat(id) {
+  function openChat(id, origin, manage = false) {
     active = id;
-    roomChat = false;
+    chatOrigin = origin;
+    $("back").setAttribute("aria-label",origin ? "Back to " + origin.page : "All chats");
+    roomChat = !manage;
     $("body").value = id === undefined ? "" : archive.chat(id).draft;
     show("chats");
     if (!matchMedia("(pointer:coarse)").matches) {
@@ -924,13 +944,13 @@
     log.replaceChildren();
     if (opened) {
       const group = typeof active === "number";
-      $("title").textContent = target || "Unknown " + active;
+      $("title").textContent = target || archive.chat(active).label || "Unknown " + active;
       if (contact?.name && !admin) {
         const restore = $("title").contains(document.activeElement);
         $("title").replaceChildren(mention(contact.name,"contactName"));
         if (restore) $("title").firstChild.focus({preventScroll:true});
       }
-      $("route").textContent = group ? "Channel · Slot " + active :
+      $("route").textContent = group ? (slots[active] ? slotLabel(slots[active]) : "Channel · Slot " + active) :
         contact ? types[contact.type] + " · " + route(contact) : "Contact unavailable";
       const actions = $("chatActions");
       const focus = [...actions.children].indexOf(document.activeElement);
@@ -941,14 +961,8 @@
         renderChat();
         if (roomChat) $("body").focus();
       }));
-      if (target) actions.append(action(group ? "Channel info" : "Contact info", () => {
-        $("type").value = "";
-        renderContacts();
-        show(group ? "channels" : "contacts");
-        const row = $(group ? "channel-" + active : "contact-" + contact.key);
-        if (contact) row.querySelector("details").open = true;
-        row.focus();
-      }));
+      if (target) actions.append(control("chatInfo", group ? "Channel info" : "Contact info", target,
+        () => group ? viewChannel(active) : viewContact(contact.key)));
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       if (admin) return renderThreads();
       const thread = archive.chat(active);
@@ -994,7 +1008,7 @@
   $("filter").oninput = () => { $("clearFilter").hidden = !$("filter").value; renderThreads(); };
   $("clearFilter").onclick = () => { $("filter").value = ""; $("filter").oninput(); $("filter").focus(); };
   $("filter").onkeydown = event => { if (event.key === "Escape" && $("filter").value) { event.preventDefault(); $("clearFilter").onclick(); } };
-  $("back").onclick = () => openChat(undefined);
+  $("back").onclick = () => chatOrigin ? returnToDirectory(chatOrigin) : openChat(undefined);
   $("body").oninput = () => archive.chat(active).draft = $("body").value;
   document.onvisibilitychange = () => {
     if (!document.hidden && !main.hidden && !$("chats").hidden) renderChat();
@@ -1089,10 +1103,126 @@
     });
   }
 
-  function starButton(contact) {
-    const on = favorite(contact);
-    const label = (on ? "Remove from favorites" : "Add to favorites") + " · " + (contact.name || prefix(contact));
-    const button = action("", () => updateFlags(contact.key, 1, on ? 0 : 1), "plain favorite");
+  const permissionDrafts = new Map();
+  const advertRoutes = new Map();
+  const contactSearch = $("contactSearch");
+  const contactNameOf = contact => contact.name || prefix(contact);
+  let selectedContact, selectedChannel, chatOrigin;
+  let contactOrder = [];
+
+  function resetDirectories() {
+    selectedContact = selectedChannel = chatOrigin = undefined;
+    for (const page of ["contacts","channels"]) $(page).firstElementChild.savedTop = 0;
+    permissionDrafts.clear();
+    advertRoutes.clear();
+    contactOrder = [];
+    contactSearch.value = $("type").value = "";
+    $("contacts").classList.remove("showing");
+    $("channels").classList.remove("showing");
+    $("found").replaceChildren();
+    scanStatus.textContent = "";
+    $("rescan").hidden = true;
+    $("signalHelp").hidden = true;
+    lastScan = null;
+  }
+
+  function control(id, label, name, fn, style) {
+    const button = action(label, fn, style);
+    button.id = id;
+    button.setAttribute("aria-label", label + " · " + name);
+    return button;
+  }
+
+  function focusControl(id, fallback) {
+    const el = $(id);
+    const target = el && !el.disabled && el.getClientRects().length ? el : $(fallback);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"nearest"});
+  }
+
+  function rememberListing(page) {
+    const listing = $(page).firstElementChild;
+    if (listing.clientHeight) listing.savedTop = listing.scrollTop;
+  }
+
+  function directoryChat(page, id, origin, manage = false) {
+    rememberListing(page);
+    const details = $(page).classList.contains("showing");
+    const selected = page === "contacts" ? selectedContact : selectedChannel;
+    openChat(id, {page, origin, details, selected}, manage);
+  }
+
+  function returnToDirectory({page, origin, details, selected}) {
+    if (details) {
+      if (page === "contacts") selectedContact = selected;
+      else selectedChannel = selected;
+    }
+    $(page).classList.toggle("showing", details);
+    show(page);
+    const listing = $(page).firstElementChild;
+    if (!details && listing.savedTop != null) listing.scrollTop = listing.savedTop;
+    focusControl(origin, page === "contacts" ? "contactSearch" : "newChannel");
+  }
+
+  function recordHeader(page, name, subtitle, mark, origin) {
+    const back = element("button", page === "contacts" ? "Contacts" : "Channels", "return plain");
+    back.id = page + "Back";
+    back.setAttribute("aria-label","Back to " + page);
+    back.prepend(icon("back"));
+    back.onclick = () => returnToDirectory({page, origin, details:false});
+    const title = element("h2", name);
+    title.tabIndex = -1;
+    title.id = page + "Title";
+    const bar = element("div", "", "bar");
+    const summary = element("div", "", "grow");
+    summary.append(title, element("small",subtitle));
+    bar.append(mark, summary);
+    const header = element("div", "", "recordHeader");
+    header.append(back,bar);
+    return header;
+  }
+
+  function emptyRecord(label, hint) {
+    const empty = element("div", "", "empty");
+    empty.append(icon(label === "contact" ? "people" : "hash"), element("h2", "Choose a " + label), element("p", hint));
+    return empty;
+  }
+
+  function entry(id, name, mark, title, subtitle, open, selected) {
+    const row = element("li", "", "entry");
+    row.id = id;
+    row.setAttribute("aria-label",name);
+    if (selected) row.setAttribute("aria-current","true");
+    const button = element("button","","summary grow");
+    button.id = id + "-open";
+    button.setAttribute("aria-label", open.label + " · " + name + " · " + subtitle);
+    button.onclick = open.fn;
+    const text = element("span","","grow");
+    const top = element("span","","line"), bottom = element("span","","line");
+    top.append(element("strong",title));
+    bottom.append(element("small",subtitle));
+    text.append(top,bottom);
+    button.append(mark,text);
+    row.append(button);
+    return row;
+  }
+
+  function starButton(contact, location = "chat") {
+    const {key} = contact, on = favorite(contact), name = contactNameOf(contact);
+    const id = location + "-star-" + key;
+    const label = (on ? "Remove from favorites" : "Add to favorites") + " · " + name;
+    const button = action("", async () => {
+      await updateFlags(key, 1, on ? 0 : 1);
+      notice(name + (on ? " removed from favorites. " : " added to favorites. "));
+      const undo = control("undoFavorite","Undo",name,async () => {
+        await updateFlags(key, 1, on ? 1 : 0);
+        notice("Favorite change undone for " + name + ".");
+        focusControl(id,"type");
+      });
+      $("notice").append(undo);
+      focusControl(id,"undoFavorite");
+    }, "plain favorite");
+    button.id = id;
     button.title = label;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", on);
@@ -1100,10 +1230,13 @@
     return button;
   }
 
+  function routeNames(path) {
+    return path.length ? path.map(hash => hashNames(hash) ? resolveHash(hash) : "Unknown · " + hash).join(" → ") : "Direct";
+  }
+
   function outPath(contact) {
     const path = storedPath(contact);
-    return "Outbound path · " + (contact.path === 255 ? "Flood" :
-      !path ? "Invalid path" : path.join(" → ") || "Direct (zero hops)");
+    return "Outbound path · " + (path ? routeNames(path) : "Unknown (flood)");
   }
 
   const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
@@ -1116,6 +1249,11 @@
 
   function editContact(original, nearbyFrame, onSaved) {
     const current = link, source = original || nearbyFrame;
+    const origin = original ? "editContact" : "newContact";
+    let committed = false;
+    contactEditor.onclose = () => {
+      if (!committed && !nearbyFrame) focusControl(origin,"contactSearch");
+    };
     const base = original || discovered.get(source?.key) || {path:nearbyFrame ? 0 : 255};
     const key = () => source?.key || contactKey.value.trim().toLowerCase();
     const validKey = value => /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value) && value !== self.key;
@@ -1209,14 +1347,11 @@
           return cmd.contact(latest || discovered.get(id) || {key:id,path:base.path}, changes);
         });
         if (!activeEditor()) return;
+        committed = true;
         contactEditor.close();
-        notice("Contact saved.");
+        notice(contactNameOf(saved) + (original ? " saved." : " added to contacts."));
         if (onSaved) return onSaved(saved);
-        if (!$("contact-" + id)) {
-          $("type").value = "";
-          renderContacts();
-        }
-        $("contact-" + id).focus();
+        viewContact(id);
       } catch (error) {
         if (!activeEditor()) return;
         $("contactFields").disabled = saveContact.disabled = $("cancelContact").disabled = false;
@@ -1231,136 +1366,261 @@
     if (nearbyFrame) fetchDraft();
   }
 
-  function contactDetails(contact) {
-    const box = element("details", "");
-    const edit = element("button","Edit contact");
-    edit.setAttribute("aria-haspopup","dialog");
-    edit.onclick = () => editContact(contact);
-    box.append(element("summary", "Contact info"), edit, element("small", "Public Key"), element("code", contact.key),
-      element("small",outPath(contact)));
+  function age(time) {
+    if (!time) return "No advert";
+    const seconds = now() - time;
+    if (seconds < -60) return "Clock ahead";
+    if (seconds < 60) return "Just now";
+    if (seconds < 3600) return Math.floor(seconds / 60) + "m ago";
+    if (seconds < 86400) return Math.floor(seconds / 3600) + "h ago";
+    return Math.floor(seconds / 86400) + "d ago";
+  }
+
+  function permissions(contact, box) {
+    const {key, flags} = contact;
+    const name = contactNameOf(contact);
+    const choices = element("div","","permissions");
+    let bits = permissionDrafts.get(key) ?? (flags & 14);
+    const description = element("small","");
+    description.setAttribute("role","status");
+    const names = ["Base","Location","Environment"];
+    names.forEach((title,i) => {
+      const mode = (self.telemetry >> (2*i)) & 3;
+      const label = element("label",title,"check");
+      const input = element("input","");
+      input.type = "checkbox";
+      input.id = "permit-" + i;
+      input.checked = !!(bits & (2 << i));
+      input.onchange = () => {
+        bits ^= 2 << i;
+        if (bits === (flags & 14)) permissionDrafts.delete(key);
+        else permissionDrafts.set(key,bits);
+        update();
+      };
+      label.prepend(input);
+      label.append(element("small",["Device denies all","Per contact","Device allows all","Device denies all"][mode]));
+      choices.append(label);
+    });
+    const save = control("savePermissions","Save permissions",name,async () => {
+      const submitted = bits;
+      const saved = await updateFlags(key,14,submitted);
+      if (permissionDrafts.get(key) === submitted) permissionDrafts.delete(key);
+      renderContacts();
+      notice("Permissions saved for " + contactNameOf(saved) + ". " + effective(saved.flags));
+      focusControl("permit-0","contactSearch");
+    },"primary");
+    const discard = control("discardPermissions","Discard",name,() => {
+      permissionDrafts.delete(key);
+      renderContacts();
+      focusControl("permit-0","contactSearch");
+    });
+    const settings = control("telemetrySettings","Telemetry settings",name,() => {
+      show("device");
+      $("jump").value = "other";
+      $("jump").onchange();
+    },"link");
+    const actions = element("div","","actions");
+    actions.append(save,discard,settings);
+    function effective(value) {
+      const allowed = Companion.telemetryAccess(self.telemetry,value);
+      return allowed[0] ? "Effective access · " + names.filter((_,i) => allowed[i]).join(", ") + "." :
+        "No telemetry replies. Base access is required.";
+    }
+    function update() {
+      const dirty = permissionDrafts.has(key);
+      save.disabled = discard.disabled = !dirty;
+      description.textContent = effective(flags) + (dirty ? " After saving · " + effective(bits) : "");
+    }
+    update();
+    box.append(element("h3","Telemetry permissions"), description, choices, actions);
+  }
+
+  function contactDetails(contact, saved) {
+    const {key} = contact, name = contactNameOf(contact), id = "contact-" + key;
+    const box = element("div","","recordContent");
+    const header = recordHeader("contacts", name, types[contact.type] || types[0], badge(contact.type), id + "-open");
+    box.append(header);
+    const actions = element("div","","actions");
+    if (saved) {
+      header.lastChild.append(starButton(contact,"record"));
+      if (contact.type !== 2) actions.append(control("contactChat","Chat",name,() =>
+        directoryChat("contacts",prefix(contact),"contactChat"),"primary"));
+      if (managed(contact)) actions.append(control("manageContact","Manage",name,() =>
+        directoryChat("contacts",prefix(contact),"manageContact",true),contact.type === 2 ? "primary" : ""));
+      const edit = control("editContact","Edit contact",name,() => editContact(contact));
+      edit.setAttribute("aria-haspopup","dialog");
+      actions.append(edit);
+    } else actions.append(control("addHeard","Add contact",name,() => addHeard(contact),"primary"));
+    box.append(actions,element("h3","Identity"),element("small","Public key"),element("code",key));
     if (contact.lat || contact.lon) box.append(element("small", "Position · " + contact.lat + ", " + contact.lon));
-    const result = element("small", "");
-    box.append(action("Advert Path", async () => {
+    box.append(element("small","Last advert · " + (contact.advert ? stamp(contact.advert) : "Unknown")));
+    if (!saved) return box;
+
+    const result = element("small",advertRoutes.get(key) || "");
+    result.setAttribute("role","status");
+    const routing = element("div","","actions");
+    const reset = control("clearPath","Reset path",name,async () => {
+      if (!await confirmAction("Clear the saved route to " + name + "? The radio will flood messages until it learns a new route.", "Reset path")) return;
+      await request(cmd.reset(key));
+      await link.refreshContact(key);
+      notice("Path reset for " + name + ". The next message will use flood routing.");
+      focusControl("advertPath","contactSearch");
+    });
+    reset.disabled = !storedPath(contact);
+    routing.append(control("advertPath","Last advert path",name,async () => {
+      let text;
       try {
-        const data = await request(cmd.advertPath(contact.key), 22);
-        result.textContent = stamp(data.time) + " · " + (data.hashes.join(" → ") || "Zero Hop");
+        const data = await request(cmd.advertPath(key), 22);
+        text = "Last advert path · " + routeNames(data.hashes) + " · " + stamp(data.time);
       } catch (error) {
         if (error.radio !== 2) throw error;
-        result.textContent = "No recent advert path.";
+        text = "Last advert path · Unknown";
       }
-    }), result);
-    if (device.version < 5) return box;
-    box.append(element("h4", "Telemetry permissions"));
-    const flags = element("div", "", "actions");
-    for (const [i,name] of ["Base","Location","Environment"].entries()) {
-      const label = element("label", name, "check");
-      const input = element("input", "");
-      input.type = "checkbox";
-      input.checked = !!(contact.flags & (2 << i));
-      label.prepend(input);
-      flags.append(label);
-    }
-    box.append(flags, action("Save permissions", async () => {
-      const bits = [...flags.querySelectorAll("input")].reduce((n,el,i) => el.checked ? n | (2 << i) : n, 0);
-      await updateFlags(contact.key, 14, bits);
-      notice("Permissions saved.");
-    }));
+      advertRoutes.set(key,text);
+      result.textContent = text;
+    }),reset);
+    box.append(element("h3","Routing"),element("small",outPath(contact)),routing,result);
+    if (device.version >= 5) permissions(contact,box);
+
+    const maintenance = element("div","","actions maintenance");
+    maintenance.append(control("broadcastContact","Broadcast contact nearby",name,async () => {
+      if (!await confirmAction("Broadcast " + name + "’s advert? Anyone in direct radio range can receive it, including any position in the advert.", "Broadcast")) return;
+      await request(cmd.share(key));
+      notice("Broadcast " + name + " to nearby nodes.");
+    }),control("removeContact","Remove contact",name,async () => {
+      // Removing a reserved slot shifts another contact out of the radio's iterator.
+      if (link.promoted.has(key)) throw Error("This contact is still in a temporary slot. Use Reboot in Settings before removing it.");
+      if (!await confirmAction("Remove " + name + " from this radio? Messages stay in this browser.", "Remove")) return;
+      await request(cmd.remove(key));
+      link.admin.forget(key);
+      contacts.delete(key);
+      permissionDrafts.delete(key);
+      advertRoutes.delete(key);
+      await archive.labelThread(prefix(contact),name + " (removed)");
+      $("contacts").classList.remove("showing");
+      renderLists();
+      notice(name + " removed from contacts.");
+      focusControl("contact-" + selectedContact + "-open","contactSearch");
+    },"link danger"));
+    box.append(maintenance);
     return box;
   }
 
+  async function addHeard(contact) {
+    const saved = await changeContact(contact.key, latest => latest ? null : cmd.add(contact));
+    notice(contactNameOf(saved) + " added to contacts.");
+    viewContact(saved.key);
+  }
+
+  function viewContact(key) {
+    rememberListing("contacts");
+    selectedContact = key;
+    $("contacts").classList.add("showing");
+    show("contacts");
+    $("contactInfo").scrollTop = 0;
+    focusControl("contactsTitle","contactSearch");
+  }
+
   function renderContacts() {
-    const list = $("people"), filter = $("type").value;
     const focused = document.activeElement;
-    const parent = focused.closest("#people .entry");
-    const old = new Map([...list.children].map(row => [row.id, row]));
-    list.replaceChildren();
-    const saved = [...contacts.values()].sort(byFavorite);
-    for (const contact of [...saved, ...discovered.values()]) {
-      const key = contact.key;
-      if (filter === "fav" ? !favorite(contact) : filter && Number(filter) !== contact.type) continue;
-      const name = contact.name || prefix(contact);
-      const last = contact.advert ? stamp(contact.advert) : "unknown";
-      const row = element("div", "", "entry");
-      row.id = "contact-" + key;
-      row.tabIndex = -1;
-      const heading = element("div", "", "bar");
-      const summary = element("div", "", "grow");
-      const title = element("strong", name);
-      if (managed(contact) && contacts.has(key)) {
-        const button = element("button",name,"inline");
-        button.onclick = () => openChat(prefix(contact));
-        title.replaceChildren(button);
-      }
-      summary.append(title, element("small", (types[contact.type] || "Unknown") + " · " + route(contact)));
-      heading.append(badge(contact.type), summary);
-      const buttons = element("div", "", "actions");
-      row.append(heading, element("small", "Last advert · " + last + " · " + prefix(contact)), buttons);
-      if (contacts.has(key)) {
-        heading.append(starButton(contact));
-        buttons.append(action(managed(contact) ? "Manage" : "Chat", () => openChat(prefix(contact)), "primary"),
-          action("Reset Path", async () => {
-            await request(cmd.reset(key));
-            await link.refreshContact(key);
-            notice("Path reset.");
-          }),
-          action("Share Contact", async () => {
-            await request(cmd.share(key));
-            notice("Contact shared with nearby nodes.");
-          }),
-          action("Remove", async () => {
-            // Removing an entry from the reserved prefix shifts an unrelated
-            // contact into that prefix, hiding it from the radio's iterator.
-            if (link.promoted.has(key)) throw Error("This contact is still in a temporary slot. Use Reboot in Settings before removing it.");
-            if (!await confirmAction("Remove " + name + " from this radio?", "Remove")) return;
-            await request(cmd.remove(key));
-            link.admin.forget(key);
-            contacts.delete(key);
-            renderLists();
-          }, "danger"));
-        const previous = old.get(row.id)?.querySelector("details");
-        const details = previous?.contact === contact ? previous : contactDetails(contact);
-        details.contact = contact;
-        details.open = !!previous?.open;
-        row.append(details);
-      } else {
-        buttons.append(action("Add contact", () =>
-          changeContact(key, latest => latest ? null : cmd.add(contact)), "primary"));
-      }
-      list.append(row);
-      if (parent?.id === row.id) {
-        const target = focused.isConnected ? focused : focused.classList.contains("favorite") ? row.querySelector(".favorite") : row;
-        target.focus({preventScroll:true});
+    const filter = $("type").value, query = contactSearch.value.trim().toLowerCase();
+    $("clearContact").hidden = !contactSearch.value;
+    const matches = c => (!filter || (filter === "fav" ? contacts.has(c.key) && favorite(c) : Number(filter) === c.type)) &&
+      (!query || c.name?.toLowerCase().includes(query) || c.key.startsWith(query));
+    // Hold the current order until the user leaves the directory or changes filters.
+    const order = new Map(contactOrder.map((key,i) => [key,i]));
+    const all = [...contacts.values()].sort((a,b) =>
+      (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity) || byFavorite(a,b));
+    contactOrder = all.map(c => c.key);
+    const saved = all.filter(matches), heard = [...discovered.values()].filter(matches);
+    const count = saved.length + heard.length;
+    const filtered = filter || query;
+    $("resultCount").textContent = filtered ? count + (count === 1 ? " result" : " results") :
+      saved.length + (saved.length === 1 ? " saved contact" : " saved contacts");
+    $("heardHeading").hidden = !heard.length;
+    $("heardHeading").textContent = "Newly heard · " + heard.length;
+    $("noContacts").hidden = !!count;
+    $("noContacts").firstElementChild.textContent = query ? "No matches. Try a shorter name or key prefix." :
+      filter === "fav" ? "Star a saved contact to see it here." :
+      "No contacts yet. Add a public key" + (device.version >= 8 ? " or discover nearby devices." : " or wait for an advert.");
+    $("showAll").hidden = !filtered;
+
+    let selected = contacts.get(selectedContact) || discovered.get(selectedContact);
+    if (!selected || (!matches(selected) && !$("contacts").classList.contains("showing"))) {
+      selected = saved[0] || heard[0];
+      selectedContact = selected?.key;
+      if (!selected) $("contacts").classList.remove("showing");
+      $("contactInfo").scrollTop = 0;
+    }
+    for (const [list, rows] of [[$("people"),saved],[$("heard"),heard]]) {
+      list.replaceChildren();
+      for (const contact of rows) {
+        const key = contact.key, id = "contact-" + key, name = contactNameOf(contact);
+        const ageText = age(contact.advert);
+        const label = name + " · " + (types[contact.type] || types[0]) + " · " + prefix(contact);
+        const row = entry(id,label,badge(contact.type),name,route(contact) + " · " + ageText,
+          {label:"Contact info",fn:() => viewContact(key)}, key === selectedContact);
+        if (contact.advert) row.querySelector("small").title = "Last advert · " + stamp(contact.advert);
+        const manage = contact.type === 2;
+        if (contacts.has(key)) {
+          row.append(starButton(contact,"list"),control(id + "-chat",manage ? "Manage" : "Chat",label,
+            () => directoryChat("contacts",prefix(contact),id + "-chat",manage),"link"));
+        } else row.append(control(id + "-add","Add contact",label,() => addHeard(contact),"link"));
+        list.append(row);
       }
     }
-    if (!list.childElementCount) list.append(element("p", filter ? "No matching contacts." : "Waiting for nearby nodes to advertise."));
+    const info = $("contactInfo");
+    info.replaceChildren(selected ? contactDetails(selected,contacts.has(selectedContact)) :
+      emptyRecord("contact","Select a name to see routes and permissions."));
+    if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
   }
-  $("type").onchange = renderContacts;
+
+  function filterContacts() {
+    contactOrder = [];
+    $("contacts").classList.remove("showing");
+    $("contacts").firstElementChild.savedTop = $("contacts").firstElementChild.scrollTop = 0;
+    renderContacts();
+  }
+  $("type").onchange = contactSearch.oninput = filterContacts;
+  $("clearContact").onclick = () => {
+    contactSearch.value = "";
+    filterContacts();
+    contactSearch.focus();
+  };
+  contactSearch.onkeydown = event => {
+    if (event.key === "Escape" && contactSearch.value) {
+      event.preventDefault();
+      $("clearContact").onclick();
+    }
+  };
+  $("showAll").onclick = () => {
+    $("type").value = "";
+    $("clearContact").onclick();
+  };
 
   const nearby = $("nearby"), scanStatus = $("scanStatus");
   const scanButtons = [...$("discoverTypes").children];
   const scanDuration = 5000;
-  let scan;
+  let scan, lastScan;
 
   function endScan() {
     clearTimeout(scan?.timer);
     scan = null;
     for (const button of scanButtons) button.disabled = false;
   }
-  nearby.onclose = () => {
-    if (!nearby.open) endScan();
-  };
   $("closeNearby").onclick = () => nearby.close();
   $("discover").onclick = () => {
-    endScan();
     $("found").replaceChildren();
-    scanStatus.textContent = "";
+    for (const result of lastScan?.results.values() || []) nearbyRow(result);
     nearby.showModal();
   };
+  $("rescan").onclick = () => lastScan?.button.click();
   for (const button of scanButtons) button.onclick = async () => {
     if (scan) return;
     const tag = crypto.getRandomValues(new Uint32Array(1))[0];
     const mask = Number(button.dataset.mask);
-    const current = scan = {tag, mask, until:0, results:new Map()};
+    const current = scan = lastScan = {tag, mask, button, time:stamp(now()), until:0, results:new Map()};
+    $("rescan").hidden = $("signalHelp").hidden = true;
     $("found").replaceChildren();
     $("closeNearby").focus({preventScroll:true});
     for (const option of scanButtons) option.disabled = true;
@@ -1373,8 +1633,9 @@
       current.until = performance.now() + scanDuration;
       current.timer = setTimeout(() => {
         const count = current.results.size;
-        scanStatus.textContent = count ? count + (count === 1 ? " node replied." : " nodes replied.") :
-          "No replies. Try again closer to the node.";
+        scanStatus.textContent = current.time + " · " + (count ? count + (count === 1 ? " node replied." : " nodes replied.") :
+          "No replies. Try again closer to the node.");
+        $("rescan").hidden = false;
         endScan();
       },scanDuration);
     } catch (error) {
@@ -1396,26 +1657,33 @@
     });
   }
 
-  function nearbyRow(frame) {
+  function nearbyRow(result) {
+    const {frame,time} = result;
     const {key,type} = frame;
     const row = element("div","","nearbyRow"), info = element("div","","grow");
     const name = element("strong",key.slice(0,16),"mono"), action = element("button","Add contact");
-    const signal = element("small",""), time = element("small",""), error = element("small","","error");
+    const identity = element("small",types[type] + " · " + time);
+    const signal = element("small","","signal"), status = element("small","","added"), error = element("small","","error");
+    status.setAttribute("role","status");
     error.setAttribute("role","alert");
-    info.append(name,time,signal,error);
+    info.append(name,identity,signal,status,error);
     const buttons = element("div","","buttons");
     buttons.append(action);
     row.append(badge(type),info,buttons);
+    $("signalHelp").hidden = false;
     $("found").append(row);
 
-    function showContact(contact) {
+    function showContact(contact, added = false) {
+      if (added) result.added = true;
       name.className = "";
-      name.textContent = contact.name || prefix(contact);
-      action.textContent = "Open";
-      action.setAttribute("aria-label","Open " + name.textContent);
+      name.textContent = contactNameOf(contact);
+      identity.textContent = (types[contact.type] || types[type]) + " · " + key.slice(0,8);
+      status.textContent = result.added ? "Added to contacts" : "In contacts";
+      action.textContent = "View contact";
+      action.setAttribute("aria-label","View contact · " + name.textContent);
       action.onclick = () => {
         nearby.close();
-        openChat(prefix(contact));
+        viewContact(contact.key);
       };
     }
     const matches = [...contacts.values()].filter(c => c.key.startsWith(key));
@@ -1424,20 +1692,23 @@
       fetch.setAttribute("aria-haspopup","dialog");
       fetch.setAttribute("aria-label","Fetch name for " + key.slice(0,16));
       fetch.onclick = () => editContact(contacts.get(key),frame, contact => {
-        showContact(contact);
+        showContact(contact,!matches.length);
         action.focus();
       });
       buttons.append(fetch);
     }
     if (matches.length === 1) showContact(matches[0]);
-    else if (key.length !== 64) action.replaceWith(element("small","Prefix only"));
-    else {
+    else if (key.length !== 64) {
+      buttons.remove();
+      status.className = "";
+      status.textContent = "Prefix only. A full key is needed to add this device. Wait for an advert or rescan.";
+    } else {
       action.setAttribute("aria-label","Add contact " + name.textContent);
       action.onclick = async () => {
         action.disabled = true;
         error.textContent = "";
         try {
-          showContact(await saveNearby(frame));
+          showContact(await saveNearby(frame),true);
         } catch (err) {
           error.textContent = err.message;
         } finally {
@@ -1446,87 +1717,356 @@
         }
       };
     }
-    return {time,signal};
+    result.signal = signal;
+    showSignal(result);
+  }
+
+  function showSignal({signal,frame}) {
+    signal.textContent = "Your radio · " + frame.snrIn + " dB\nTheir radio · " + frame.snrOut + " dB";
   }
 
   function receiveNearby(frame) {
-    const {tag,key,type,path,snrIn,snrOut} = frame;
-    if (!scan || !nearby.open || tag !== scan.tag || performance.now() >= scan.until ||
+    const {tag,key,type,path} = frame;
+    if (!scan || tag !== scan.tag || performance.now() >= scan.until ||
         ![2,4].includes(type) || !(scan.mask & (1 << type)) || (path & 63) ||
         self.key.startsWith(key) || /^0+$/.test(key)) return;
-    if (!scan.results.has(key)) scan.results.set(key,nearbyRow(frame));
-    const {time,signal} = scan.results.get(key);
-    time.textContent = types[type] + " · " + new Date().toLocaleTimeString();
-    signal.textContent = "SNR in " + snrIn + " dB · out " + snrOut + " dB";
+    const previous = scan.results.get(key);
+    if (previous) {
+      previous.frame = frame;
+      showSignal(previous);
+    } else {
+      const result = {frame,time:timeOnly(now())};
+      scan.results.set(key,result);
+      nearbyRow(result);
+    }
   }
 
-  function edit(slot) {
-    editing = slot;
-    $("editor").hidden = false;
-    $("slot").textContent = "Channel slot " + slot.index;
-    $("channelName").value = slot.name;
-    $("secret").value = channelUsed(slot) && !(slot.name.startsWith("#") && Companion.hashtag(slot.name) === slot.secret)
-      ? slot.secret : "";
-    $("channelName").focus();
+  const channelEditor = $("channelEditor"), channelName = $("channelName"), secret = $("secret");
+  const freeSlot = () => slots.find(slot => !channelUsed(slot));
+  const slotName = slot => slot.name || "Unnamed channel";
+  const slotLabel = slot => Companion.channelAccess(slot) + " · Slot " + slot.index;
+  const slotIdentity = slot => slotName(slot) + " · " + slotLabel(slot);
+  const sameName = (name,except) => slots.find(s => channelUsed(s) && s.index !== except &&
+    s.name.toLowerCase() === name.toLowerCase());
+
+  function channelBadge(slot) {
+    const access = slot && Companion.channelAccess(slot);
+    const mark = element("span","","badge " + (access === "Shared key" ? "role-4" : access === "Public" ? "role-3" : "role-channel"));
+    mark.append(icon(!slot ? "archive" : access === "Public" ? "globe" : access === "Hashtag" ? "hash" : "key"));
+    return mark;
   }
 
-  function closeEditor() {
-    $("editor").hidden = true;
-    $("secret").value = "";
-    editing = null;
+  function viewChannel(index) {
+    rememberListing("channels");
+    selectedChannel = index;
+    $("channels").classList.add("showing");
+    show("channels");
+    $("channelInfo").scrollTop = 0;
+    focusControl("channelsTitle","newChannel");
   }
 
   function renderChannels() {
-    const free = slots.find(slot => !channelUsed(slot));
-    $("newChannel").disabled = !free;
-    $("newChannel").onclick = () => edit(free);
-    const list = $("groups");
-    list.replaceChildren();
-    if (!free) list.append(element("p", "All channel slots are in use."));
-    for (const slot of slots.filter(channelUsed)) {
-      const row = element("div", "", "entry");
-      const buttons = element("div", "", "actions");
-      row.id = "channel-" + slot.index;
-      row.tabIndex = -1;
-      row.append(element("strong", slot.name || "Unnamed channel"), element("small", "Slot " + slot.index), buttons);
-      buttons.append(action("Chat", () => openChat(slot.index)), action("Edit", () => edit(slot)),
-        action("Remove", async () => {
-          if (!await confirmAction("Remove channel " + slot.name + " from this radio?", "Remove")) return;
-          await changeChannel(slot.index, cmd.clearChannel(slot.index));
-        }, "danger"));
-      list.append(row);
+    const free = freeSlot(), used = slots.filter(channelUsed);
+    const archived = [...archive.chats].filter(([,thread]) => thread.archived).reverse();
+    const focused = document.activeElement;
+    $("capacity").textContent = used.length + " of " + slots.length + " slots used" +
+      (free ? "" : ". Remove a channel to free a slot.");
+    $("newChannel").disabled = $("restorePublic").disabled = !free;
+    $("restorePublic").hidden = used.some(slot => slot.secret === Companion.publicChannelKey);
+    $("archivedHeading").hidden = !archived.length;
+    if (!used.some(s => s.index === selectedChannel) && !archived.some(([id]) => id === selectedChannel)) {
+      selectedChannel = used[0]?.index ?? archived[0]?.[0];
+      if (selectedChannel == null) $("channels").classList.remove("showing");
     }
-    if (!list.childElementCount) list.append(element("p", "Add a channel to start a group chat."));
+    $("groups").replaceChildren();
+    $("archived").replaceChildren();
+    for (const slot of used) {
+      const name = slotIdentity(slot), index = slot.index, id = "channel-" + index;
+      const row = entry(id,name,channelBadge(slot),slotName(slot),slotLabel(slot),
+        {label:"Open chat",fn:() => directoryChat("channels",index,id + "-open")}, index === selectedChannel);
+      row.append(control(id + "-details","Details",name,() => viewChannel(index),"link"));
+      $("groups").append(row);
+    }
+    for (const [id,thread] of archived) {
+      const count = thread.messages.length;
+      const description = count + (count === 1 ? " message" : " messages") + (thread.draft ? " · Draft" : "");
+      const row = entry(id,thread.label,channelBadge(),thread.label,description,
+        {label:"View archive",fn:() => viewChannel(id)}, id === selectedChannel);
+      $("archived").append(row);
+    }
+    const info = $("channelInfo");
+    if (typeof selectedChannel === "number") info.replaceChildren(channelDetails(slots[selectedChannel]));
+    else if (selectedChannel) info.replaceChildren(archivedDetails(selectedChannel));
+    else info.replaceChildren(emptyRecord("channel","Join by hashtag or use a shared key."));
+    if (focused.id && !focused.isConnected) focusControl(focused.id,"newChannel");
   }
 
-  function forgetChannel(index) {
+  function archivedDetails(id) {
+    const thread = archive.chats.get(id);
+    const box = element("div","","recordContent");
+    box.append(recordHeader("channels",thread.label,"Archived · Read only",channelBadge(),id + "-open"));
+    if (thread.draft) box.append(element("h3","Unsent draft · This tab only"),element("p",thread.draft));
+    box.append(element("h3","Messages"));
+    const entries = element("ol","","transcript");
+    for (const m of thread.messages) {
+      const item = element("li","");
+      item.append(element("small",(m.mine ? "You · " : "") + stamp(m.time)),element("p",m.body));
+      entries.append(item);
+    }
+    box.append(entries.childElementCount ? entries : element("small","No messages."));
+    return box;
+  }
+
+  function channelDetails(slot) {
+    const access = Companion.channelAccess(slot), name = slotIdentity(slot);
+    const box = element("div","","recordContent");
+    const actions = element("div","","actions");
+    actions.append(control("channelChat","Open chat",name,() =>
+      directoryChat("channels",slot.index,"channelChat"),"primary"),
+      control("editChannel","Edit channel",name,() => edit(slot)));
+    box.append(recordHeader("channels",slotName(slot),slotLabel(slot),channelBadge(slot),"channel-" + slot.index + "-details"),
+      actions, element("h3","Access"));
+    const description = access === "Public" ? "This is the default Public channel. Anyone can join." :
+      access === "Hashtag" ? "Anyone who knows this exact hashtag can join. Changing the hashtag changes the key." :
+      "This channel uses a shared key. The name alone won’t let someone join.";
+    box.append(element("p",description));
+    const collision = sameName(slot.name,slot.index);
+    if (collision) box.append(element("p","Also named " + slot.name + " · " + slotLabel(collision) + ". Check the slot before sending.","warning"));
+    const share = element("div","","actions");
+    if (access === "Hashtag") share.append(control("copyHashtag","Copy hashtag",name,() => shareChannel(slot,true)));
+    if (access !== "Public") share.append(control("shareKey","Share key",name,() => shareChannel(slot,false)));
+    if (share.childElementCount) box.append(share);
+    const maintenance = element("div","","actions maintenance");
+    maintenance.append(control("removeGroup","Remove channel",name,() => removeChannel(slot),"link danger"));
+    box.append(maintenance);
+    return box;
+  }
+
+  async function shareChannel(slot, hashtag) {
+    const dialog = $("sharing"), field = $("shareValue"), copy = $("copyValue");
+    const value = hashtag ? slot.name : slot.secret;
+    const origin = hashtag ? "copyHashtag" : "shareKey";
+    field.hidden = true;
+    field.value = "";
+    field.setAttribute("aria-label",hashtag ? "Hashtag" : "Channel key");
+    $("sharingTitle").textContent = (hashtag ? "Copy hashtag" : "Share key") + " · " + slotIdentity(slot);
+    $("shareHelp").textContent = "Anyone with this key can read and send messages on this channel. Copy it only to share privately with someone you trust.";
+    $("closeSharing").textContent = "Cancel";
+    $("closeSharing").onclick = () => dialog.close();
+    const current = link;
+    dialog.onclose = () => {
+      field.value = "";
+      copy.onclick = null;
+      focusControl(origin,"newChannel");
+    };
+    copy.hidden = hashtag;
+    copy.onclick = async () => {
+      try {
+        // Clipboard API is unavailable on most HTTP radio origins.
+        if (navigator.clipboard) await navigator.clipboard.writeText(value);
+        else {
+          if (!dialog.open) dialog.showModal();
+          field.hidden = false;
+          field.value = value;
+          field.select();
+          if (!document.execCommand("copy")) throw Error();
+        }
+        if (link !== current || (!hashtag && !dialog.open)) return;
+        if (dialog.open) dialog.close();
+        notice((hashtag ? "Hashtag" : "Key") + " copied for " + slotName(slot) + ".");
+      } catch {
+        if (link !== current || (!hashtag && !dialog.open)) return;
+        $("shareHelp").textContent = "Automatic copy is unavailable. Copy the selected text manually.";
+        $("closeSharing").textContent = "Done";
+        copy.hidden = true;
+        if (!dialog.open) dialog.showModal();
+        field.value = value;
+        field.hidden = false;
+        field.focus();
+        field.select();
+      }
+    };
+    if (hashtag) await copy.onclick();
+    else dialog.showModal();
+  }
+
+  async function removeChannel(slot) {
+    const dialog = $("removeChannel"), keep = $("keepThread");
+    $("removeTitle").textContent = "Remove " + slotIdentity(slot) + "?";
+    keep.checked = true;
+    keep.onchange = () => {
+      $("removeHint").textContent = keep.checked ?
+        "The slot will be freed. Messages stay in Archived threads on this browser. The draft stays in this tab." :
+        "This permanently deletes the messages and draft for this slot from this browser.";
+    };
+    keep.onchange();
+    dialog.returnValue = "";
+    await new Promise(resolve => {
+      dialog.onclose = resolve;
+      dialog.showModal();
+    });
+    if (dialog.returnValue !== "remove") {
+      $("removeGroup").disabled = false;
+      return focusControl("removeGroup","newChannel");
+    }
+    await changeChannel(slot,cmd.clearChannel(slot.index),keep.checked);
+    $("channels").classList.remove("showing");
+    renderLists();
+    notice(slotName(slot) + " removed from slot " + slot.index + ".");
+    focusControl("channel-" + selectedChannel + "-details","newChannel");
+  }
+
+  // Detach the old identity before the slot can receive new messages.
+  function retireChannel(index, keep) {
     for (const message of link.watching) {
       if (message.id === index) link.watching.delete(message);
     }
-    archive.forget(index);
     if (active === index) {
       active = undefined;
       $("body").value = "";
+      chatOrigin = undefined;
+    }
+    const old = slots[index];
+    const label = old ? slotIdentity(old) : "Previous channel · Slot " + index;
+    return keep ? archive.archiveChannel(index,label) : archive.forget(index);
+  }
+
+  async function changeChannel(original, data, keep = true, expectedKey = "0".repeat(32)) {
+    const index = original.index;
+    if (slots[index] !== original) throw Error("The channel has changed. Reopen it to try again.");
+    await request(data);
+    const slot = await request(cmd.channel(index), 18);
+    if (slot.index !== index) throw Error("The radio returned a different slot. Reconnect and check your channels.");
+    const saved = original.secret !== slot.secret && retireChannel(index,keep);
+    slots[index] = slot;
+    await saved;
+    if (slot.secret !== expectedKey) {
+      renderLists();
+      throw Error("The radio did not apply the new key. Check the channel and try again.");
     }
   }
 
-  async function changeChannel(index, data) {
-    await request(data);
-    const slot = await request(cmd.channel(index), 18);
-    if (slots[index].secret !== slot.secret) forgetChannel(index);
-    slots[index] = slot;
-    closeEditor();
-    renderLists();
-    notice(channelUsed(slot) ? "Channel saved." : "Channel removed.");
-  }
+  $("newChannel").onclick = () => edit();
+  $("restorePublic").onclick = () => edit(null,true);
+  $("cancel").onclick = () => channelEditor.close();
 
-  $("cancel").onclick = closeEditor;
-  submit("editor", async () => {
-    const name = $("channelName").value.trim();
-    let secret = $("secret").value.trim();
-    if (!secret && name.startsWith("#")) secret = Companion.hashtag(name);
-    await changeChannel(editing.index, cmd.setChannel(editing.index, name, secret));
-  });
+  function edit(original, restore = false) {
+    const shared = original && Companion.channelAccess(original) !== "Hashtag";
+    const origin = original ? "editChannel" : restore ? "restorePublic" : "newChannel";
+    const save = $("saveChannel"), replace = $("replaceChannel");
+    let byKey = !!shared;
+    notice();
+    $("slot").textContent = original ? "Edit " + slotName(original) : restore ? "Restore Public channel" : "Join a channel";
+    channelName.value = restore ? "Public" : original?.name || "";
+    channelName.readOnly = restore;
+    secret.value = "";
+    $("channelFields").disabled = false;
+    $("byTag").parentElement.hidden = restore;
+    $("newChannel").hidden = true;
+    let committed = false;
+    channelEditor.onclose = () => {
+      $("newChannel").hidden = false;
+      secret.value = "";
+      $("editor").onsubmit = null;
+      $("editor").oninput = replace.onclick = $("byTag").onclick = $("byKey").onclick = null;
+      if (!committed) focusControl(origin,"newChannel");
+    };
+
+    function validate(submitting = false) {
+      const raw = channelName.value.trim();
+      const name = byKey || restore || raw.startsWith("#") || !raw ? raw : "#" + raw;
+      const bytes = Companion.byteLength(name);
+      let key = restore ? Companion.publicChannelKey : secret.value.trim().toLowerCase();
+      let nameError = "", keyError = "";
+      if (raw || submitting) {
+        if (!raw || raw === "#" || raw.includes("\0")) nameError = "Enter a channel name.";
+        else if (bytes > 31) nameError = "Shorten the name to 31 UTF-8 bytes or fewer.";
+        else if (!byKey && !restore) {
+          try { key = Companion.hashtag(name); }
+          catch (error) { nameError = error.message; }
+        }
+      }
+      if (byKey && !key && shared) key = original.secret;
+      if (byKey && (key || submitting)) {
+        if (!/^[0-9a-f]{32}$/.test(key)) keyError = "Enter the 32 hex characters from the sender.";
+        else if (/^0+$/.test(key)) keyError = "A channel secret cannot be all zeros.";
+      }
+      $("byteCount").textContent = bytes + " of 31 UTF-8 bytes" + (name !== raw ? " · " + name : "");
+      $("nameError").textContent = nameError;
+      $("keyError").textContent = keyError;
+      channelName.setAttribute("aria-invalid",!!nameError);
+      secret.setAttribute("aria-invalid",!!keyError);
+      $("channelError").textContent = "";
+      const duplicate = !nameError && !keyError && key && slots.find(s => s !== original && s.secret === key);
+      const collision = sameName(name,original?.index);
+      $("collision").textContent = duplicate ? "Already joined · " + slotIdentity(duplicate) + "." :
+        collision ? "Another channel has this name · " + slotLabel(collision) + ". Use the slot to tell them apart." : "";
+      const changed = original && !duplicate && !nameError && !keyError && raw && key && key !== original.secret;
+      $("identityChange").textContent = changed ?
+        "A different key means a different channel. " +
+        (freeSlot() ? "Add it in another slot to keep both. " : "All slots are full. ") +
+        "Replace frees slot " + original.index + " for " + name + " and archives " + slotName(original) +
+        " here. Its draft stays in this tab." : "";
+      replace.hidden = !changed;
+      save.disabled = !!changed && !freeSlot();
+      save.textContent = duplicate ? "Open existing channel" : changed ? "Add as new channel" :
+        original ? "Save channel" : restore ? "Restore Public" : "Join channel";
+      return {name,key,duplicate,changed,invalid:nameError ? channelName : keyError ? secret : null};
+    }
+
+    function method(useKey) {
+      byKey = useKey;
+      $("byTag").setAttribute("aria-pressed",!byKey);
+      $("byKey").setAttribute("aria-pressed",byKey);
+      $("nameLabel").textContent = byKey || restore ? "Channel name" : "Hashtag";
+      $("methodHelp").textContent = restore ? "Anyone can join this default channel. It will use slot " + freeSlot().index + "." :
+        byKey ? "Give the channel a name on this radio. A shared key determines who can join." :
+        "Anyone who knows the hashtag can join. We’ll add # if you leave it out. Capitalization matters.";
+      $("keyField").hidden = !byKey;
+      $("keyHelp").textContent = shared ? "Leave blank to keep the current key." : "Ask a channel member for the key.";
+      channelName.placeholder = byKey ? "Channel name" : "#ridge";
+      validate();
+    }
+    $("byTag").onclick = () => method(false);
+    $("byKey").onclick = () => method(true);
+    $("editor").oninput = () => validate();
+    method(byKey);
+
+    async function submitChannel(replacing) {
+      if ($("channelFields").disabled) return;
+      const {name,key,duplicate,changed,invalid} = validate(true);
+      if (invalid) return invalid.focus();
+      if (duplicate) {
+        committed = true;
+        channelEditor.close();
+        return viewChannel(duplicate.index);
+      }
+      if (replacing && !changed) return;
+      const slot = original && (!changed || replacing) ? original : freeSlot();
+      if (!slot) return;
+      dirtyDialogs.add(channelEditor);
+      $("channelFields").disabled = true;
+      try {
+        await changeChannel(slot,cmd.setChannel(slot.index,name,key),true,key);
+        committed = true;
+        channelEditor.close();
+        renderLists();
+        viewChannel(slot.index);
+        notice(name + (original && !changed ? " saved" : " joined") + " in slot " + slot.index + ".");
+      } catch (error) {
+        $("channelFields").disabled = false;
+        $("channelError").textContent = error.message;
+        (replacing ? replace : save).focus();
+      }
+    }
+    $("editor").onsubmit = event => {
+      event.preventDefault();
+      submitChannel(false);
+    };
+    replace.onclick = () => submitChannel(true);
+    channelEditor.showModal();
+    (restore ? save : channelName).focus();
+  }
 
   function renderLists() {
     renderContacts();
@@ -1541,6 +2081,7 @@
     link.rx = new Companion.ReceptionTracker();
     link.rx.synced();
     const saved = archive.clear();
+    renderChannels();
     renderChat();
     await saved;
     if (!archive.store) throw Error("Cleared this tab only. Browser storage unavailable.");

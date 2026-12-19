@@ -149,6 +149,8 @@ class Radio:
         people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255),
                   contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03")]
         self.people = {row[:32]: row for row in people}
+        # Last advert routes remain available independently of outbound resets.
+        self.adverts = self.people.copy()
         self.anon_slots = set()
         self.remotes = {row[:32]: Remote(row[32] == 3) for row in people if row[32] in (2, 3)}
         ridge = bytes.fromhex("a5719eec38106b43") * 4
@@ -157,6 +159,7 @@ class Radio:
         self.nearby = [(people[1][:32], 2, -11, 7), (people[3][:32], 4, 22, 15),
                        (ridge, 2, -32, -25), (bytes.fromhex("6ba141d37c84ac02") * 4, 4, 5, -3)]
         self.new = contact(4, "Lookout", 1, 0)
+        self.adverts[self.new[:32]] = self.new
         self.messages = deque([message(people[0], "Are you at the trailhead?", True),
                                message(0, "River: Radio check, @[Trailhead] and @[Camp].", True), message(people[2], "Camp is open."),
                                message(2, "River: Clear above the pass.")], maxlen=64)
@@ -283,7 +286,7 @@ class Radio:
         if code == 40:
             return [bytes([21]) + b",".join(k + b":" + v for k, v in self.variables.items())]
         if code == 42 and len(arg) == 33:
-            row = self.people.get(arg[1:])
+            row = self.adverts.get(arg[1:])
             if not row or row[34] == 255:
                 return [MISSING]
             size = (row[34] & 63) * (1 + (row[34] >> 6))
@@ -299,6 +302,9 @@ class Radio:
         if code == 31 and len(arg) == 1:
             return [bytes([18]) + arg + self.slots[arg[0]] if arg[0] < len(self.slots) else MISSING]
         if code == 32 and len(arg) == 49 and arg[0] < len(self.slots):
+            name, secret = arg[1:33], arg[33:]
+            if any(arg[1:]) and (not any(secret) or name[-1] or not name[0]):
+                return [INVALID]
             self.slots[arg[0]] = arg[1:]
         elif code in (13, 15, 16, 30):
             if arg not in self.people:

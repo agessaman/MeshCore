@@ -69,6 +69,8 @@ class MessageHistory {
     this.seq = message.seq;
     this.order.add(message);
     const thread = this.chat(message.id);
+    if (message.label) thread.label = message.label;
+    if (message.archived) thread.archived = true;
     thread.messages.push(message);
     if (message.unread) thread.unread++;
   }
@@ -117,6 +119,34 @@ class MessageHistory {
     return this.save(message);
   }
 
+  // Keep a readable identity even when a contact disappears or a slot is
+  // reused. Label every row so normal history eviction cannot erase it.
+  labelThread(id, label) {
+    const thread = this.chats.get(id);
+    if (!thread) return;
+    thread.label = label;
+    for (const message of thread.messages) message.label = label;
+    return this.write(s => thread.messages.forEach(m => s.put(m)));
+  }
+
+  archiveChannel(index, label) {
+    const thread = this.chats.get(index);
+    if (!thread) return;
+    this.chats.delete(index);
+    if (!thread.messages.length && !thread.draft) return;
+    // Slot numbers and contact prefixes never use this namespace. Drafts
+    // stay in memory, just as they do for active chats.
+    let id = "archive-" + index + "-" + this.seq;
+    while (this.chats.has(id)) id += "-";
+    this.chats.set(id, thread);
+    thread.archived = true;
+    thread.unread = 0;
+    for (const message of thread.messages) {
+      Object.assign(message, {id, archived:true, unread:false});
+    }
+    return this.labelThread(id, label);
+  }
+
   forget(id) {
     const thread = this.chats.get(id);
     if (!thread) return;
@@ -127,7 +157,7 @@ class MessageHistory {
 
   clear() {
     for (const [id, thread] of this.chats) {
-      if (!thread.draft) this.chats.delete(id);
+      if (thread.archived || !thread.draft) this.chats.delete(id);
       else {
         thread.messages = [];
         thread.unread = 0;

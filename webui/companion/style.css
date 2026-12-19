@@ -51,7 +51,7 @@ button.danger { border-color:currentColor }
 .danger, #danger h3, #loginError, .error, #notice.error { color:var(--danger) }
 .grow { flex:1 }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-#login, .panel, #editor, .entry {
+#login, .panel {
   background:var(--card); padding:1rem; border-radius:.5rem; border:1px solid var(--rule);
   box-shadow:0 1px 3px var(--shadow);
 }
@@ -60,7 +60,7 @@ button.danger { border-color:currentColor }
 #login h1 svg, header h1 svg { width:1.65rem; height:1.65rem }
 #login code { white-space:nowrap }
 #login .primary { width:100% }
-#login > * + *, .panel > * + *, #editor > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
+#login > * + *, .panel > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
 main { height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--bg) }
 @media (min-width:86rem) and (min-height:40rem) {
   body:has(main:not([hidden])) { background:var(--canvas); padding:1.5rem }
@@ -187,6 +187,8 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 .nearbyRow button { min-width:6.75rem }
 .nearbyRow .buttons { display:grid; gap:.375rem }
 .nearbyRow .mono { font-weight:600 }
+.nearbyRow .signal { white-space:pre-line }
+#signalHelp { margin-top:.5rem }
 #pathInfo p, #pathInfo h3 { margin-top:1rem }
 #pathInfo h3 { color:var(--blue) }
 #pathInfo ol { padding-left:1.5rem; margin:.5rem 0 }
@@ -268,15 +270,110 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #body { margin:0; flex:1 }
 #compose button, #body { min-height:2.75rem }
 #back, #jump { display:none }
-.page, #panels { overflow:auto; padding:1.5rem max(1rem, (100% - 43rem)/2) 3rem }
-.page > .bar { justify-content:space-between; gap:.75rem }
-.page h2 svg, #settingsIndex svg { width:1.375rem; height:1.375rem; color:var(--blue) }
-.page select { width:auto }
-.page p, #editor, .entry, .actions, details, details > * + * { margin-top:.75rem }
-.actions { flex-wrap:wrap }
-.entry > small { margin-top:.35rem }
-summary { cursor:pointer; color:var(--blue); font-size:.875rem; font-weight:550; padding:.25rem 0 }
-details code { display:block; margin-top:.25rem; user-select:all }
+#panels { overflow:auto; padding:1.5rem max(1rem, (100% - 43rem)/2) 3rem }
+.actions { margin-top:.75rem; flex-wrap:wrap }
+.directory { display:grid; grid-template-columns:clamp(25rem,37%,32rem) 1fr; grid-template-rows:100% }
+.listing, .record { overflow:auto; overscroll-behavior:contain; scroll-padding-block:.5rem; padding-bottom:2rem }
+.listing { overflow-anchor:none; background:var(--card); border-right:1px solid var(--rule) }
+.tools { padding:1rem }
+.tools h2 svg, #settingsIndex svg { width:1.375rem; height:1.375rem; color:var(--blue) }
+.tools select { width:auto; max-width:48% }
+.tools .actions { margin-top:.75rem }
+.tools .actions button { flex:auto; padding-inline:.5rem }
+.tools .search { padding:.75rem 0 0 }
+.tools .search > svg { top:calc(50% + .375rem); transform:translateY(-50%); left:.75rem; pointer-events:none }
+.tools .search .clear { right:0; top:calc(50% + .375rem); width:44px; height:44px }
+.tools .search input { font-size:1rem; padding-right:2.75rem }
+#capacity { margin-top:.5rem }
+.listing h3, #resultCount { color:var(--muted); font-size:.875rem; font-weight:600; padding:0 1rem .5rem }
+.listing h3 { margin-top:1.25rem }
+#restorePublic { margin:1rem }
+.hint { color:var(--muted); padding:1rem }
+.hint button { margin-top:.75rem; color:var(--ink) }
+.directory ul, .transcript { list-style:none; padding:0 }
+.entry { display:flex; align-items:center; padding-right:.5rem; border-top:1px solid var(--rule) }
+.entry:last-child { border-bottom:1px solid var(--rule) }
+.entry .summary { text-align:left; border:0; border-radius:0; gap:.75rem; padding:.75rem .5rem .75rem 1rem }
+.entry .summary:focus-visible { outline-offset:-3px }
+.entry .favorite, .entry .link { flex:none; padding-inline:.5rem }
+.link { color:var(--blue); border-color:transparent }
+.entry .link { min-width:4.5rem }
+.recordContent { margin:auto; max-width:44rem; padding:2rem }
+.recordHeader .bar { gap:1rem }
+.recordHeader .badge { width:3.25rem; height:3.25rem }
+.recordHeader svg { width:1.65rem; height:1.65rem }
+.recordHeader small { margin-top:.25rem }
+.record h2 { font-size:1.375rem }
+.record h3 { padding-top:1.125rem; margin:1.25rem 0 .5rem; border-top:1px solid var(--rule) }
+.record code { display:block; user-select:all; margin:.25rem 0 }
+.record p, #channelEditor p, #sharing p, #removeChannel p { font-size:.9375rem; color:var(--muted); max-width:65ch }
+.record .warning, #channelEditor #collision, #channelEditor #identityChange { color:var(--orange); margin-top:.75rem }
+.permissions .check { font-size:.9375rem; gap:.75rem }
+.permissions small { margin-left:auto; font-weight:400 }
+.permissions { margin-top:.5rem }
+.record .maintenance { margin-top:1.25rem; border-top:1px solid var(--rule); padding-top:1rem }
+.maintenance .danger { border-color:transparent; color:var(--danger); margin-left:auto }
+.record .actions + small:not(:empty) { margin-top:.75rem }
+.transcript li { padding:.75rem 0; border-bottom:1px solid var(--rule) }
+.transcript p { color:var(--ink); white-space:pre-wrap }
+.record .empty p { margin-top:.5rem }
+.record .return { display:none }
+.added { color:var(--good) }
+#undoFavorite { margin-left:.5rem }
+#channelEditor { width:min(94%,31rem) }
+#removeTitle { text-wrap:balance }
+#channelFields > :not(:empty), #sharing > * + *, #removeChannel > * + * { margin-top:1rem }
+#channelFields small:not(:empty), #keyHelp { margin-top:.375rem }
+#channelFields input[aria-invalid=true] { border-color:var(--danger) }
+.methods { display:flex }
+.methods button { flex:1; padding:.5rem .25rem }
+#byTag { border-radius:.375rem 0 0 .375rem }
+#byKey { border-radius:0 .375rem .375rem 0 }
+.methods [aria-pressed=true] { color:var(--blue); background:var(--tint); border-color:currentColor; z-index:1 }
+#channelFields .actions, #sharing .actions, #removeChannel .actions { justify-content:flex-end }
+#channelFields .actions { flex-wrap:wrap }
+#cancel { margin-left:.25rem }
+#replaceChannel { color:var(--orange); border-color:currentColor }
+#channelFields .actions:has(#replaceChannel:not([hidden])) { display:grid; grid-template-columns:1fr 1fr }
+#channelFields .actions:has(#replaceChannel:not([hidden])) #saveChannel { grid-column:1/-1 }
+#channelFields .actions:has(#replaceChannel:not([hidden])) #cancel { margin:0 }
+#rescan { margin-top:.875rem }
+#nearby .bar:has(#scanStatus) { align-items:baseline }
+.directory button, .directory select, .directory input:not([type=checkbox]), .directory .check,
+#undoFavorite, dialog:not(#pathView) button, dialog:not(#pathView) .check, dialog:not(#pathView) select,
+dialog:not(#pathView) input:not([type=checkbox]) { min-height:44px; min-width:44px }
+@media (min-width:56.001rem) {
+  .recordContent { padding-block:1.5rem }
+  .record h3, .record .maintenance { margin-top:1rem; padding-top:.75rem }
+  .entry[aria-current] { background:var(--tint) }
+  .entry[aria-current] strong { color:var(--blue) }
+}
+@media (max-width:56rem) {
+  .directory { display:flex }
+  .listing, .record { flex:1; border:none }
+  .directory:not(.showing) .record, .directory.showing .listing { display:none }
+  .recordContent { padding:.5rem 1rem 1rem }
+  .record .return { display:flex; margin-bottom:.625rem; color:var(--blue); padding-left:0 }
+  .return svg { width:1.25rem }
+  .tools { padding:.75rem }
+}
+@media (max-width:34rem) {
+  .entry { padding-right:.25rem }
+  .entry .summary { padding:.75rem .25rem .75rem .75rem; gap:.625rem }
+  .entry .line small { font-size:.8125rem }
+  .entry .link { min-width:4.5rem }
+  .directory h2 { font-size:1.125rem }
+  #channelEditor { padding:1rem }
+  .tools .actions { gap:.375rem }
+  .tools .actions button { padding-inline:.375rem; gap:.25rem }
+  .record .actions button { flex:auto }
+}
+@media (max-width:23rem) {
+  .tools .actions svg { display:none }
+  .entry .summary { gap:.375rem; padding-left:.5rem }
+  .entry .badge { width:2rem; height:2.25rem }
+  .entry .link { padding-inline:.25rem; min-width:4rem }
+}
 #device { grid-template-columns:minmax(14rem,23%) 1fr }
 #settingsIndex { padding:1.5rem 0 }
 #settingsIndex h2 { margin:0 1.5rem 1rem }
@@ -328,7 +425,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #chats:not(.open) article, #chats.open aside { display:none }
   #back { display:inline-flex }
   aside { border:none }
-  .page, #panels, .search, #chatBar, #compose { padding:.75rem }
+  #panels, .search, #chatBar, #compose { padding:.75rem }
   #log { padding:0 .75rem 1rem }
   #compose { padding-bottom:max(.75rem,env(safe-area-inset-bottom)) }
   .search svg { left:1.5rem }
@@ -354,13 +451,10 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #connection { max-width:calc(100% - 6rem) }
   #login { padding:1rem }
   #login h1 { font-size:1.25rem }
-  .page select, #jump { font-size:1rem; padding:.375rem }
-  #type { max-width:46% }
-  #contacts > .actions button { flex:auto }
+  #jump { font-size:1rem; padding:.375rem }
   #nearby, #contactEditor { padding:1rem }
   #contactKey { height:5.5rem }
   #contactKey:read-only { height:4rem }
-  #nearby button, #contacts > .actions button, #confirmation button, #contactEditor button { min-height:44px }
   #discoverTypes button { padding:.375rem }
   .nearbyRow { align-items:start; display:grid; grid-template-columns:1fr auto; gap:.25rem }
   .nearbyRow .badge { display:none }
@@ -371,7 +465,6 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #suggestions [role=option] { min-height:44px; flex-wrap:wrap; gap:0 .75rem }
   #admin { padding:.75rem }
   #remotePanels { margin:.5rem 0 .75rem }
-  .page h2 { font-size:1.125rem }
 }
 @media (max-width:23rem) {
   header { padding-inline:.375rem }
