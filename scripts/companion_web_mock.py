@@ -10,6 +10,7 @@ import hashlib
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 import json
+import math
 import secrets
 import struct
 import time
@@ -151,80 +152,125 @@ def respond(writer, status, body=b"", **headers):
     writer.write(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
 
 
+def authority(host, port):
+    return host if port == 80 else f"{host}:{port}"
+
+
+def checked_host(headers, port):
+    value = headers.get("host", "").lower()
+    return next((host for host in ("127.0.0.1", "localhost") if value == authority(host, port)), None)
+
+
 class Mock:
     def __init__(self, args):
         self.args = args
         self.radio = Radio()
-        self.owner = None
+        self.owner = self.owner_sid = None
+        self.ws_running = False
         self.sessions = {}
         self.tickets = {}
         self.locked = self.failures = 0
-        self.page = compress(shipped_page())
+        self.page = None if args.no_ui else compress(shipped_page())
+
+    def revoke(self, sid):
+        self.sessions.pop(sid, None)
+        self.tickets = {key: value for key, value in self.tickets.items() if value[0] != sid}
+        if self.owner and self.owner_sid == sid:
+            send_frame(self.owner, struct.pack("!H", 1001), 8)
+            self.owner.close()
+            self.owner = self.owner_sid = None
+
+    def expire(self):
+        t = time.monotonic()
+        for sid in list(self.sessions):
+            if self.sessions[sid] <= t:
+                self.revoke(sid)
+        self.tickets = {key: value for key, value in self.tickets.items() if value[1] > t}
+        return t
+
+    async def expire_idle(self):
+        while True:
+            await asyncio.sleep(1)
+            self.expire()
 
     def http(self, writer, method, path, headers, body):
-        if method == "GET" and path == "/":
-            tag = etag(self.page)
-            cached = headers.get("if-none-match") == tag
-            respond(writer, 304 if cached else 200, b"" if cached else self.page,
-                    **{"ETag": tag, "Content-Encoding": "gzip", "Content-Type": "text/html; charset=utf-8",
-                       "Cache-Control": "no-cache"})
-            return
         extra = {"Content-Type": "application/json", "Cache-Control": "no-store"}
 
         def reply(status, **fields):
             respond(writer, status, json.dumps({"ok": status == 200, **fields}).encode(), **extra)
 
+        host = checked_host(headers, self.args.port)
+        if not host:
+            return reply(421, error="invalid_request")
+        if method == "POST" and headers.get("origin") != "http://" + authority(host, self.args.port):
+            return reply(403, error="invalid_request")
+        if method == "GET" and path == "/":
+            if not self.page:
+                return respond(writer, 404)
+            tag = etag(self.page)
+            cached = headers.get("if-none-match") == tag
+            return respond(writer, 304 if cached else 200, b"" if cached else self.page,
+                           **{"ETag": tag, "Content-Encoding": "gzip", "Content-Type": "text/html; charset=utf-8",
+                              "Cache-Control": "no-cache"})
+        t = self.expire()
         cookie = SimpleCookie(headers.get("cookie", "")).get("mc_session")
         sid = cookie.value if cookie else ""
         route = method, path
         if route == ("POST", "/api/login"):
-            if now() < self.locked:
-                return reply(429, error="locked", retry_s=self.locked - now())
-            if parse_qs(body.decode()).get("password") != [self.args.password]:
+            if t < self.locked:
+                return reply(429, error="locked", retry_s=math.ceil(self.locked - t))
+            form = headers.get("content-type", "").split(";")[0] == "application/x-www-form-urlencoded"
+            supplied = parse_qs(body.decode()).get("password", []) if form else []
+            if len(supplied) != 1 or not secrets.compare_digest(supplied[0].encode(), self.args.password.encode()):
                 self.failures += 1
                 if self.failures >= 5:
-                    wait = min(300, 2 ** min(self.failures - 5, 9))
-                    self.locked = now() + wait
+                    wait = min(300, 5 << min(self.failures - 5, 6))
+                    self.locked = t + wait
                     return reply(429, error="locked", retry_s=wait)
                 return reply(401, error="bad_password")
             self.failures = 0
             if len(self.sessions) >= 4:
-                del self.sessions[min(self.sessions, key=self.sessions.get)]
+                return reply(429, error="sessions_full")
             sid = secrets.token_hex(16)
-            self.sessions[sid] = now() + 86400
+            self.sessions[sid] = t + 86400
             extra["Set-Cookie"] = f"mc_session={sid}; Path=/; HttpOnly; SameSite=Strict"
             return reply(200)
         if route == ("POST", "/api/logout"):
-            self.sessions.pop(sid, None)
+            self.revoke(sid)
             extra["Set-Cookie"] = "mc_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"
             return reply(200)
-        if self.sessions.get(sid, 0) <= now():
-            return reply(401)
-        self.sessions[sid] = now() + 86400
+        if route not in (("GET", "/api/session"), ("POST", "/api/ws-ticket")):
+            return reply(404)
+        if not self.ws_running:
+            return reply(503, error="ws_unavailable")
+        if sid not in self.sessions:
+            return reply(401, error="unauthorized")
+        self.sessions[sid] = t + 86400
         if route == ("GET", "/api/session"):
             return reply(200, ws_port=self.args.ws_port, ws_path="/companion", fw="1.0 mock",
                          node=self.radio.name.decode(errors="replace"))
-        if route == ("POST", "/api/ws-ticket"):
-            self.tickets = {k: v for k, v in self.tickets.items() if v[1] > now()}
-            if len(self.tickets) >= 4:
-                return reply(429, retry_s=30)
-            ticket = secrets.token_hex(16)
-            self.tickets[ticket] = (sid, now() + 30)
-            return reply(200, ticket=ticket, ttl_s=30)
-        reply(404)
+        if len(self.tickets) >= 4:
+            return reply(429, error="tickets_full")
+        ticket = secrets.token_hex(16)
+        self.tickets[ticket] = (sid, t + 30)
+        return reply(200, ticket=ticket, ttl_s=30)
 
-    async def ws(self, reader, writer, path, headers):
+    async def ws(self, reader, writer, method, path, headers):
         url = urlsplit(path)
-        host = headers.get("host", "").split(":")[0]
+        host = checked_host(headers, self.args.ws_port)
+        if not host:
+            return respond(writer, 421)
         key = headers.get("sec-websocket-key")
-        if (host not in ("127.0.0.1", "localhost") or headers.get("origin") != f"http://{host}:{self.args.port}"
+        if (method != "GET" or headers.get("origin") != "http://" + authority(host, self.args.port)
                 or not key or url.path != "/companion" or headers.get("sec-websocket-protocol") != PROTOCOL
                 or headers.get("upgrade", "").lower() != "websocket" or headers.get("sec-websocket-version") != "13"):
-            return respond(writer, 403)
-        ticket = parse_qs(url.query).get("t", [""])[0]
-        sid, expiry = self.tickets.pop(ticket, ("", 0))
-        if expiry <= now() or self.sessions.get(sid, 0) <= now():
             return respond(writer, 401)
+        t = self.expire()
+        ticket = parse_qs(url.query).get("t", [""])[0]
+        sid, _ = self.tickets.pop(ticket, ("", 0))
+        if sid not in self.sessions:
+            return respond(writer, 401)
+        self.sessions[sid] = t + 86400
         digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
         accept = base64.b64encode(digest).decode()
         writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -232,7 +278,7 @@ class Mock:
         if self.owner:
             send_frame(writer, struct.pack("!H", 4001) + b"busy", 8)
             return
-        self.owner = writer
+        self.owner, self.owner_sid = writer, sid
         pushes = asyncio.create_task(self.radio.pushes(writer, self.args.interval))
         try:
             while True:
@@ -249,6 +295,8 @@ class Mock:
                     return
                 mask = await reader.readexactly(4)
                 data = bytes(b ^ mask[i % 4] for i, b in enumerate(await reader.readexactly(size)))
+                if self.owner is not writer:
+                    return
                 if opcode == 8:
                     send_frame(writer, data, 8)
                     return
@@ -264,7 +312,8 @@ class Mock:
                         send_frame(writer, frame)
                 await writer.drain()
         finally:
-            self.owner = None
+            if self.owner is writer:
+                self.owner = self.owner_sid = None
             pushes.cancel()
             with suppress(asyncio.CancelledError):
                 await pushes
@@ -277,9 +326,10 @@ class Mock:
             headers = {}
             for line in lines:
                 name, value = line.split(":", 1)
-                headers[name.lower()] = value.strip()
+                name = name.lower()
+                headers[name] = value.strip() if name not in headers else headers[name] + ", " + value.strip()
             if writer.get_extra_info("sockname")[1] == self.args.ws_port:
-                await self.ws(reader, writer, path, headers)
+                await self.ws(reader, writer, method, path, headers)
             else:
                 length = int(headers.get("content-length", 0))
                 if not 0 <= length <= 4096:
@@ -300,15 +350,25 @@ async def main():
     parser.add_argument("--ws-port", type=int, default=8765)
     parser.add_argument("--password", default="meshcore")
     parser.add_argument("--interval", type=float, default=15)
+    parser.add_argument("--no-ui", action="store_true")
     args = parser.parse_args()
+    if args.ws_port == args.port:
+        parser.error("Use distinct HTTP and WebSocket ports")
     if args.interval <= 0:
         parser.error("Use a positive push interval")
     mock = Mock(args)
     http = await asyncio.start_server(mock.handle, "127.0.0.1", args.port)
-    ws = await asyncio.start_server(mock.handle, "127.0.0.1", args.ws_port)
-    print(f"Serving http://127.0.0.1:{args.port} with WebSocket port {args.ws_port}", flush=True)
+    try:
+        ws = await asyncio.start_server(mock.handle, "127.0.0.1", args.ws_port)
+    except OSError:
+        print(f"Cannot listen on WebSocket port {args.ws_port}", flush=True)
+        async with http:
+            await http.serve_forever()
+        return
+    mock.ws_running = True
+    print(f"Serving http://{authority('127.0.0.1', args.port)} with WebSocket port {args.ws_port}", flush=True)
     async with http, ws:
-        await asyncio.gather(http.serve_forever(), ws.serve_forever())
+        await asyncio.gather(http.serve_forever(), ws.serve_forever(), mock.expire_idle())
 
 
 if __name__ == "__main__":

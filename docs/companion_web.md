@@ -136,6 +136,14 @@ i.e. remote admin):
   buffer must hold the full line; a truncated line is rejected, not applied.
 - `web.password reset` generates a new one and logs out all sessions.
 
+### Getting the password
+
+On the Waveshare S3 LR1121 web build, connect the Tiny-Adapter to USB and open
+the USB-CDC serial port at 115200 baud. Send `get web.password` followed by
+Enter (CR or LF). This build leaves the binary USB interface disabled, so the
+text console works immediately, even before Wi-Fi is configured. Input is not
+echoed. If you missed the generated password at boot, the command still works.
+
 ## Security
 
 LAN use only. Traffic is unencrypted HTTP/WS. A logged-in user has full control

@@ -47,6 +47,14 @@
     };
   }
 
+  const apiErrors = {
+    bad_password:"Incorrect web password.",
+    password_unavailable:"Web login is disabled. Check the radio’s USB console.",
+    ws_unavailable:"The radio’s WebSocket listener is unavailable.",
+    sessions_full:"All sessions are in use. Log out on another device and try again.",
+    tickets_full:"Too many connection attempts. Wait 30 seconds and try again."
+  };
+
   async function api(endpoint, body) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -57,7 +65,7 @@
       const result = await response.json();
       if (!response.ok || !result.ok) {
         const message = result.retry_s ? "Too many attempts. Try again in " + result.retry_s + " seconds."
-          : result.error === "bad_password" ? "Incorrect web password." : "Session unavailable. Log in again.";
+          : apiErrors[result.error] || "Session unavailable. Log in again.";
         throw Object.assign(Error(message), {status:response.status});
       }
       return result;
@@ -224,19 +232,26 @@
     $("retry").hidden = true;
   }
 
-  function retry(code) {
+  function showError(message) {
     offline();
-    if (code === 4001) {
-      $("status").textContent = "Another client is connected.";
-      $("retry").hidden = false;
-      return;
-    }
+    $("status").textContent = message;
+    $("retry").hidden = false;
+  }
+
+  function retry(code) {
+    if (code === 4001) return showError("Another client is connected.");
+    offline();
     $("status").textContent = "Disconnected. Retrying in " + delay + " s…";
     reconnect = setTimeout(connect, delay * 1000);
     delay = Math.min(60, delay * 2);
   }
 
-  async function connect() {
+  function upgradeFailed(retried) {
+    if (!retried) connect(true);
+    else showError("Could not open a WebSocket to the radio.");
+  }
+
+  async function connect(retried = false) {
     const attempt = ++generation;
     $("login").hidden = true;
     main.hidden = false;
@@ -250,11 +265,18 @@
       const {ticket} = await api("ws-ticket");
       if (attempt !== generation) return;
       const url = "ws://" + location.hostname + ":" + session.ws_port + session.ws_path + "?t=" + encodeURIComponent(ticket);
-      const socket = new WebSocket(url, "meshcore-companion-v1");
+      let socket;
+      try {
+        socket = new WebSocket(url, "meshcore-companion-v1");
+      } catch {
+        return upgradeFailed(retried);
+      }
       socket.binaryType = "arraybuffer";
       const current = link = new Link(socket);
       const timer = setTimeout(() => socket.close(), 12000);
+      let opened = false;
       socket.onopen = () => {
+        opened = true;
         clearTimeout(timer);
         current.initialize().catch(error => current.fail(error));
       };
@@ -263,16 +285,22 @@
         current.abort?.(Error("Radio disconnected."));
         if (attempt !== generation) return;
         link = null;
-        retry(event.code);
+        if (opened || event.code === 4001) retry(event.code);
+        else upgradeFailed(retried);
       };
     } catch (error) {
       if (attempt !== generation) return;
       if (error.status === 401) location.reload();
+      else if (error.status || retried) showError(error.message);
       else retry();
     }
   }
 
   submit("login", async () => {
+    if (location.protocol !== "http:") {
+      $("loginError").textContent = "Open the radio over HTTP on a trusted network.";
+      return;
+    }
     $("loginError").textContent = "";
     try {
       await api("login", new URLSearchParams({password:$("password").value}));
@@ -283,7 +311,7 @@
       $("password").focus();
     }
   });
-  $("retry").onclick = connect;
+  $("retry").onclick = () => connect();
   $("logout").onclick = () => run($("logout"), async () => {
     generation++;
     clearTimeout(reconnect);

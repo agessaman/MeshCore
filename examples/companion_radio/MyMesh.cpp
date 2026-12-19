@@ -1,3 +1,4 @@
+#include "CompanionConsole.h"
 #include "MyMesh.h"
 #if defined(ESP32) && defined(ENABLE_COMPANION_WS)
 #include "CompanionWebServer.h"
@@ -1148,7 +1149,9 @@ void MyMesh::handleCmdFrame(size_t len) {
     text[tlen] = 0; // ensure null
 
     reply_buf[0] = 0;
-    if (!handleCommand(text, 0, reply_buf, true)) {
+    if (!CompanionConsole::validFrame(text, tlen)) {
+      strcpy(reply_buf, "Error: invalid command");
+    } else if (!handleCommand(text, 0, reply_buf, true)) {
       strcat(reply_buf, "Unknown command");   // reply_buf may have cmd prefix from 'text'
     }
     out_frame[0] = RESP_CODE_CLI_REPLY;
@@ -2111,6 +2114,7 @@ void MyMesh::enterCLIRescue() {
 #endif
   _cli_rescue = true;
   cli_command[0] = 0;
+  cli_invalid = false;
   Serial.println("========= CLI Rescue =========");
 }
 
@@ -2474,36 +2478,20 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 }
 
 void MyMesh::checkCLIRescueCmd() {
-  int len = strlen(cli_command);
-  // `cli_command` must stay NUL-terminated within its bounds. If it ever isn't,
-  // strlen() above can return >= sizeof(cli_command) and the loop below would
-  // then index past the buffer, so clamp defensively.
-  if (len >= (int)sizeof(cli_command)) {
-    cli_command[0] = 0;
-    len = 0;
-  }
-  while (Serial.available() && len < sizeof(cli_command)-1) {
-    char c = Serial.read();
-    if (c != '\n') {
-      cli_command[len++] = c;
-      cli_command[len] = 0;
-    }
-    Serial.print(c);  // echo
-  }
-  if (len == sizeof(cli_command)-1) {  // buffer full: treat as a completed line
-    cli_command[sizeof(cli_command)-2] = '\r';  // place end-of-line marker inside the buffer
-    cli_command[sizeof(cli_command)-1] = 0;     // keep the buffer NUL-terminated
-  }
-
-  if (len > 0 && cli_command[len - 1] == '\r') {  // received complete line
-    cli_command[len - 1] = 0;  // replace newline with C string null terminator
-
+#ifdef ENABLE_COMPANION_WS
+  constexpr bool echo = false;
+#else
+  constexpr bool echo = true;
+#endif
+  auto line = CompanionConsole::read(Serial, cli_command, cli_invalid, echo);
+  if (line == CompanionConsole::Line::Invalid) Serial.println("  Error: invalid or too long command");
+  if (line == CompanionConsole::Line::Ready) {
     reply_buf[0] = 0;
     if (handleCommand(cli_command, 0, reply_buf, true)) {
       // command was handled, print reply output
       Serial.print("  "); Serial.print(reply_buf); Serial.println();
     } else if (strcmp(cli_command, "rebuild") == 0) {
-      bool success = _store->formatFileSystem();
+      bool success = _store->clearForRebuild();
       if (success) {
         _store->saveMainIdentity(self_id);
         savePrefs();

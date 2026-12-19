@@ -13,24 +13,7 @@ public:
 
   explicit CompanionWebAuth(Random random) : _random(random) {}
 
-  static bool allowedOrigin(const char* origin, const char* host, unsigned port,
-                            const char* extra = nullptr, bool allowAny = false) {
-    if (allowAny) return true;
-    if (!origin || !*origin) return false;
-    if (extra && strcmp(origin, extra) == 0) return true;
-    if (!host || !*host || strncmp(origin, "http://", 7) != 0) return false;
-    // Strip the WebSocket port without splitting a bracketed IPv6 address.
-    const char* end = *host == '[' ? strchr(host, ']') : host + strcspn(host, ":");
-    if (!end || end == host) return false;
-    if (*host == '[') ++end;
-    if (*end && (*end != ':' || !end[1] || end[1 + strspn(end + 1, "0123456789")])) return false;
-    size_t len = end - host;
-    if (strcspn(host, "/?#@ \\\t") < len || strncmp(origin + 7, host, len) != 0) return false;
-    const char* suffix = origin + 7 + len;
-    char expected[12];
-    snprintf(expected, sizeof(expected), ":%u", port);
-    return !*suffix || strcmp(suffix, expected) == 0;
-  }
+  enum class Result { Ok, Denied, Locked, Full };
 
   static bool cookie(const char* header, Token& value) {
     while (header && *header) {
@@ -59,8 +42,8 @@ public:
   }
 
   // Stored passwords are zero-padded to MaxPassword + 1 bytes.
-  bool login(uint32_t now, const char* stored, const char* supplied, size_t length,
-             Token& id, unsigned& retry) {
+  Result login(uint32_t now, const char* stored, const char* supplied, size_t length,
+               Token& id, unsigned& retry) {
     expire(now);
     if (!_lockMs) {
       char candidate[MaxPassword + 1] = {};
@@ -71,48 +54,69 @@ public:
       for (size_t i = 0; i < sizeof(candidate); ++i) diff |= stored[i] ^ candidate[i];
       if (!diff) {
         _failures = 0;
-        Session& session = oldest(_sessions, now);
-        revoke(session);
-        issue(session, now, id);
         retry = 0;
-        return true;
+        for (auto& session : _sessions) {
+          if (session.id[0]) continue;
+          issue(session, now, id);
+          return Result::Ok;
+        }
+        return Result::Full;
       }
-      if (_failures < 9) ++_failures;
+      if (_failures < 11) ++_failures;
       if (_failures >= 5) {
         _lockedAt = now;
-        _lockMs = _failures == 9 ? 300000UL : 30000UL << (_failures - 5);
+        _lockMs = _failures == 11 ? 300000UL : 5000UL << (_failures - 5);
       }
     }
     retry = _lockMs ? (_lockMs - (now - _lockedAt) + 999) / 1000 : 0;
-    return false;
+    return retry ? Result::Locked : Result::Denied;
   }
 
-  bool session(uint32_t now, const char* id, Token* ticket = nullptr) {
+  Result session(uint32_t now, const char* id, Token* ticket = nullptr) {
     expire(now);
     for (auto& session : _sessions) {
       if (session.id[0] && strcmp(id, session.id) == 0) {
         session.time = now;
-        if (ticket) {
-          Ticket& entry = oldest(_tickets, now);
+        if (!ticket) return Result::Ok;
+        for (auto& entry : _tickets) {
+          if (entry.id[0]) continue;
           entry.owner = &session;
           issue(entry, now, *ticket);
+          return Result::Ok;
         }
-        return true;
+        return Result::Full;
       }
     }
-    return false;
+    return Result::Denied;
   }
 
-  bool consume(uint32_t now, const char* id) {
+  bool consume(uint32_t now, const char* id, Token& owner) {
     expire(now);
     for (auto& ticket : _tickets) {
       if (ticket.id[0] && strcmp(id, ticket.id) == 0) {
         ticket.id[0] = 0;
         ticket.owner->time = now;
+        memcpy(owner, ticket.owner->id, sizeof(owner));
         return true;
       }
     }
     return false;
+  }
+
+  void bindSocket(const Token& owner, uint32_t generation) {
+    // A busy upgrade leaves the original connection generation unchanged.
+    if (_bound && generation == _generation) return;
+    _bound = true;
+    _generation = generation;
+    memcpy(_owner, owner, sizeof(_owner));
+  }
+
+  bool socketRevoked(uint32_t generation) const {
+    if (!_bound || generation != _generation) return false;
+    for (const auto& session : _sessions) {
+      if (session.id[0] && !strcmp(_owner, session.id)) return false;
+    }
+    return true;
   }
 
   void logout(const char* id) {
@@ -137,6 +141,9 @@ private:
   Session _sessions[4] = {};
   Ticket _tickets[4] = {};
   Random _random;
+  Token _owner = {};
+  uint32_t _generation = 0;
+  bool _bound = false;
   unsigned _failures = 0;
   uint32_t _lockedAt = 0, _lockMs = 0;
 
@@ -145,16 +152,6 @@ private:
     for (auto& ticket : _tickets) {
       if (ticket.owner == &session) ticket.id[0] = 0;
     }
-  }
-
-  template<class Entry, size_t N>
-  static Entry& oldest(Entry (&entries)[N], uint32_t now) {
-    Entry* result = entries;
-    for (auto& entry : entries) {
-      if (!entry.id[0]) return entry;
-      if (now - entry.time > now - result->time) result = &entry;
-    }
-    return *result;
   }
 
   void issue(Session& entry, uint32_t now, Token& id) {

@@ -66,6 +66,7 @@ void DataStore::begin() {
 #if defined(ESP32)
   #include <SPIFFS.h>
   #include <nvs_flash.h>
+  #include "CompanionWebPassword.h"
 #elif defined(RP2040_PLATFORM)
   #include <LittleFS.h>
 #elif defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -161,6 +162,15 @@ bool DataStore::removeFile(const char* filename) {
 
 bool DataStore::removeFile(FILESYSTEM* fs, const char* filename) {
   return fs->remove(filename);
+}
+
+bool DataStore::clearForRebuild() {
+#ifdef ESP32
+  // Leave credentials on flash throughout the rebuild, even across a power loss.
+  return CompanionWebPassword::clearOtherFiles(*_fs) && nvs_flash_erase() == ESP_OK;
+#else
+  return formatFileSystem();
+#endif
 }
 
 bool DataStore::formatFileSystem() {

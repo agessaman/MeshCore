@@ -279,8 +279,9 @@ private:
 #if defined(WITH_MQTT_BRIDGE) || defined(ENABLE_COMPANION_WS)
   char cli_command[161];
 #else
-  char cli_command[80];
+  char cli_command[84];
 #endif
+  bool cli_invalid = false;
   char reply_buf[166];
   uint8_t app_target_ver;
   uint8_t *sign_data;
