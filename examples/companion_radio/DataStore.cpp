@@ -1,6 +1,12 @@
 #include <Arduino.h>
 #include "DataStore.h"
 
+#if defined(ESP32)
+  #include <SPIFFS.h>
+  #include "ESP32AdvertCache.h"
+  static ESP32AdvertCache advertCache("/spiffs/bl");
+#endif
+
 #if defined(EXTRAFS) || defined(QSPIFLASH)
   #define MAX_BLOBRECS 100
 #else
@@ -57,6 +63,10 @@ void DataStore::begin() {
   #if defined(EXTRAFS) || defined(QSPIFLASH)
   migrateToSecondaryFS();
   #endif
+#elif defined(ESP32)
+  if (!advertCache.begin(SPIFFS.totalBytes())) {
+    MESH_DEBUG_PRINTLN("Unable to prune advert cache");
+  }
 #else
   // init 'blob store' support
   _fs->mkdir("/bl");
@@ -64,7 +74,6 @@ void DataStore::begin() {
 }
 
 #if defined(ESP32)
-  #include <SPIFFS.h>
   #include <nvs_flash.h>
   #include "CompanionWebPassword.h"
 #elif defined(RP2040_PLATFORM)
@@ -592,6 +601,10 @@ bool DataStore::putBlobByKey(const uint8_t key[], int key_len, const uint8_t src
   char path[64];
   makeBlobPath(key, key_len, path, sizeof(path));
 
+#if defined(ESP32)
+  // makeBlobPath uses an eight-byte public key prefix under /bl/.
+  if (!advertCache.reserve(path + 4)) return false;
+#endif
   File f = openWrite(_fs, path);
   if (f) {
     int n = f.write(src_buf, len);
