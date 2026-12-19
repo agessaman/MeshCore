@@ -1,17 +1,46 @@
 "use strict";
 
-async function setupSettings({link, device, self, firmware, $, element, clearHistory, confirmAction, isCurrent}) {
+// Local stats arrive in three optional frames. Remote status combines them.
+function statusRows({remote, core = remote, radio = remote, packets = remote}) {
+  const device = [], traffic = [];
+  const flags = core && ["Error flags", "0x" + core.errors.toString(16)];
+  if (remote) device.push(["Battery", (remote.mv/1000).toFixed(3) + " V"]);
+  if (core) {
+    device.push(["Uptime", Math.floor(core.uptime/3600) + " h " + Math.floor(core.uptime/60)%60 + " min"],
+      ["TX queue", core.queue]);
+    if (!remote) device.push(flags);
+  }
+  if (radio) {
+    device.push(["Noise floor", radio.noise + " dBm"], ["Last RSSI", radio.rssi + " dBm"],
+      ["Last SNR", radio.snr + " dB"], ["TX airtime", radio.txAir + " s"]);
+    if (radio.rxAir !== undefined) device.push(["RX airtime", radio.rxAir + " s"]);
+  }
+  if (packets) traffic.push(["Received", packets.received], ["Sent", packets.sent],
+    ["Flood RX / TX", packets.rxFlood + " / " + packets.txFlood],
+    ["Direct RX / TX", packets.rxDirect + " / " + packets.txDirect]);
+  if (remote) {
+    traffic.push(flags);
+    if (remote.directDups !== undefined) traffic.push(["Duplicates (flood / direct)",remote.floodDups + " / " + remote.directDups]);
+    if (remote.rxErrors !== undefined) traffic.push(["Receive errors",remote.rxErrors]);
+    if (remote.posted !== undefined) traffic.push(["Posts / pushes",remote.posted + " / " + remote.pushes]);
+    return [["Device and radio",device],["Packets",traffic]];
+  }
+  if (packets) traffic.push(["Receive errors", packets.errors]);
+  return device.concat(traffic);
+}
+
+async function setupSettings({link, device, self, firmware, $, element, readings, now, clearHistory, confirmAction, isCurrent}) {
   const {cmd} = Companion;
-  const request = (...args) => link.request(...args);
+  const request = link.request.bind(link);
   const version = device.version;
-  const now = () => Math.floor(Date.now() / 1000);
   const number = id => $(id).valueAsNumber;
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
     panel.hidden = false;
-    panel.querySelector("output").textContent = "";
-    panel.oninput = () => panel.querySelector("output").textContent = "";
+    const output = panel.querySelector("output");
+    output.textContent = "";
+    panel.oninput = () => output.textContent = "";
   }
 
   // Command errors hide optional controls. Transport errors still invalidate the link.
@@ -60,13 +89,6 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
     };
   }
 
-  function readings(id, rows) {
-    $(id).replaceChildren();
-    for (const [label, value] of rows) {
-      if (value !== undefined && value !== "") $(id).append(element("dt", label), element("dd", value));
-    }
-  }
-
   async function refresh() {
     const battery = await read(cmd.battery(), 12);
     const clock = await read(cmd.clock(), 9);
@@ -77,22 +99,16 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
     $("voltage").hidden = !mv;
     $("voltage").lastElementChild.textContent = mv ? (mv/1000).toFixed(2) + " V" : "";
     $("sync").hidden = !clock;
-    readings("details", [
+    const voltage = ["Battery", mv ? mv + " mV" : "Unavailable"];
+    readings($("details"), [
       ["Model", device.model], ["Firmware", device.firmware || firmware], ["Build", device.build],
       ["Protocol", version], ["Contact capacity", device.maxContacts], ["Channel slots", device.maxChannels],
-      ["Battery", mv ? mv + " mV" : "Unavailable"],
+      voltage,
       ["Storage", battery?.total ? battery.used + " of " + battery.total + " KB" : undefined],
       ["Device time", clock ? new Date(clock.time*1000).toLocaleString() : undefined]
-    ]);
-    const rows = [];
-    if (core) rows.push(["Uptime", Math.floor(core.uptime/3600) + " h " + Math.floor(core.uptime/60)%60 + " min"],
-      ["TX queue", core.queue], ["Error flags", "0x" + core.errors.toString(16)]);
-    if (radio) rows.push(["Noise floor", radio.noise + " dBm"], ["Last RSSI", radio.rssi + " dBm"],
-      ["Last SNR", radio.snr + " dB"], ["TX airtime", radio.txAir + " s"], ["RX airtime", radio.rxAir + " s"]);
-    if (packets) rows.push(["Received", packets.received], ["Sent", packets.sent],
-      ["Flood RX / TX", packets.rxFlood + " / " + packets.txFlood],
-      ["Direct RX / TX", packets.rxDirect + " / " + packets.txDirect], ["Receive errors", packets.errors]);
-    readings("stats", rows.length ? rows : [["Battery", mv ? mv + " mV" : "Unavailable"]]);
+    ].filter(([,value]) => value !== undefined && value !== ""));
+    const rows = statusRows({core, radio, packets});
+    readings($("stats"), rows.length ? rows : [voltage]);
     if (!battery && !core && !radio && !packets) return "Stats unavailable.";
     return "Stats updated.";
   }
@@ -110,7 +126,7 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
   $("readSensors").hidden = version < 14;
   bind("readSensors", async () => {
     const data = await request(cmd.telemetry(), 0x8b);
-    readings("sensors", data.readings);
+    readings($("sensors"), data.readings);
     return data.readings.length ? "Sensors updated." : "No sensor readings.";
   });
   bind("refresh", refresh);
@@ -151,13 +167,10 @@ async function setupSettings({link, device, self, firmware, $, element, clearHis
 
   // Prefix fields in CMD_SET_OTHER_PARAMS must come from saved values, not edits in another panel.
   async function saveOther(changes) {
-    const next = {...self, ...changes};
-    if (Object.keys(changes).every(key => self[key] === next[key])) return;
-    const fields = [next.manual];
-    if ("policy" in changes || "telemetry" in changes || "multi" in changes) fields.push(next.telemetry);
-    if ("policy" in changes || "multi" in changes) fields.push(next.policy);
-    if ("multi" in changes) fields.push(next.multi);
-    await request(cmd.other(...fields));
+    if (Object.keys(changes).every(key => self[key] === changes[key])) return;
+    const fields = ["manual","telemetry","policy","multi"];
+    while (fields.length > 1 && !(fields.at(-1) in changes)) fields.pop();
+    await request(cmd.other(...fields.map(key => changes[key] ?? self[key])));
     Object.assign(self, changes);
   }
   $("policy").parentElement.hidden = version < 7;

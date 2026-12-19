@@ -17,6 +17,17 @@
     return el;
   }
 
+  function container(style, ...children) {
+    const box = element("div","",style);
+    box.append(...children);
+    return box;
+  }
+
+  function readings(list, rows) {
+    list.replaceChildren();
+    for (const [label, value] of rows) list.append(element("dt", label), element("dd", value));
+  }
+
   const paths = {
     dish:"M4 5a10 10 0 0 0 14 14L4 5Zm6 12-3 5h10M11 12l4-4m-1 0a1 1 0 1 1 2 0 1 1 0 1 1-2 0m1-5a5 5 0 0 1 5 5m-5-8a8 8 0 0 1 8 8",
     chats:"M4 4h13v11H9l-5 4V4Zm16 4h1v13l-5-3h-4",
@@ -92,6 +103,10 @@
     if (dirtyDialogs.has(event.target)) event.preventDefault();
   }, true);
   document.addEventListener("close", event => dirtyDialogs.delete(event.target), true);
+
+  for (const button of document.querySelectorAll("dialog .close")) {
+    button.onclick = () => button.closest("dialog").close();
+  }
 
   function confirmAction(message, label) {
     const dialog = $("confirmTemplate").content.firstElementChild.cloneNode(true);
@@ -439,8 +454,9 @@
           this.rx.track(message,message.receptions[0].at);
         }
       }
-      this.admin = setupAdmin({link:this, $, element, contacts, resolveHash, stamp, confirmAction});
-      await setupSettings({link:this, device, self, firmware, $, element, clearHistory, confirmAction, isCurrent:() => link === this});
+      const ui = {link:this, $, element, readings, now, confirmAction};
+      this.admin = setupAdmin({...ui, contacts, resolveHash, stamp});
+      await setupSettings({...ui, device, self, firmware, clearHistory, isCurrent:() => link === this});
       if (link !== this) return;
       $("discover").hidden = device.version < 8;
       renderLists();
@@ -606,7 +622,7 @@
   function targets() {
     const entries = new Map();
     for (const slot of slots.filter(channelUsed)) entries.set(slot.index, slot.name || "Channel " + slot.index);
-    for (const contact of [...contacts.values()].sort(byFavorite)) entries.set(prefix(contact), contact.name || prefix(contact));
+    for (const contact of [...contacts.values()].sort(byFavorite)) entries.set(prefix(contact), contactNameOf(contact));
     return entries;
   }
 
@@ -620,13 +636,15 @@
   }
 
   const types = ["Unknown", "Companion", "Repeater", "Room Server", "Sensor"];
+  const contactNameOf = contact => contact.name || prefix(contact);
+  const countLabel = (count, noun) => count + " " + noun + (count === 1 ? "" : "s");
   const favorite = contact => !!(contact.flags & 1);
   const byFavorite = (a,b) => Number(favorite(b)) - Number(favorite(a));
   const timeFormat = new Intl.DateTimeFormat([], {hour:"numeric", minute:"2-digit"});
   const dateFormat = new Intl.DateTimeFormat([], {month:"short", day:"numeric", year:"numeric"});
   const timeOnly = time => timeFormat.format(time*1000);
   const day = time => dateFormat.format(time*1000);
-  const hops = path => (path & 63) + ((path & 63) === 1 ? " hop" : " hops");
+  const hops = path => countLabel(path & 63, "hop");
   const route = contact => !storedPath(contact) ? "Unknown" : contact.path & 63 ? hops(contact.path) : "Direct";
   function badge(type) {
     const channel = type === "channel";
@@ -648,6 +666,7 @@
       if (!entries.has(id) && thread.messages.length) entries.set(id, thread.label || "Unknown " + id);
     }
     $("unread").textContent = total || "";
+    $("clearFilter").hidden = !$("filter").value;
     const filter = $("filter").value.trim().toLowerCase();
     const today = day(now());
     const list = $("threads");
@@ -752,7 +771,7 @@
 
   function hashNames(hash) {
     const matches = [self,...contacts.values(),...discovered.values()].filter(c => c.key.startsWith(hash));
-    const names = matches.map(c => c.name || prefix(c));
+    const names = matches.map(contactNameOf);
     return names.length > 1 ? "Ambiguous · " + names.join(" / ") : names[0];
   }
 
@@ -779,7 +798,7 @@
   }
 
   function heardRoute({path,hop,direct}, mine) {
-    const route = element("div","","heardRoute"), hashes = path ? path.split(".") : [];
+    const route = container("heardRoute"), hashes = path ? path.split(".") : [];
     if (direct && mine) {
       route.append("Via " + (hop ? resolveHash(hop) : "unknown node"));
       if (hashes.length) route.append(" → ");
@@ -792,7 +811,7 @@
     return route;
   }
 
-  function renderReceptions(message, box = element("div","","received")) {
+  function renderReceptions(message, box = container("received")) {
     const rows = message.receptions, group = typeof message.id === "number";
     if (!rows?.length) {
       if (message.rx) {
@@ -816,19 +835,18 @@
         box.append(id);
       }
       if (!group) {
-        box.append(element("small",message.mine
-          ? "Inferred from address prefixes, packet length, route and timing. Only an acknowledgment confirms delivery."
-          : "Inferred from address prefixes, packet length, route and timing. The radio omits the packet hash from the direct message."));
+        box.append(element("small","Inferred from address prefixes, packet length, route and timing. " +
+          (message.mine ? "Only an acknowledgment confirms delivery." : "The radio omits the packet hash from the direct message.")));
       }
       list = element("ol","","receptions");
       box.append(list);
       if (group && message.mine) box.append(element("small","A repeat shows forwarding. It doesn’t confirm delivery."));
     }
     // Keep the live heading, other routes and any fetched advert in place.
-    box.querySelector("h3").textContent = "Heard via " + rows.length + (rows.length === 1 ? " path" : " paths");
+    box.querySelector("h3").textContent = "Heard via " + countLabel(rows.length, "path");
     for (let i = list.childElementCount; i < rows.length; i++) {
       const {direct,snr,rssi,at} = rows[i];
-      const item = element("li",""), title = element("div","","bar");
+      const item = element("li",""), title = container("bar");
       title.append(element("strong",direct ? "Direct" : "Flood","grow"),
         element("small",i ? "+" + ((at-rows[0].at)/1000).toFixed(2) + " s" : "First heard"));
       item.append(title,heardRoute(rows[i],message.mine),element("small","SNR " + snr + " dB · RSSI " + rssi + " dBm"));
@@ -883,7 +901,6 @@
     dialog.showModal();
     dialog.scrollTop = 0;
   }
-  $("closePath").onclick = () => $("pathView").close();
 
   let pathMessage;
   function refreshPath(message) {
@@ -901,7 +918,7 @@
     meta.replaceChildren(timeOnly(message.time) + " · " + status);
     let retry = status === "Failed" || status === "Send uncertain";
     if (repeats?.length) {
-      const label = "heard " + repeats.length + (repeats.length === 1 ? " repeat" : " repeats");
+      const label = "heard " + countLabel(repeats.length, "repeat");
       const button = element("button",label + (typeof id === "string" ? " (inferred)" : ""),"inline path");
       button.setAttribute("aria-haspopup","dialog");
       button.title = "View repeat details";
@@ -974,7 +991,7 @@
         if (roomChat) $("body").focus();
       }));
       if (target) actions.append(control("chatInfo", group ? "Channel info" : "Contact info", target,
-        () => group ? viewChannel(active) : viewContact(contact.key)));
+        () => group ? viewRecord("channels",active) : viewRecord("contacts",contact.key)));
       if (focus >= 0) actions.children[focus]?.focus({preventScroll:true});
       if (admin) return renderThreads();
       const thread = archive.chat(active);
@@ -1009,17 +1026,27 @@
       }
       if (!thread.messages.length) log.append(element("p", "No messages yet."));
     } else {
-      const empty = element("div", "", "empty");
-      empty.append(icon("chats"), element("h2", "Choose a chat"), element("p", "Select a channel or contact to read and send messages."));
-      log.append(empty);
+      log.append(container("empty", icon("chats"), element("h2", "Choose a chat"), element("p", "Select a channel or contact to read and send messages.")));
     }
     log.scrollTop = !scroll || nearEnd ? log.scrollHeight : previous;
     renderThreads();
   }
 
-  $("filter").oninput = () => { $("clearFilter").hidden = !$("filter").value; renderThreads(); };
-  $("clearFilter").onclick = () => { $("filter").value = ""; $("filter").oninput(); $("filter").focus(); };
-  $("filter").onkeydown = event => { if (event.key === "Escape" && $("filter").value) { event.preventDefault(); $("clearFilter").onclick(); } };
+  function bindSearch(input, clear, update) {
+    input.oninput = update;
+    clear.onclick = () => {
+      input.value = "";
+      update();
+      input.focus();
+    };
+    input.onkeydown = event => {
+      if (event.key === "Escape" && input.value) {
+        event.preventDefault();
+        clear.onclick();
+      }
+    };
+  }
+  bindSearch($("filter"), $("clearFilter"), renderThreads);
   $("back").onclick = () => chatOrigin ? returnToDirectory(chatOrigin) : openChat(undefined);
   $("body").oninput = () => archive.chat(active).draft = $("body").value;
   document.onvisibilitychange = () => {
@@ -1118,19 +1145,20 @@
   const permissionDrafts = new Map();
   const advertRoutes = new Map();
   const contactSearch = $("contactSearch");
-  const contactNameOf = contact => contact.name || prefix(contact);
-  let selectedContact, selectedChannel, chatOrigin;
+  let selection = {}, chatOrigin;
   let contactOrder = [];
 
   function resetDirectories() {
-    selectedContact = selectedChannel = chatOrigin = undefined;
-    for (const page of ["contacts","channels"]) $(page).firstElementChild.savedTop = 0;
+    selection = {};
+    chatOrigin = undefined;
+    for (const page of ["contacts","channels"]) {
+      $(page).firstElementChild.savedTop = 0;
+      $(page).classList.remove("showing");
+    }
     permissionDrafts.clear();
     advertRoutes.clear();
     contactOrder = [];
     contactSearch.value = $("type").value = "";
-    $("contacts").classList.remove("showing");
-    $("channels").classList.remove("showing");
     $("found").replaceChildren();
     scanStatus.textContent = "";
     $("rescan").hidden = true;
@@ -1160,20 +1188,25 @@
   function directoryChat(page, id, origin, manage = false) {
     rememberListing(page);
     const details = $(page).classList.contains("showing");
-    const selected = page === "contacts" ? selectedContact : selectedChannel;
-    openChat(id, {page, origin, details, selected}, manage);
+    openChat(id, {page, origin, details, selected:selection[page]}, manage);
   }
 
   function returnToDirectory({page, origin, details, selected}) {
-    if (details) {
-      if (page === "contacts") selectedContact = selected;
-      else selectedChannel = selected;
-    }
+    if (details) selection[page] = selected;
     $(page).classList.toggle("showing", details);
     show(page);
     const listing = $(page).firstElementChild;
     if (!details && listing.savedTop != null) listing.scrollTop = listing.savedTop;
     focusControl(origin, page === "contacts" ? "contactSearch" : "newChannel");
+  }
+
+  function viewRecord(page, id) {
+    rememberListing(page);
+    selection[page] = id;
+    $(page).classList.add("showing");
+    show(page);
+    $(page).querySelector(".record").scrollTop = 0;
+    focusControl(page + "Title", page === "contacts" ? "contactSearch" : "newChannel");
   }
 
   function recordHeader(page, name, subtitle, mark, origin) {
@@ -1185,19 +1218,13 @@
     const title = element("h2", name);
     title.tabIndex = -1;
     title.id = page + "Title";
-    const bar = element("div", "", "bar");
-    const summary = element("div", "", "grow");
-    summary.append(title, element("small",subtitle));
-    bar.append(mark, summary);
-    const header = element("div", "", "recordHeader");
-    header.append(back,bar);
-    return header;
+    const summary = container("grow", title, element("small",subtitle));
+    return container("recordHeader", back, container("bar", mark, summary));
   }
 
   function emptyRecord(label, hint) {
-    const empty = element("div", "", "empty");
-    empty.append(icon(label === "contact" ? "people" : "hash"), element("h2", "Choose a " + label), element("p", hint));
-    return empty;
+    return container("empty", icon(label === "contact" ? "people" : "hash"),
+      element("h2", "Choose a " + label), element("p", hint));
   }
 
   function entry(id, name, mark, title, subtitle, open, selected) {
@@ -1243,7 +1270,7 @@
   }
 
   function routeNames(path) {
-    return path.length ? path.map(hash => hashNames(hash) ? resolveHash(hash) : "Unknown · " + hash).join(" → ") : "Direct";
+    return path.length ? path.map(hash => (hashNames(hash) || "Unknown") + " · " + hash).join(" → ") : "Direct";
   }
 
   function outPath(contact) {
@@ -1254,9 +1281,22 @@
   const contactEditor = $("contactEditor"), contactKey = $("contactKey"), contactName = $("contactName");
   const contactType = $("contactType"), fetchName = $("fetchName"), saveContact = $("saveContact");
   const ownerInfo = $("ownerInfo"), contactError = $("contactError");
-  for (let i = 1; i < types.length; i++) contactType.add(new Option(types[i],i));
+  function checkbox(id, title) {
+    const label = element("label",title,"check");
+    const input = element("input","");
+    input.type = "checkbox";
+    input.id = id;
+    label.prepend(input);
+    return label;
+  }
+
+  const exceptions = document.querySelector("#exceptions .pair");
+  for (let i = 1; i < types.length; i++) {
+    contactType.add(new Option(types[i],i));
+    $("type").add(new Option(types[i],i));
+    exceptions.append(checkbox("auto" + i, types[i]));
+  }
   $("newContact").onclick = () => editContact();
-  $("cancelContact").onclick = () => contactEditor.close();
   $("contactForm").oninput = () => contactError.textContent = "";
 
   function editContact(original, nearbyFrame, onSaved) {
@@ -1363,7 +1403,7 @@
         contactEditor.close();
         notice(contactNameOf(saved) + (original ? " saved." : " added to contacts."));
         if (onSaved) return onSaved(saved);
-        viewContact(id);
+        viewRecord("contacts",id);
       } catch (error) {
         if (!activeEditor()) return;
         $("contactFields").disabled = saveContact.disabled = $("cancelContact").disabled = false;
@@ -1391,17 +1431,15 @@
   function permissions(contact, box) {
     const {key, flags} = contact;
     const name = contactNameOf(contact);
-    const choices = element("div","","permissions");
+    const choices = container("permissions");
     let bits = permissionDrafts.get(key) ?? (flags & 14);
     const description = element("small","");
     description.setAttribute("role","status");
     const names = ["Base","Location","Environment"];
     names.forEach((title,i) => {
       const mode = (self.telemetry >> (2*i)) & 3;
-      const label = element("label",title,"check");
-      const input = element("input","");
-      input.type = "checkbox";
-      input.id = "permit-" + i;
+      const label = checkbox("permit-" + i, title);
+      const input = label.control;
       input.checked = !!(bits & (2 << i));
       input.onchange = () => {
         bits ^= 2 << i;
@@ -1409,7 +1447,6 @@
         else permissionDrafts.set(key,bits);
         update();
       };
-      label.prepend(input);
       label.append(element("small",["Device denies all","Per contact","Device allows all","Device denies all"][mode]));
       choices.append(label);
     });
@@ -1431,8 +1468,7 @@
       $("jump").value = "other";
       $("jump").onchange();
     },"link");
-    const actions = element("div","","actions");
-    actions.append(save,discard,settings);
+    const actions = container("actions",save,discard,settings);
     function effective(value) {
       const allowed = Companion.telemetryAccess(self.telemetry,value);
       return allowed[0] ? "Effective access · " + names.filter((_,i) => allowed[i]).join(", ") + "." :
@@ -1449,10 +1485,9 @@
 
   function contactDetails(contact, saved) {
     const {key} = contact, name = contactNameOf(contact), id = "contact-" + key;
-    const box = element("div","","recordContent");
     const header = recordHeader("contacts", name, types[contact.type] || types[0], badge(contact.type), id + "-open");
-    box.append(header);
-    const actions = element("div","","actions");
+    const box = container("recordContent", header);
+    const actions = container("actions");
     if (saved) {
       header.lastChild.append(starButton(contact,"record"));
       if (contact.type !== 2) actions.append(control("contactChat","Chat",name,() =>
@@ -1470,7 +1505,7 @@
 
     const result = element("small",advertRoutes.get(key) || "");
     result.setAttribute("role","status");
-    const routing = element("div","","actions");
+    const routing = container("actions");
     const reset = control("clearPath","Reset path",name,async () => {
       if (!await confirmAction("Clear the saved route to " + name + "? The radio will flood messages until it learns a new route.", "Reset path")) return;
       await request(cmd.reset(key));
@@ -1494,7 +1529,7 @@
     box.append(element("h3","Routing"),element("small",outPath(contact)),routing,result);
     if (device.version >= 5) permissions(contact,box);
 
-    const maintenance = element("div","","actions maintenance");
+    const maintenance = container("actions maintenance");
     maintenance.append(control("broadcastContact","Broadcast contact nearby",name,async () => {
       if (!await confirmAction("Broadcast " + name + "’s advert? Anyone in direct radio range can receive it, including any position in the advert.", "Broadcast")) return;
       await request(cmd.share(key));
@@ -1512,7 +1547,7 @@
       $("contacts").classList.remove("showing");
       renderLists();
       notice(name + " removed from contacts.");
-      focusControl("contact-" + selectedContact + "-open","contactSearch");
+      focusControl("contact-" + selection.contacts + "-open","contactSearch");
     },"link danger"));
     box.append(maintenance);
     return box;
@@ -1521,16 +1556,7 @@
   async function addHeard(contact) {
     const saved = await changeContact(contact.key, latest => latest ? null : cmd.add(contact));
     notice(contactNameOf(saved) + " added to contacts.");
-    viewContact(saved.key);
-  }
-
-  function viewContact(key) {
-    rememberListing("contacts");
-    selectedContact = key;
-    $("contacts").classList.add("showing");
-    show("contacts");
-    $("contactInfo").scrollTop = 0;
-    focusControl("contactsTitle","contactSearch");
+    viewRecord("contacts",saved.key);
   }
 
   function renderContacts() {
@@ -1547,8 +1573,7 @@
     const saved = all.filter(matches), heard = [...discovered.values()].filter(matches);
     const count = saved.length + heard.length;
     const filtered = filter || query;
-    $("resultCount").textContent = filtered ? count + (count === 1 ? " result" : " results") :
-      saved.length + (saved.length === 1 ? " saved contact" : " saved contacts");
+    $("resultCount").textContent = filtered ? countLabel(count, "result") : countLabel(saved.length, "saved contact");
     $("heardHeading").hidden = !heard.length;
     $("heardHeading").textContent = "Newly heard · " + heard.length;
     $("noContacts").hidden = !!count;
@@ -1557,10 +1582,10 @@
       "No contacts yet. Add a public key" + (device.version >= 8 ? " or discover nearby devices." : " or wait for an advert.");
     $("showAll").hidden = !filtered;
 
-    let selected = contacts.get(selectedContact) || discovered.get(selectedContact);
+    let selected = contacts.get(selection.contacts) || discovered.get(selection.contacts);
     if (!selected || (!matches(selected) && !$("contacts").classList.contains("showing"))) {
       selected = saved[0] || heard[0];
-      selectedContact = selected?.key;
+      selection.contacts = selected?.key;
       if (!selected) $("contacts").classList.remove("showing");
       $("contactInfo").scrollTop = 0;
     }
@@ -1571,7 +1596,7 @@
         const ageText = age(contact.advert);
         const label = name + " · " + (types[contact.type] || types[0]) + " · " + prefix(contact);
         const row = entry(id,label,badge(contact.type),name,route(contact) + " · " + ageText,
-          {label:"Contact info",fn:() => viewContact(key)}, key === selectedContact);
+          {label:"Contact info",fn:() => viewRecord("contacts",key)}, key === selection.contacts);
         if (contact.advert) row.querySelector("small").title = "Last advert · " + stamp(contact.advert);
         const manage = contact.type === 2;
         if (contacts.has(key)) {
@@ -1582,7 +1607,7 @@
       }
     }
     const info = $("contactInfo");
-    info.replaceChildren(selected ? contactDetails(selected,contacts.has(selectedContact)) :
+    info.replaceChildren(selected ? contactDetails(selected,contacts.has(selection.contacts)) :
       emptyRecord("contact","Select a name to see routes and permissions."));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"contactSearch");
   }
@@ -1593,18 +1618,8 @@
     $("contacts").firstElementChild.savedTop = $("contacts").firstElementChild.scrollTop = 0;
     renderContacts();
   }
-  $("type").onchange = contactSearch.oninput = filterContacts;
-  $("clearContact").onclick = () => {
-    contactSearch.value = "";
-    filterContacts();
-    contactSearch.focus();
-  };
-  contactSearch.onkeydown = event => {
-    if (event.key === "Escape" && contactSearch.value) {
-      event.preventDefault();
-      $("clearContact").onclick();
-    }
-  };
+  $("type").onchange = filterContacts;
+  bindSearch(contactSearch, $("clearContact"), filterContacts);
   $("showAll").onclick = () => {
     $("type").value = "";
     $("clearContact").onclick();
@@ -1620,7 +1635,6 @@
     scan = null;
     for (const button of scanButtons) button.disabled = false;
   }
-  $("closeNearby").onclick = () => nearby.close();
   $("discover").onclick = () => {
     $("found").replaceChildren();
     for (const result of lastScan?.results.values() || []) nearbyRow(result);
@@ -1645,7 +1659,7 @@
       current.until = performance.now() + scanDuration;
       current.timer = setTimeout(() => {
         const count = current.results.size;
-        scanStatus.textContent = current.time + " · " + (count ? count + (count === 1 ? " node replied." : " nodes replied.") :
+        scanStatus.textContent = current.time + " · " + (count ? countLabel(count, "node") + " replied." :
           "No replies. Try again closer to the node.");
         $("rescan").hidden = false;
         endScan();
@@ -1672,15 +1686,14 @@
   function nearbyRow(result) {
     const {frame,time} = result;
     const {key,type} = frame;
-    const row = element("div","","nearbyRow"), info = element("div","","grow");
+    const row = container("nearbyRow"), info = container("grow");
     const name = element("strong",key.slice(0,16),"mono"), action = element("button","Add contact");
     const identity = element("small",types[type] + " · " + time);
     const signal = element("small","","signal"), status = element("small","","added"), error = element("small","","error");
     status.setAttribute("role","status");
     error.setAttribute("role","alert");
     info.append(name,identity,signal,status,error);
-    const buttons = element("div","","buttons");
-    buttons.append(action);
+    const buttons = container("buttons",action);
     row.append(badge(type),info,buttons);
     $("signalHelp").hidden = false;
     $("found").append(row);
@@ -1695,7 +1708,7 @@
       action.setAttribute("aria-label","View contact · " + name.textContent);
       action.onclick = () => {
         nearby.close();
-        viewContact(contact.key);
+        viewRecord("contacts",contact.key);
       };
     }
     const matches = [...contacts.values()].filter(c => c.key.startsWith(key));
@@ -1768,15 +1781,6 @@
     return mark;
   }
 
-  function viewChannel(index) {
-    rememberListing("channels");
-    selectedChannel = index;
-    $("channels").classList.add("showing");
-    show("channels");
-    $("channelInfo").scrollTop = 0;
-    focusControl("channelsTitle","newChannel");
-  }
-
   function renderChannels() {
     const free = freeSlot(), used = slots.filter(channelUsed);
     const archived = [...archive.chats].filter(([,thread]) => thread.archived).reverse();
@@ -1786,37 +1790,37 @@
     $("newChannel").disabled = $("restorePublic").disabled = !free;
     $("restorePublic").hidden = used.some(slot => slot.secret === Companion.publicChannelKey);
     $("archivedHeading").hidden = !archived.length;
-    if (!used.some(s => s.index === selectedChannel) && !archived.some(([id]) => id === selectedChannel)) {
-      selectedChannel = used[0]?.index ?? archived[0]?.[0];
-      if (selectedChannel == null) $("channels").classList.remove("showing");
+    if (!used.some(s => s.index === selection.channels) && !archived.some(([id]) => id === selection.channels)) {
+      selection.channels = used[0]?.index ?? archived[0]?.[0];
+      if (selection.channels == null) $("channels").classList.remove("showing");
     }
     $("groups").replaceChildren();
     $("archived").replaceChildren();
     for (const slot of used) {
       const name = slotIdentity(slot), index = slot.index, id = "channel-" + index;
       const row = entry(id,name,channelBadge(slot),slotName(slot),slotLabel(slot),
-        {label:"Open chat",fn:() => directoryChat("channels",index,id + "-open")}, index === selectedChannel);
-      row.append(control(id + "-details","Details",name,() => viewChannel(index),"link"));
+        {label:"Open chat",fn:() => directoryChat("channels",index,id + "-open")}, index === selection.channels);
+      row.append(control(id + "-details","Details",name,() => viewRecord("channels",index),"link"));
       $("groups").append(row);
     }
     for (const [id,thread] of archived) {
       const count = thread.messages.length;
-      const description = count + (count === 1 ? " message" : " messages") + (thread.draft ? " · Draft" : "");
+      const description = countLabel(count, "message") + (thread.draft ? " · Draft" : "");
       const row = entry(id,thread.label,channelBadge(),thread.label,description,
-        {label:"View archive",fn:() => viewChannel(id)}, id === selectedChannel);
+        {label:"View archive",fn:() => viewRecord("channels",id)}, id === selection.channels);
       $("archived").append(row);
     }
     const info = $("channelInfo");
-    if (typeof selectedChannel === "number") info.replaceChildren(channelDetails(slots[selectedChannel]));
-    else if (selectedChannel) info.replaceChildren(archivedDetails(selectedChannel));
+    if (typeof selection.channels === "number") info.replaceChildren(channelDetails(slots[selection.channels]));
+    else if (selection.channels) info.replaceChildren(archivedDetails(selection.channels));
     else info.replaceChildren(emptyRecord("channel","Join by hashtag or use a shared key."));
     if (focused.id && !focused.isConnected) focusControl(focused.id,"newChannel");
   }
 
   function archivedDetails(id) {
     const thread = archive.chats.get(id);
-    const box = element("div","","recordContent");
-    box.append(recordHeader("channels",thread.label,"Archived · Read only",channelBadge(),id + "-open"));
+    const box = container("recordContent",
+      recordHeader("channels",thread.label,"Archived · Read only",channelBadge(),id + "-open"));
     if (thread.draft) box.append(element("h3","Unsent draft · This tab only"),element("p",thread.draft));
     box.append(element("h3","Messages"));
     const entries = element("ol","","transcript");
@@ -1831,26 +1835,23 @@
 
   function channelDetails(slot) {
     const access = Companion.channelAccess(slot), name = slotIdentity(slot);
-    const box = element("div","","recordContent");
-    const actions = element("div","","actions");
-    actions.append(control("channelChat","Open chat",name,() =>
-      directoryChat("channels",slot.index,"channelChat"),"primary"),
+    const header = recordHeader("channels",slotName(slot),slotLabel(slot),channelBadge(slot),"channel-" + slot.index + "-details");
+    const actions = container("actions",
+      control("channelChat","Open chat",name,() => directoryChat("channels",slot.index,"channelChat"),"primary"),
       control("editChannel","Edit channel",name,() => edit(slot)));
-    box.append(recordHeader("channels",slotName(slot),slotLabel(slot),channelBadge(slot),"channel-" + slot.index + "-details"),
-      actions, element("h3","Access"));
+    const box = container("recordContent", header, actions, element("h3","Access"));
     const description = access === "Public" ? "This is the default Public channel. Anyone can join." :
       access === "Hashtag" ? "Anyone who knows this exact hashtag can join. Changing the hashtag changes the key." :
       "This channel uses a shared key. The name alone won’t let someone join.";
     box.append(element("p",description));
     const collision = sameName(slot.name,slot.index);
     if (collision) box.append(element("p","Also named " + slot.name + " · " + slotLabel(collision) + ". Check the slot before sending.","warning"));
-    const share = element("div","","actions");
+    const share = container("actions");
     if (access === "Hashtag") share.append(control("copyHashtag","Copy hashtag",name,() => shareChannel(slot,true)));
     if (access !== "Public") share.append(control("shareKey","Share key",name,() => shareChannel(slot,false)));
     if (share.childElementCount) box.append(share);
-    const maintenance = element("div","","actions maintenance");
-    maintenance.append(control("removeGroup","Remove channel",name,() => removeChannel(slot),"link danger"));
-    box.append(maintenance);
+    box.append(container("actions maintenance",
+      control("removeGroup","Remove channel",name,() => removeChannel(slot),"link danger")));
     return box;
   }
 
@@ -1864,7 +1865,6 @@
     $("sharingTitle").textContent = (hashtag ? "Copy hashtag" : "Share key") + " · " + slotIdentity(slot);
     $("shareHelp").textContent = "Anyone with this key can read and send messages on this channel. Copy it only to share privately with someone you trust.";
     $("closeSharing").textContent = "Cancel";
-    $("closeSharing").onclick = () => dialog.close();
     const current = link;
     dialog.onclose = () => {
       field.value = "";
@@ -1925,7 +1925,7 @@
     $("channels").classList.remove("showing");
     renderLists();
     notice(slotName(slot) + " removed from slot " + slot.index + ".");
-    focusControl("channel-" + selectedChannel + "-details","newChannel");
+    focusControl("channel-" + selection.channels + "-details","newChannel");
   }
 
   // Detach the old identity before the slot can receive new messages.
@@ -1960,7 +1960,6 @@
 
   $("newChannel").onclick = () => edit();
   $("restorePublic").onclick = () => edit(null,true);
-  $("cancel").onclick = () => channelEditor.close();
 
   function edit(original, restore = false) {
     const shared = original && Companion.channelAccess(original) !== "Hashtag";
@@ -2051,7 +2050,7 @@
       if (duplicate) {
         committed = true;
         channelEditor.close();
-        return viewChannel(duplicate.index);
+        return viewRecord("channels",duplicate.index);
       }
       if (replacing && !changed) return;
       const slot = original && (!changed || replacing) ? original : freeSlot();
@@ -2063,7 +2062,7 @@
         committed = true;
         channelEditor.close();
         renderLists();
-        viewChannel(slot.index);
+        viewRecord("channels",slot.index);
         notice(name + (original && !changed ? " saved" : " joined") + " in slot " + slot.index + ".");
       } catch (error) {
         $("channelFields").disabled = false;
