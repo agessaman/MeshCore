@@ -20,9 +20,6 @@
 using Token = CompanionWebAuth::Token;
 using Lock = std::lock_guard<std::mutex>;
 static const char WS_PATH[] = "/companion";
-static const char AUTH_FILE[] = "/web_auth";
-static const char AUTH_BACKUP[] = "/web_auth.bak";
-static const char AUTH_TEMP[] = "/web_auth.tmp";
 static const char OK_JSON[] = "{\"ok\":true}";
 
 CompanionWebServer companion_web;
@@ -41,62 +38,27 @@ static bool generatePassword(char (&password)[13]) {
   return true;
 }
 
-bool CompanionWebServer::savePassword(const char* password, bool seen) {
-  // Write the seen byte and the password together before replacing the live file.
-  File file = SPIFFS.open(AUTH_TEMP, "w", true);
-  size_t len = strlen(password);
-  if (!file || file.write((uint8_t)seen) != 1 || file.write((const uint8_t*)password, len) != len) return false;
-  file.close();
-  file = SPIFFS.open(AUTH_TEMP, "r");
-  char verify[sizeof(_password)];
-  if (!file || file.size() != len + 1 || file.read() != seen ||
-      file.readBytes(verify, len) != len || memcmp(verify, password, len) != 0) return false;
-  file.close();
-  bool replacing = SPIFFS.exists(AUTH_FILE);
-  if (replacing && !SPIFFS.rename(AUTH_FILE, AUTH_BACKUP)) return false;
-  if (!SPIFFS.rename(AUTH_TEMP, AUTH_FILE)) {
-    if (replacing) SPIFFS.rename(AUTH_BACKUP, AUTH_FILE);
-    return false;
+bool CompanionWebServer::savePassword(const char* password, bool announce) {
+  bool saved = _password.save(password, announce);
+  _auth.reset();
+  if (_ws.isEnabled()) {
+    _ws.disable();
+    _ws.enable();
   }
-  if (replacing) SPIFFS.remove(AUTH_BACKUP);
-  if (password != _password) {
-    memset(_password, 0, sizeof(_password));
-    memcpy(_password, password, len);
-  }
-  _seen = seen;
-  return true;
-}
-
-bool CompanionWebServer::loadPassword() {
-  if (SPIFFS.exists(AUTH_BACKUP)) {
-    if (SPIFFS.exists(AUTH_FILE)) SPIFFS.remove(AUTH_BACKUP);
-    else if (!SPIFFS.rename(AUTH_BACKUP, AUTH_FILE)) return false;
-  }
-  if (!SPIFFS.exists(AUTH_FILE)) {
-    char password[13];
-    return generatePassword(password) && savePassword(password, false);
-  }
-  File file = SPIFFS.open(AUTH_FILE, "r");
-  if (!file || file.size() < 9 || file.size() > sizeof(_password)) return false;
-  size_t len = file.size() - 1;
-  int seen = file.read();
-  char password[sizeof(_password)] = {};
-  if (seen < 0 || seen > 1 || file.readBytes(password, len) != len || strlen(password) != len) return false;
-  memcpy(_password, password, sizeof(password));
-  _seen = seen;
-  return true;
+  return saved;
 }
 
 bool CompanionWebServer::handleCommand(const char* command, char* reply) {
   if (strcmp(command, "get web.password") == 0) {
     Lock lock(_mutex);
-    sprintf(reply, "> %s", _password[0] ? _password : "(unavailable)");
+    sprintf(reply, "> %s", _password.value()[0] ? _password.value() : "(unavailable)");
     return true;
   }
 
   char generated[13];
   const char* password;
-  if (strcmp(command, "web.password reset") == 0) {
+  bool reset = strcmp(command, "web.password reset") == 0;
+  if (reset) {
     if (!generatePassword(generated)) {
       strcpy(reply, "Error: password generation failed");
       return true;
@@ -114,15 +76,10 @@ bool CompanionWebServer::handleCommand(const char* command, char* reply) {
   }
   {
     Lock lock(_mutex);
-    if (!savePassword(password, false)) {
+    if (!savePassword(password, reset)) {
       strcpy(reply, "Error: cannot save web.password");
       return true;
     }
-    _auth.reset();
-  }
-  if (_ws.isEnabled()) {
-    _ws.disable();
-    _ws.enable();
   }
   strcpy(reply, "> web.password updated");
   return true;
@@ -143,10 +100,11 @@ void CompanionWebServer::login(AsyncWebServerRequest* request) {
   bool ok;
   {
     Lock lock(_mutex);
-    ok = _auth.login(millis(), _password, param ? param->value().c_str() : "",
+    ok = _auth.login(millis(), _password.value(), param ? param->value().c_str() : "",
                      param ? param->value().length() : 0, id, retry);
-    if (ok && !_seen && !savePassword(_password, true)) {
-      Serial.println("Cannot save web login status");
+    if (ok && _password.announce() && !_password.save(_password.value(), false)) {
+      _auth.reset();
+      ok = false;
     }
   }
   if (ok) {
@@ -222,8 +180,12 @@ static void serveUi(AsyncWebServerRequest* request) {
 }
 
 void CompanionWebServer::begin(const char* version) {
-  if (!loadPassword()) Serial.println("Web password unavailable. Use web.password reset.");
-  else if (!_seen) Serial.printf("Web password: %s\n", _password);
+  if (_password.load() == CompanionWebPassword::Load::Missing) {
+    char generated[13];
+    if (generatePassword(generated)) _password.save(generated, true);
+  }
+  if (!_password.value()[0]) Serial.println("Web password unavailable. Use web.password reset.");
+  else if (_password.announce()) Serial.printf("Web password: %s\n", _password.value());
 
   _version = version;
   _http.on("/", HTTP_GET, serveUi);
