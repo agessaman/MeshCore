@@ -203,6 +203,7 @@
       renderLists();
       this.ready = true;
       delay = 1;
+      notice();
       $("status").textContent = "Connected";
       document.querySelector("nav").hidden = false;
       show("chats");
