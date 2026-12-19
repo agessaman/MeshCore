@@ -246,7 +246,7 @@ private:
   }
 
   void checkCLIRescueCmd();
-  bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply);
+  bool handleCommand(const char* text, uint32_t sender_timestamp, char* reply, bool local = false);
   void checkSerialInterface();
   bool isValidClientRepeatFreq(uint32_t f) const;
   bool isClientRepeatActive() const;
@@ -272,8 +272,8 @@ private:
   uint32_t _active_freq_khz = 0;  // frequency last applied to the radio
   bool _cli_rescue;
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
-#ifdef WITH_MQTT_BRIDGE
-  char cli_command[161];   // observer values (hostnames, tokens) run long
+#if defined(WITH_MQTT_BRIDGE) || defined(ENABLE_COMPANION_WS)
+  char cli_command[161];
 #else
   char cli_command[80];
 #endif
@@ -314,11 +314,12 @@ private:
   AdvertPath advert_paths[ADVERT_PATH_TABLE_SIZE]; // circular table
 };
 
-#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && defined(WITH_MQTT_BRIDGE)
-  // Observer builds need internal DRAM for WiFi and MQTT slots; the mesh
-  // object (contacts, offline queue) lives in PSRAM instead, constructed at the
-  // start of setup() because Arduino only brings PSRAM up after static init.
+#if defined(ESP32) && defined(BOARD_HAS_PSRAM) && defined(WITH_MQTT_BRIDGE) && !defined(COMPANION_MESH_IN_PSRAM)
   #define COMPANION_MESH_IN_PSRAM 1
+#endif
+
+#ifdef COMPANION_MESH_IN_PSRAM
+// Construct the mesh in setup() after Arduino initializes PSRAM.
 extern MyMesh* g_companion_mesh;
 #define the_mesh (*g_companion_mesh)
 #else

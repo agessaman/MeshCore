@@ -1,4 +1,7 @@
 #include "MyMesh.h"
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+#include "CompanionWebServer.h"
+#endif
 #include <helpers/StatsFormatHelper.h>
 
 #include <Arduino.h> // needed for PlatformIO
@@ -1145,7 +1148,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     text[tlen] = 0; // ensure null
 
     reply_buf[0] = 0;
-    if (!handleCommand(text, 0, reply_buf)) {
+    if (!handleCommand(text, 0, reply_buf, true)) {
       strcat(reply_buf, "Unknown command");   // reply_buf may have cmd prefix from 'text'
     }
     out_frame[0] = RESP_CODE_CLI_REPLY;
@@ -2117,7 +2120,7 @@ void MyMesh::formatDiagRadio(char* reply) {
   StatsFormatHelper::formatRadioDiag(reply, _radio, radio_driver, *_ms, _err_flags, hasOutbound());
 }
 
-bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply) {
+bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char* reply, bool local) {
   while (*command == ' ') command++; // skip leading spaces
 
   bool prefixed = false;
@@ -2128,6 +2131,10 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     *reply = 0;
     command += 3;
   }
+
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS)
+  if (local && companion_web.handleCommand(command, reply)) return true;
+#endif
 
   if (_prefs.getRadioPrefs()->handleCommand(command, sender_timestamp, reply)) {  // is radio CLI command?
     if (_prefs.getRadioPrefs()->isDirty()) { savePrefs(); }
@@ -2486,7 +2493,7 @@ void MyMesh::checkCLIRescueCmd() {
     cli_command[len - 1] = 0;  // replace newline with C string null terminator
 
     reply_buf[0] = 0;
-    if (handleCommand(cli_command, 0, reply_buf)) {
+    if (handleCommand(cli_command, 0, reply_buf, true)) {
       // command was handled, print reply output
       Serial.print("  "); Serial.print(reply_buf); Serial.println();
     } else if (strcmp(cli_command, "rebuild") == 0) {
@@ -2672,10 +2679,9 @@ void MyMesh::loop() {
     checkCLIRescueCmd();
   } else {
     checkSerialInterface();
-#if defined(ENABLE_WIFI_INTERFACE) && (defined(RP2040_PLATFORM) || defined(WITH_MQTT_BRIDGE)) && !defined(ENABLE_USB_INTERFACE)
-    // RP2040 WiFi builds are headless and have no way into the rescue CLI (that needs a
-    // display + long-press), so serve config commands on the otherwise unused USB serial.
-    // Observer WiFi builds do the same so the observer can be configured over USB.
+#if defined(ENABLE_WIFI_INTERFACE) && !defined(ENABLE_USB_INTERFACE) && \
+    (defined(RP2040_PLATFORM) || defined(WITH_MQTT_BRIDGE) || defined(ENABLE_COMPANION_WS))
+    // Allow setup over USB before WiFi credentials are available.
     checkCLIRescueCmd();
 #endif
   }
