@@ -22,6 +22,10 @@ public:
 
   // Changes whenever the transport's peer changes (reconnect or a replaced client).
   virtual uint32_t connectionGeneration() const { return 0; }
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  virtual uint32_t sessionGeneration() const { return connectionGeneration(); }
+  virtual void releaseSession() { }
+#endif
   // Another transport holds the exclusive companion session; reject the peer if possible.
   virtual void onSessionBusy() { }
 };

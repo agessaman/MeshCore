@@ -13,11 +13,17 @@ public:
 
   int owner() const { return _owner; }
 
-  void release() { _owner = -1; }
+  uint32_t sessionGeneration() const { return _sessionGeneration; }
+
+  void release() {
+    if (_owner < 0) return;
+    _owner = -1;
+    ++_sessionGeneration;
+  }
 
   void refresh(bool connected, uint32_t generation, uint32_t now) {
     if (!connected || generation != _generation ||
-        (_usb && uint32_t(now - _lastInbound) >= COMPANION_USB_IDLE_RELEASE_MS)) {
+        (_idleRelease && uint32_t(now - _lastInbound) >= COMPANION_USB_IDLE_RELEASE_MS)) {
       release();
     }
   }
@@ -27,8 +33,8 @@ public:
     _busy[slot] = {};
   }
 
-  // The caller refreshes the current owner before submitting a complete frame.
-  Decision receive(int slot, bool connected, uint32_t generation, bool usb, uint32_t now) {
+  // Connected peers can be refused before they submit their first frame.
+  Decision receive(int slot, bool connected, uint32_t generation, bool idleRelease, uint32_t now, bool hasFrame = true) {
     if (!connected) return Decision::Drop;
     if (_owner != -1 && _owner != slot) {
       auto& busy = _busy[slot];
@@ -37,18 +43,20 @@ public:
       busy.generation = generation;
       return Decision::NotifyBusy;
     }
+    if (!hasFrame) return Decision::Drop;
     _owner = slot;
     _generation = generation;
     _lastInbound = now;
-    _usb = usb;
+    _idleRelease = idleRelease;
     return Decision::Accept;
   }
 
 private:
   int _owner = -1;
+  uint32_t _sessionGeneration = 0;
   uint32_t _generation = 0;
   uint32_t _lastInbound = 0;
-  bool _usb = false;
+  bool _idleRelease = false;
   struct {
     uint32_t generation;
     bool sent;

@@ -2,6 +2,8 @@
 #define COMPANION_EXCLUSIVE_SESSION
 #include "helpers/MultiSerialInterface.h"
 #include "FakeCompanionInterface.h"
+#include "helpers/ArduinoSerialInterface.cpp"
+#include <deque>
 
 using Policy = CompanionSessionPolicy<2>;
 using Decision = Policy::Decision;
@@ -106,6 +108,96 @@ TEST_F(Exclusive, TcpReplacementDuringPollReleasesOwner) {
   EXPECT_EQ(out[0], 2);
   serial.disable();
   serial.enable();
+  EXPECT_FALSE(serial.isConnected());
+}
+
+TEST_F(Exclusive, GenerationChangesOncePerReleaseEvenWhenTheSameSlotReclaims) {
+  BaseSerialInterface& companion = serial;
+  const auto initial = companion.sessionGeneration();
+  ws.incoming = 1;
+  ASSERT_EQ(companion.checkRecvFrame(out), 1u);
+  EXPECT_EQ(companion.sessionGeneration(), initial);
+  ws.incoming = 2;
+  ++ws.generation;
+  ASSERT_EQ(companion.checkRecvFrame(out), 1u);
+  EXPECT_EQ(companion.sessionGeneration(), initial + 1);
+  companion.releaseSession();
+  companion.releaseSession();
+  EXPECT_EQ(companion.sessionGeneration(), initial + 2);
+  EXPECT_FALSE(companion.isConnected());
+  EXPECT_EQ(companion.writeFrame(out, 1), 0u);
+  EXPECT_EQ(ws.writes, 0);
+  wifi.incoming = 3;
+  ASSERT_EQ(companion.checkRecvFrame(out), 1u);
+  ASSERT_TRUE(serial.removeInterface(&wifi));
+  EXPECT_EQ(companion.sessionGeneration(), initial + 3);
+}
+
+TEST_F(Exclusive, NewOwnerInSamePollSeesGenerationChange) {
+  wifi.incoming = 1;
+  ASSERT_EQ(serial.checkRecvFrame(out), 1u);
+  const auto before = serial.sessionGeneration();
+  wifi.replace = true;
+  usb.incoming = 2;
+  ASSERT_EQ(serial.checkRecvFrame(out), 1u);
+  EXPECT_EQ(out[0], 2);
+  EXPECT_NE(serial.sessionGeneration(), before);
+  EXPECT_EQ(serial.writeFrame(out, 1), 1u);
+  EXPECT_EQ(usb.writes, 1);
+  EXPECT_EQ(wifi.writes, 0);
+}
+
+TEST_F(Exclusive, HardwareSerialIdleExpiresAndSilentWebSocketGetsBusy) {
+  FakeCompanionInterface uart;
+  ASSERT_TRUE(serial.addInterface(InterfaceType::HardwareSerial, &uart));
+  uart.enable();
+  uart.incoming = 1;
+  ASSERT_EQ(serial.checkRecvFrame(out), 1u);
+  const auto before = serial.sessionGeneration();
+  g_mock_millis = COMPANION_USB_IDLE_RELEASE_MS - 1;
+  EXPECT_EQ(serial.checkRecvFrame(out), 0u);
+  EXPECT_EQ(ws.rejections, 1);
+  EXPECT_TRUE(serial.isConnected());
+  ++g_mock_millis;
+  EXPECT_FALSE(serial.isConnected());
+  EXPECT_EQ(serial.sessionGeneration(), before + 1);
+  EXPECT_EQ(serial.writeFrame(out, 1), 0u);
+}
+
+class SerialInput : public Stream {
+public:
+  std::deque<uint8_t> bytes;
+  int available() override { return bytes.size(); }
+  int read() override {
+    if (bytes.empty()) return -1;
+    int c = bytes.front();
+    bytes.pop_front();
+    return c;
+  }
+};
+
+TEST_F(Exclusive, SerialSkipsEmptyOversizedAndIncompleteFramesAndDrainsBursts) {
+  SerialInput input;
+  ArduinoSerialInterface uart;
+  uart.begin(input);
+  uart.enable();
+  ASSERT_TRUE(serial.addInterface(InterfaceType::HardwareSerial, &uart));
+  input.bytes = {'<', 0, 0, '<', MAX_FRAME_SIZE + 1, 0};
+  input.bytes.insert(input.bytes.end(), MAX_FRAME_SIZE + 1, '<');
+  input.bytes.insert(input.bytes.end(), {'<', 2, 0, 1});
+  EXPECT_EQ(serial.checkRecvFrame(out), 0u);
+  EXPECT_FALSE(serial.isConnected());
+  input.bytes.push_back(2);
+  EXPECT_EQ(serial.checkRecvFrame(out), 2u);
+  EXPECT_EQ(out[1], 2);
+  serial.releaseSession();
+  usb.incoming = 4;
+  input.bytes = {'<', 1, 0, 3, '<', 1, 0, 4, '<', 1, 0, 5};
+  EXPECT_EQ(serial.checkRecvFrame(out), 1u);
+  EXPECT_EQ(out[0], 4);
+  EXPECT_TRUE(input.bytes.empty());
+  serial.releaseSession();
+  EXPECT_EQ(serial.checkRecvFrame(out), 0u);
   EXPECT_FALSE(serial.isConnected());
 }
 

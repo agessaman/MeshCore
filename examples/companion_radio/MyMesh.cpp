@@ -2103,6 +2103,12 @@ void MyMesh::saveContacts() {
 }
 
 void MyMesh::enterCLIRescue() {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  if (_serial) {
+    _serial->releaseSession();
+    checkSessionChange();
+  }
+#endif
   _cli_rescue = true;
   cli_command[0] = 0;
   Serial.println("========= CLI Rescue =========");
@@ -2642,8 +2648,31 @@ void MyMesh::checkCLIRescueCmd() {
   }
 }
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+void MyMesh::checkSessionChange() {
+  const uint32_t generation = _serial->sessionGeneration();
+  if (_sessionGeneration == generation) return;
+  _sessionGeneration = generation;
+  _iter_started = false;
+  free(sign_data);
+  sign_data = nullptr;
+  sign_data_len = 0;
+  clearPendingReqs();
+  memset(expected_ack_table, 0, sizeof(expected_ack_table));
+  next_ack_idx = 0;
+  app_target_ver = 0;
+  memset(send_scope.key, 0, sizeof(send_scope.key));
+  send_unscoped = false;
+}
+#endif
+
 void MyMesh::checkSerialInterface() {
   size_t len = _serial->checkRecvFrame(cmd_frame);
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  // Polling can release and reclaim the same transport in one pass.
+  checkSessionChange();
+  if (len && !_serial->isConnected()) return;
+#endif
   if (len > 0) {
     handleCmdFrame(len);
   } else if (_iter_started              // check if our ContactsIterator is 'running'
