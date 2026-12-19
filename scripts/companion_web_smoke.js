@@ -246,6 +246,10 @@ async function passTwo(page) {
     await page.waitForSelector("#remoteTools");
     assert.equal(await page.inputValue("#remotePassword"),"");
   };
+  const editActive = async () => {
+    await click("#chatActions button:text-is('Contact info')");
+    await click("#people .entry:focus details[open] button:text-is('Edit contact')");
+  };
   await click("#threads strong:text-is('Summit')");
   await page.fill("#remotePassword","wrong");
   await page.press("#remotePassword","Enter");
@@ -259,7 +263,14 @@ async function passTwo(page) {
   await shot("repeater-admin");
   await click("header .theme");
   await shot("repeater-light");
+  await click("[data-panel=about]");
+  assert.equal(await page.locator("#reportRows dd").count(),0);
+  await click("#refreshRemote");
+  await page.locator("#reportRows").getByText("Mock 1.0").waitFor();
+  assert.deepEqual(await page.locator("#reportRows dd").allTextContents(),["Mock 1.0","Summit","Trail crew\n<radio>"]);
+  await shot("repeater-about-light");
   await click("header .theme");
+  await shot("repeater-about");
   await click("[data-panel=telemetry]");
   await click("#refreshRemote");
   await page.locator("#reportRows").getByText("21.5 °C").waitFor();
@@ -415,11 +426,30 @@ async function passTwo(page) {
   await loginRemote("guest");
   assert(await page.isHidden("[data-panel=cli]"));
   assert(await page.isHidden("[data-panel=acl]"));
+  assert(await page.isVisible("[data-panel=about]"));
+  await editActive();
+  await click("#fetchName");
+  await page.locator("#ownerInfo").filter({hasText:"Mock 1.0"}).waitFor();
+  assert.equal(await page.inputValue("#contactName"),"Ridge");
+  assert.equal(await page.locator("#ownerInfo radio").count(),0);
+  assert.equal(await page.evaluate(() => window.ownerRequests.at(-1)[0]),50);
+  await shot("fetch-guest-mobile");
+  await click("#cancelContact");
+  await click("[data-view=chats]");
+  assert.equal(await page.textContent("#title"),"Summit");
   await click("#remoteLogout");
   await click("#back");
   await click("#threads strong:text-is('Camp')");
   await loginRemote("admin");
   assert(await page.isHidden("[data-panel=neighbors]"));
+  assert(await page.isHidden("[data-panel=about]"));
+  await editActive();
+  await page.fill("#contactName","Draft");
+  await click("#fetchName");
+  await page.locator("#ownerInfo").filter({hasText:"Review"}).waitFor();
+  assert.equal(await page.inputValue("#contactName"),"Camp");
+  await click("#cancelContact");
+  await click("[data-view=chats]");
   await click("#refreshRemote");
   await page.locator("#reportRows").getByText("123 / 420").waitFor();
   await shot("mobile-room");
@@ -452,6 +482,98 @@ async function passTwo(page) {
   await shot("repeats-resent");
 
   await click("[data-view=contacts]");
+  const editor = page.locator("#contactEditor");
+  const contact = seed => page.locator("#contact-" + seed.repeat(32));
+  const edit = async row => {
+    if (!await row.locator("details").evaluate(el => el.open)) await row.locator("summary").click();
+    await row.getByText("Edit contact").click();
+  };
+  const save = async () => {
+    await click("#saveContact");
+    await editor.waitFor({state:"hidden"});
+  };
+  await edit(contact("01"));
+  assert(await page.locator("#contactKey").evaluate(el => el.readOnly));
+  assert(await page.isHidden("#fetchName"));
+  assert.match(await page.textContent("#contactPath"),/12 → 34/);
+  await page.fill("#contactName","é".repeat(16));
+  await click("#saveContact");
+  await page.locator("#contactError").filter({hasText:"31 UTF-8 bytes"}).waitFor();
+  await page.fill("#contactName","River <b>West</b>");
+  await page.check("#contactFavorite");
+  await page.keyboard.press("Escape");
+  assert(await editor.isVisible());
+  await shot("edit-contact-mobile");
+  // The lookup at Save sees an updated advert and flags that weren't in the editor.
+  await page.evaluate(() => window.changeOnLookup = true);
+  await save();
+  const written = await page.evaluate(() => window.contactWrites.at(-1));
+  assert.equal(written.length,144);
+  assert.equal(written[34],0x83);
+  assert.equal(written[99],0xda);
+  assert.deepEqual(written.slice(132,136),[0x78,0x56,0x34,0x12]);
+  assert.equal(await contact("01").locator("strong").textContent(),"River <b>West</b>");
+  assert.equal(await contact("01").locator("strong b").count(),0);
+  assert.equal(await contact("01").locator(".favorite").getAttribute("aria-pressed"),"true");
+  assert(await contact("01").locator("details input").first().isChecked());
+  await contact("01").getByText(/Position · 47.5, -122.25/).waitFor();
+  await contact("01").getByText("Chat",{exact:true}).click();
+  await page.locator("#log").getByText("Are you at the trailhead?").waitFor();
+  await editActive();
+  await page.fill("#contactName","River");
+  await page.uncheck("#contactFavorite");
+  await save();
+  await edit(contact("02"));
+  assert(await page.isDisabled("#fetchName"));
+  assert.match(await page.textContent("#fetchHelp"),/flood/);
+  await click("#cancelContact");
+  await click("header .theme");
+  await click("#newContact");
+  await page.fill("#contactName","North trail");
+  for (const key of ["abc","00".repeat(32),"63".repeat(32),"01".repeat(32)]) {
+    await page.fill("#contactKey",key);
+    await click("#saveContact");
+    await page.locator("#contactError").filter({hasText:/64 hex|already saved/}).waitFor();
+  }
+  await page.fill("#contactKey","AB".repeat(32));
+  await shot("add-contact-light");
+  await viewport(320,700);
+  assert(await editor.evaluate(el => el.scrollWidth === el.clientWidth));
+  await viewport(390,844);
+  await save();
+  await contact("ab").getByText("North trail",{exact:true}).waitFor();
+  await edit(contact("ab"));
+  await page.selectOption("#contactType","4");
+  await save();
+  await contact("ab").getByText(/Sensor · Path unknown/).waitFor();
+  await contact("ab").getByText("Remove").click();
+  await click("#approve");
+  await contact("ab").waitFor({state:"detached"});
+  await click("#newContact");
+  await page.fill("#contactKey","cd".repeat(32));
+  await page.selectOption("#contactType","2");
+  await page.fill("#contactName","Manual name");
+  await page.evaluate(() => {
+    const timer = window.setTimeout;
+    window.setTimeout = (fn,ms,...args) => {
+      if (ms !== 10000 || !document.getElementById("ownerInfo").textContent.startsWith("Waiting")) {
+        return timer(fn,ms,...args);
+      }
+      window.setTimeout = timer;
+      return timer(fn,500,...args);
+    };
+  });
+  await click("#fetchName");
+  await page.locator("#ownerInfo").filter({hasText:"Waiting"}).waitFor();
+  await page.evaluate(() => {
+    const wrongTag = Uint8Array.of(0x8c,0,255,255,255,255,0,0,0,0,65,10,66);
+    window.mockSocket.dispatchEvent(new MessageEvent("message",{data:wrongTag.buffer}));
+  });
+  await page.locator("#contactError").filter({hasText:"No reply after 10 s"}).waitFor();
+  assert.equal(await page.inputValue("#contactName"),"Manual name");
+  assert(await page.isEnabled("#fetchName"));
+  await click("#cancelContact");
+  await click("header .theme");
   await click("#discover");
   const found = page.locator("#found");
   assert.deepEqual(await page.evaluate(() => window.scans),[]);
@@ -478,16 +600,43 @@ async function passTwo(page) {
   });
   await inject();
   assert.equal(await found.locator(".nearbyRow").count(),4);
-  await found.getByRole("button",{name:"Add contact a5719eec38106b43"}).click();
-  await found.getByRole("button",{name:"Open Repeater a5719eec"}).waitFor();
+  const fetchRidge = found.getByRole("button",{name:"Fetch name for a5719eec38106b43"});
+  const writes = await page.evaluate(() => window.contactWrites.length);
+  await fetchRidge.click();
+  assert(await page.isDisabled("#saveContact"));
+  await page.locator("#ownerInfo").filter({hasText:"Trail crew"}).waitFor();
+  assert.equal(await page.inputValue("#contactName"),"Ridge");
+  assert.equal(await page.evaluate(() => window.contactWrites.length),writes);
+  const owner = await page.evaluate(() => window.ownerRequests.at(-1));
+  assert.deepEqual(owner,[57,...Buffer.from("a5719eec38106b43".repeat(4),"hex"),2,0]);
+  await shot("fetch-discovered");
+  await click("#cancelContact");
+  assert.equal(await page.evaluate(() => window.contactWrites.length),writes);
+  await fetchRidge.click();
+  await page.locator("#ownerInfo").filter({hasText:"Trail crew"}).waitFor();
+  await page.fill("#contactName","Ridge West");
+  await save();
+  await found.getByRole("button",{name:"Open Ridge West"}).waitFor();
+  assert.equal(await page.evaluate(() => window.contactWrites.at(-1)[35]),0);
   await click("[data-mask='4']");
   await page.locator("#scanStatus").filter({hasText:/Listening/}).waitFor();
   await inject();
   await found.getByText("Prefix only").waitFor();
-  await found.getByText("Repeater a5719eec").waitFor();
+  await found.getByText("Ridge West").waitFor();
   assert.equal(await found.locator(".nearbyRow").count(),3);
   assert.equal(await found.getByText("Add contact").count(),0);
   await page.keyboard.press("Escape");
+  const ridge = page.locator("#people .entry").filter({hasText:"Ridge West"});
+  await edit(ridge);
+  await click("#fetchName");
+  await page.locator("#ownerInfo").filter({hasText:"Trail crew"}).waitFor();
+  await page.check("#resetPath");
+  await shot("edit-repeater");
+  await save();
+  await page.locator("#people .entry").filter({hasText:"Ridge"}).getByText("Outbound path · Flood").waitFor();
+  await page.locator("#people .entry").filter({hasText:"Ridge"}).getByText("Remove").click();
+  await page.locator("#notice").filter({hasText:"temporary slot"}).waitFor();
+  assert(await page.isHidden("#confirmation"));
   await click("#discover");
   await click("[data-mask='16']");
   await found.getByText("6ba141d37c84ac02").waitFor();
@@ -501,10 +650,16 @@ async function passTwo(page) {
   await click("[data-mask='20']");
   await found.getByText("6ba141d37c84ac02").waitFor();
   await shot("discover-light");
+  await found.getByRole("button",{name:"Add contact 6ba141d37c84ac02"}).click();
+  await found.getByRole("button",{name:"Open Sensor 6ba141d3"}).waitFor();
   await viewport(320,700);
   assert(await page.locator("#nearby").evaluate(el => el.scrollWidth === el.clientWidth));
   await page.mouse.click(5,5);
   assert(await page.isHidden("#nearby"));
+  const sensor = page.locator("#people .entry").filter({hasText:"Sensor 6ba141d3"});
+  await sensor.getByText("Remove").click();
+  await click("#approve");
+  await sensor.waitFor({state:"detached"});
   await click("header .theme");
   await click("[data-view=chats]");
   await viewport(390,844);
@@ -526,6 +681,8 @@ async function test(browser) {
     window.drained = [];
     window.sentGroups = [];
     window.scans = [];
+    window.ownerRequests = [];
+    window.contactWrites = [];
     let commits = 0;
     IDBObjectStore.prototype.put = function(...args) {
       this.transaction.addEventListener("complete", () => commits++);
@@ -538,6 +695,12 @@ async function test(browser) {
         this.addEventListener("message", event => {
           const bytes = new Uint8Array(event.data);
           const code = bytes[0];
+          if (code === 3 && bytes[1] === 1 && window.changeOnLookup) {
+            window.changeOnLookup = false;
+            bytes[34] |= 0x80;
+            bytes[99] = 0xda;
+            bytes.set([0x78,0x56,0x34,0x12],132);
+          }
           // Simulate a different radio at the same address with the same key prefix.
           if (code === 5 && window.otherRadio) bytes[35] ^= 1;
           if (code === 18 && bytes[1] === 2 && sessionStorage.rekey) bytes[34] ^= 1;
@@ -546,6 +709,8 @@ async function test(browser) {
       }
       send(data) {
         if (data[0] === 55) window.scans.push([...data]);
+        if (data[0] === 57 || data[0] === 50 && data[33] === 7) window.ownerRequests.push([...data]);
+        if (data[0] === 9) window.contactWrites.push([...data]);
         if (data[0] === 3) window.sentGroups.push([...data]);
         // An unknown contact prefix makes the mock reject the send.
         if (data[0] === 2 && window.rejectNext) {
@@ -632,6 +797,8 @@ async function test(browser) {
   await see("Clear above the pass.");
   await page.evaluate(() => sessionStorage.rekey = "yes");
   assert.deepEqual(await reload(), [10]);
+  await page.locator("#threads strong:text-is('Ridge')").waitFor();
+  assert.equal(await page.locator("#threads strong").filter({hasText:"cdcdcdcdcdcd"}).count(),0);
   await click("#threads strong:text-is('#ridge')");
   await see("No messages yet.");
   await button("All chats");

@@ -70,6 +70,7 @@ try {
             <button data-panel="status">Status</button>
             <button data-panel="telemetry">Telemetry</button>
             <button data-panel="neighbors">Neighbors</button>
+            <button data-panel="about">About</button>
             <button data-panel="acl">ACL</button>
             <button data-panel="cli">Console</button>
           </div>
@@ -117,12 +118,15 @@ try {
   <section id="contacts" class="page" hidden>
     <div class="bar">
       <h2 data-icon="people" class="grow">Contacts</h2>
-      <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
       <select id="type" aria-label="Filter contacts">
         <option value="">All types</option><option value="fav">Favorites</option>
         <option value="1">Companion</option><option value="2">Repeater</option>
         <option value="3">Room Server</option><option value="4">Sensor</option>
       </select>
+    </div>
+    <div class="actions">
+      <button id="newContact" class="primary" data-icon="plus" aria-haspopup="dialog">Add contact by public key</button>
+      <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
     </div>
     <div id="people"></div>
   </section>
@@ -301,6 +305,37 @@ try {
     </form>
   </dialog>
 </template>
+<dialog id="contactEditor" aria-labelledby="contactHeading">
+  <form id="contactForm" autocomplete="off">
+    <h2 id="contactHeading"></h2>
+    <fieldset id="contactFields">
+      <label>Public key (64 hex characters)
+        <textarea id="contactKey" rows="2" class="mono" required autocapitalize="none" spellcheck="false"></textarea>
+      </label>
+      <label>Type<select id="contactType" required></select></label>
+      <div>
+        <div class="bar">
+          <label class="grow" for="contactName">Name</label>
+          <button type="button" id="fetchName" hidden>Fetch name</button>
+        </div>
+        <input id="contactName" required aria-describedby="nameHelp" autocapitalize="words">
+        <small id="nameHelp">Use up to 31 UTF-8 bytes. A later advert from this node will replace the name.</small>
+      </div>
+      <small id="fetchHelp"></small>
+      <output id="ownerInfo" aria-live="polite"></output>
+      <label class="check"><input id="contactFavorite" type="checkbox">Favorite</label>
+      <div>
+        <small id="contactPath"></small>
+        <label class="check"><input id="resetPath" type="checkbox">Reset path to flood</label>
+      </div>
+    </fieldset>
+    <output id="contactError" class="error" role="alert"></output>
+    <div class="actions">
+      <button class="primary" id="saveContact">Save contact</button>
+      <button type="button" id="cancelContact">Cancel</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="nearby" aria-labelledby="nearbyTitle">
   <div class="bar">
     <h2 id="nearbyTitle" class="grow">Discover nearby</h2>

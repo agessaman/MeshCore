@@ -91,6 +91,10 @@ class Remote:
 
     def response(self, code, key, arg, tag):
         prefix = key[:6]
+        header = struct.pack("<BBI", 0x8c, 0, tag)
+        owner = (self.values["name"] + "\nTrail crew\n<radio>").encode()
+        if code == 57:
+            return header + pad(struct.pack("<I", now()) + owner) if not self.room else None
         if code == 26:
             if arg not in (self.password, b"guest", b""):
                 return bytes([0x86, 0]) + prefix
@@ -105,7 +109,8 @@ class Remote:
             return bytes([0x87, 0]) + prefix + common + extra
         if code == 39:
             return bytes([0x8b, 0]) + prefix + bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a")
-        header = struct.pack("<BBI", 0x8c, 0, tag)
+        if not self.room and arg == b"\x07":
+            return header + pad(b"Mock 1.0\n" + owner)
         if arg[:3] == bytes([5, 0, 0]) and self.role == 3:
             return header + pad(bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7))
         if not self.room and arg[:2] == bytes([6, 0]) and len(arg) == 11 and arg[5:7] == bytes([0, 6]):
@@ -144,6 +149,7 @@ class Radio:
         people = [contact(1, "River", 1, 2, 2), contact(2, "Summit", 2, 255),
                   contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03")]
         self.people = {row[:32]: row for row in people}
+        self.anon_slots = set()
         self.remotes = {row[:32]: Remote(row[32] == 3) for row in people if row[32] in (2, 3)}
         ridge = bytes.fromhex("a5719eec38106b43") * 4
         self.remotes[ridge] = Remote(False)
@@ -194,7 +200,8 @@ class Radio:
             return [struct.pack("<BBbB32s", 5, 1, self.power, 22, bytes([99])*32) + self.location +
                     bytes([self.multi, self.policy, self.telemetry, self.manual]) + self.params + self.name]
         if code == 4:
-            return [struct.pack("<BI", 2, len(self.people)), *(bytes([3]) + row for row in self.people.values()),
+            rows = [row for key, row in self.people.items() if key not in self.anon_slots]
+            return [struct.pack("<BI", 2, len(rows)), *(bytes([3]) + row for row in rows),
                     struct.pack("<BI", 4, now())]
         if code == 10:
             return [self.messages.popleft() if self.messages else bytes([10])]
@@ -207,20 +214,32 @@ class Radio:
                     response = header + (key[:8] if flags & 1 else key)
                     asyncio.get_running_loop().call_later(0.25 + i * 0.35, send_frame, writer, response)
             return [OK]
-        if code in (26, 27, 29, 50) or (code == 39 and len(arg) == 35):
+        if code in (26, 27, 29, 50, 57) or (code == 39 and len(arg) == 35):
             key = arg[3:] if code == 39 else arg[:32]
             remote = self.remotes.get(key)
-            if key not in self.people or not remote:
+            if code == 57 and key not in self.people:
+                # A temporary type-zero slot is visible to lookup but skipped
+                # by GET_CONTACTS even after a subsequent in-place update.
+                self.anon_slots.add(key)
+                self.people[key] = key + bytes(111) + struct.pack("<I", now())
+            if key not in self.people or (not remote and code != 57):
                 return [MISSING]
             if code == 29:
                 remote.role = None
                 return [OK]
             self.sequence += 1
             tag = int.from_bytes(key[:4], "little") if code == 26 else self.sequence
-            response = remote.response(code, key, arg[32:], tag)
+            row = self.people[key]
+            route = row[34]
+            if code == 57:
+                width, count = 1 + (route >> 6), route & 63
+                hops = [row[35+i*width:35+(i+1)*width] for i in range(count)]
+                if route == 255 or arg[32:] != bytes([2, route if count else 0]) + b"".join(reversed(hops)):
+                    remote = None
+            response = remote.response(code, key, arg[32:], tag) if remote else None
             if response:
                 asyncio.get_running_loop().call_later(0.25, send_frame, writer, response)
-            return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), tag, 3000)]
+            return [struct.pack("<BBII", 6, int(route == 255), tag, 3000)]
         if code == 2 and len(data) >= 14:
             key = next((key for key in self.people if key.startswith(data[7:13])), None)
             if not key:
@@ -290,6 +309,7 @@ class Radio:
                 self.people[arg] = row[:34] + bytes([255]) + row[35:]
             if code == 15:
                 del self.people[arg]
+                self.anon_slots.discard(arg)
         elif code == 9 and len(arg) in (143, 147):
             self.people[arg[:32]] = arg if len(arg) == 147 else arg + struct.pack("<I", now())
         elif code == 8 and 1 <= len(arg) <= 31:
@@ -331,6 +351,8 @@ class Radio:
         elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
             if code == 51:
                 self.__init__()
+            self.people = {key: row for key, row in self.people.items() if row[32]}
+            self.anon_slots.clear()
             self.restarting = True
             return []
         elif code == 11 and len(arg) == 11:

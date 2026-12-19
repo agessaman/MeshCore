@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
-const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl,
+const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl, ownerInfo,
   aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -39,6 +39,46 @@ assert.deepEqual(cmd.addNearby(nearby,"Ridge"),frame("09 " + key + " 02 00 00 " 
   + "5269646765" + "00".repeat(39)));
 assert.throws(() => cmd.addNearby(short,"Sensor"));
 assert.throws(() => cmd.addNearby(nearby,"é".repeat(16)));
+
+// Companion MyMesh.cpp:199-223, 1359-1379. Preserve everything outside
+// the edit (even unused path bytes), except the optional lastmod.
+const original = raw.slice();
+original[34] = 0xfe;
+const existing = parse(original);
+const change = cmd.contact(existing,{name:"Café",type:4,favorite:true});
+assert.deepEqual(change,frame("09 " + key + " 04 ff 42 12345678" + "00".repeat(60)
+  + " 436166c3a9" + "00".repeat(27) + " 78563412 e0cad402 f09cb6f8"));
+assert.deepEqual(existing.raw,original);
+const resetPath = cmd.contact(existing,{reset:true});
+assert.equal(resetPath[35],255);
+assert.deepEqual(resetPath.slice(36),original.slice(36,144));
+assert.equal(cmd.contact(parse(raw),{favorite:false})[34],0);
+const manual = cmd.contact({key},{name:"é".repeat(15)+"!",type:3,favorite:true});
+assert.deepEqual(manual,frame("09 " + key + " 03 01 ff " + "00".repeat(64) + "c3a9".repeat(15) + "21" + "00".repeat(13)));
+for (const invalid of ["",key+"ab",key.slice(2),"zz".repeat(32),"00".repeat(32)]) {
+  assert.throws(() => cmd.contact({key:invalid},{name:"A",type:1}));
+}
+for (const name of [""," ","a\0b","😀".repeat(8)]) assert.throws(() => cmd.contact(existing,{name}));
+for (const type of [0,5,1.5]) assert.throws(() => cmd.contact(existing,{type}));
+
+// Repeater MyMesh.cpp:231-246, 506-509. Direct return paths reverse
+// whole hashes. Both replies arrive as tagged binary pushes.
+assert.deepEqual(cmd.owner(key),frame("32 " + key + " 07"));
+assert.deepEqual(cmd.anonOwner({key}),frame("39 " + key + " 02 00"));
+assert.deepEqual(cmd.anonOwner(existing),frame("39 " + key + " 02 42 5678 1234"));
+assert.deepEqual(cmd.anonOwner({...existing,path:0x82}),frame("39 " + key + " 02 82 780000 123456"));
+assert.deepEqual(cmd.anonOwner({...existing,path:0x40}),frame("39 " + key + " 02 00"));
+for (const path of [255,0xc0,0x96]) assert.throws(() => cmd.anonOwner({...existing,path}));
+assert.throws(() => cmd.anonOwner(short));
+const anon = parse(frame("8c 00 78563412 0000ffff 52c3ad640a410a42" + "00".repeat(16)));
+assert.equal(anon.tag,time);
+assert.deepEqual(ownerInfo(anon.data,true),{name:"Ríd",owner:"A\nB",firmware:undefined});
+assert.deepEqual(ownerInfo(frame("312e300a52696467650a0000")),{firmware:"1.0",name:"Ridge",owner:""});
+assert.deepEqual(ownerInfo(frame("76320a540a416c6578")),{firmware:"v2",name:"T",owner:"Alex"});
+for (const invalid of ["","01020304","010203040a41","01020304ff0a41","010203044100420a43"]) {
+  assert.throws(() => ownerInfo(frame(invalid),true));
+}
+assert.throws(() => ownerInfo(frame("76320a54")));
 
 // MyMesh.cpp:441-469 and 564-590, v3 inserts signed quarter-dB SNR and two reserved bytes.
 for (const [header, id, snr] of [
@@ -89,6 +129,7 @@ assert.equal(parse(info).repeat, undefined);
 assert.equal(parse(info).pathMode, undefined);
 
 assert.deepEqual(contactPath(parse(raw)), ["1234","5678"]);
+assert.deepEqual(contactPath({path:0}), []);
 const flagged = parse(raw);
 flagged.flags = raw[34] = 0xfe;
 const update = cmd.flags(flagged, 1, 1);

@@ -48,7 +48,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
   const {cmd} = Companion;
   const sessions = new Map();
   const role = bits => ["Guest", "Read only", "Read/write", "Admin"][bits & 3];
-  const titles = {status:"Status", telemetry:"Telemetry", neighbors:"Neighbors", acl:"Access list"};
+  const titles = {status:"Status", telemetry:"Telemetry", neighbors:"Neighbors", acl:"Access list", about:"About"};
   const actions = [
     ["Quick actions", "", "Command", "Tab to complete · ↑ ↓ for history · Esc to dismiss"],
     ["Change name", "set name ", "Node name", "Up to 31 UTF-8 bytes"],
@@ -70,6 +70,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
   let table, matches = [], selected = -1, position = -1, draft = "";
   let current, pending, closed = false;
   let sequence = crypto.getRandomValues(new Uint16Array(1))[0];
+  const nextToken = () => (++sequence % 1296).toString(36).padStart(2,"0") + "|";
   quick.replaceChildren(...actions.map(([label],i) => new Option(label,i)));
 
   function choose() {
@@ -100,6 +101,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
 
   function select(contact) {
     $("admin").hidden = !contact;
+    if (contact) $("remoteTarget").textContent = (contact.name || "Remote node") + " · " + contact.key.slice(0,12);
     if (contact?.key === current?.key) return;
     current = null;
     log.replaceChildren();
@@ -113,7 +115,6 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     for (const option of quick.options) option.hidden = room && /^set (repeat|flood)/.test(actions[option.value][1]);
     if (!sessions.has(contact.key)) sessions.set(contact.key, {key:contact.key, panel:"status", reports:{}, lines:[], history:[]});
     current = sessions.get(contact.key);
-    $("remoteTarget").textContent = (contact.name || "Remote node") + " · " + contact.key.slice(0,12);
     draw();
     if (current.panel === "cli") showConsole();
     $("admin").scrollTop = 0;
@@ -137,7 +138,8 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     $("access").textContent = (login.admin ? "Admin" : role(login.permissions)) + " · " + key.slice(0,12);
     for (const button of panels) {
       const name = button.dataset.panel;
-      button.hidden = (room && name === "neighbors") || (!login.admin && (name === "acl" || name === "cli"));
+      button.hidden = (room && name === "neighbors") || (name === "about" && (room || !(login.level >= 2))) ||
+        (!login.admin && (name === "acl" || name === "cli"));
       button.setAttribute("aria-pressed", name === panel);
     }
     $("report").hidden = panel === "cli";
@@ -179,28 +181,28 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
   };
 
   // Reserve one remote transaction across contacts without blocking local commands or message drains.
-  async function send(make, expected, apply, token) {
-    if (pending || !current || closed) return;
-    const session = current, key = session.key, contact = contacts.get(key);
-    session.error = session.notice = "";
+  async function exchange(contact, make, expected, token, progress) {
+    if (pending) throw Error("Wait for the current remote request to finish.");
+    if (closed) throw Error("Radio disconnected.");
+    const {key} = contact;
     const name = contact.name || key.slice(0,12);
-    const focus = document.activeElement;
+    if ([...contacts.keys()].some(k => k !== key && k.startsWith(key.slice(0,12)))) {
+      throw Error("Two contacts share this key prefix. Cannot identify replies safely.");
+    }
+    const data = make(key);
+    pending = {label:"Sending to " + name + "…"};
     try {
-      if ([...contacts.keys()].some(k => k !== key && k.startsWith(key.slice(0,12)))) {
-        throw Error("Two contacts share this key prefix. Cannot identify replies safely.");
-      }
-      const data = make(key);
-      if (!data) return;
-      pending = {label:"Sending to " + name + "…"};
+      progress?.(pending.label);
       draw();
       const sent = await link.request(data, expected === 0 ? 0 : 6);
-      if (closed) return;
+      if (closed) throw Error("Radio disconnected.");
       if (expected != null && expected !== 0) {
         const minimum = sent.flood || contact.path === 255 ? 30 : 10 + (contact.path & 63)*2;
         const seconds = Math.min(180,Math.ceil(Math.max(sent.timeout/800, minimum)));
         pending.label = "Waiting for " + name + " · up to " + seconds + " s";
+        progress?.(pending.label);
         draw();
-        const frame = await new Promise((resolve,reject) => {
+        return await new Promise((resolve,reject) => {
           pending.reject = reject;
           pending.timer = setTimeout(() => reject(Error("No reply after " + seconds + " s. Check the path and access, then try again.")), seconds*1000);
           pending.receive = frame => {
@@ -214,14 +216,26 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
             }
           };
         });
-        apply(session,frame,contact);
-      } else apply(session);
+      }
+    } finally {
+      clearTimeout(pending.timer);
+      pending = null;
+      if (progress) draw();
+    }
+  }
+
+  async function send(make, expected, apply, token) {
+    if (pending || !current || closed) return;
+    const session = current, contact = contacts.get(session.key);
+    session.error = session.notice = "";
+    const focus = document.activeElement;
+    try {
+      const frame = await exchange(contact,make,expected,token);
+      if (!closed) apply(session,frame,contact);
     } catch (error) {
       session.error = error.message;
       if (token) echo(session,error.message,"error");
     } finally {
-      clearTimeout(pending?.timer);
-      pending = null;
       draw();
       if (current === session && !closed && document.activeElement === document.body) {
         const next = session.login ? panels.find(button => button.dataset.panel === session.panel) : $("remotePassword");
@@ -229,6 +243,21 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
         else (focus?.offsetWidth ? focus : next).focus({preventScroll:true});
       }
     }
+  }
+
+  async function fetchName(contact, progress) {
+    const login = sessions.get(contact.key)?.login;
+    if (login && (contact.type === 3 || !(login.level >= 2))) {
+      if (!login.admin) throw Error("This node requires an admin login to read its name.");
+      const token = nextToken();
+      const frame = await exchange(contact, key =>
+        cmd.cli(key.slice(0,12),Math.floor(Date.now()/1000),token + "get name"), "cli", token, progress);
+      if (!frame.body.startsWith(token + "> ")) throw Error("The node did not return a name.");
+      return {name:frame.body.slice(token.length + 2)};
+    }
+    if (contact.type !== 2) throw Error("Log in as an admin to fetch a room name.");
+    const frame = await exchange(contact, login ? cmd.owner : () => cmd.anonOwner(contact), 0x8c, null, progress);
+    return Companion.ownerInfo(frame.data,!login);
   }
 
   $("remoteLogin").onsubmit = event => {
@@ -270,13 +299,17 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     const {panel,reports} = current;
     const previous = more ? reports.neighbors.rows : [];
     const [make,code] = {
-      status:[cmd.status,0x87], telemetry:[cmd.remoteTelemetry,0x8b],
+      status:[cmd.status,0x87], telemetry:[cmd.remoteTelemetry,0x8b], about:[cmd.owner,0x8c],
       neighbors:[key => cmd.neighbors(key,previous.length),0x8c], acl:[cmd.acl,0x8c]
     }[panel];
     send(make,code,(session,frame,contact) => {
       const report = {time:Math.floor(Date.now()/1000)};
       if (panel === "status") report.columns = statusColumns(Companion.remoteStatus(frame.data,contact.type === 3));
       if (panel === "telemetry") report.rows = frame.readings;
+      if (panel === "about") {
+        const {firmware,name,owner} = Companion.ownerInfo(frame.data);
+        report.rows = [["Firmware",firmware], ["Name",name], ["Owner info",owner || "None provided"]];
+      }
       if (panel === "acl") report.rows = Companion.acl(frame.data).map(row =>
         [resolveHash(row.prefix),role(row.permissions) + " (" + row.permissions + ")"]);
       if (panel === "neighbors") {
@@ -478,7 +511,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
       const question = "Send " + (secret ? "this private command" : line) + " to " + $("remoteTarget").textContent + "?";
       if (!await confirmAction(question,"Send command") || closed || session !== current || pending) return;
     }
-    const token = (++sequence % 1296).toString(36).padStart(2,"0") + "|";
+    const token = nextToken();
     send(key => {
       if (line.length < 2 || line.endsWith(" ")) throw Error("Enter a command or value.");
       const size = new TextEncoder().encode(value).length;
@@ -517,7 +550,12 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
   };
 
   return {
-    select,
+    select, fetchName,
+    loginFor:key => sessions.get(key)?.login,
+    forget(key) {
+      if (current?.key === key) select(null);
+      sessions.delete(key);
+    },
     receive:frame => pending?.receive?.(frame),
     close() {
       if (closed) return;

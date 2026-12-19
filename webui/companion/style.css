@@ -28,11 +28,11 @@ h2, h3, h4, strong { font-weight:600 }
 h3 { font-size:1rem }
 small { display:block; color:var(--muted); font-size:.875rem }
 code, .mono { font: .875rem/1.5 var(--mono) }
-button, input, select {
+button, input, select, textarea {
   font:inherit; color:inherit; background:var(--field); border:1px solid var(--border);
   border-radius:.375rem; min-height:2.375rem; padding:.375rem .75rem; max-width:100%;
 }
-input, label select { width:100%; margin-top:.25rem; caret-color:var(--blue) }
+input, label select, textarea { width:100%; margin-top:.25rem; caret-color:var(--blue) }
 input::placeholder { color:var(--muted); opacity:1 }
 label, legend { display:block; font-size:.875rem; font-weight:600 }
 label input, select { font-size:1rem; font-weight:400 }
@@ -167,6 +167,17 @@ dialog {
 }
 dialog::backdrop { background:rgba(0,0,0,.55) }
 #confirmation .actions { justify-content:flex-end; margin-top:1.25rem }
+#contactEditor { width:min(94%,32rem) }
+#contactFields > *, #contactError { margin-top:.75rem }
+#contactKey { display:block; resize:vertical; overflow-wrap:anywhere }
+#contactKey:read-only { max-width:min(100%,32ch); border:none; padding:0; background:none; resize:none }
+#fetchName { margin-bottom:.25rem }
+#nameHelp { margin-top:.375rem }
+#fetchHelp:empty { display:none }
+#ownerInfo, #reportRows dd { white-space:pre-wrap }
+#ownerInfo { color:var(--ink); font-size:.875rem; padding-left:.75rem; border-left:3px solid var(--blue) }
+#contactForm .actions { margin-top:1rem }
+#contactForm .actions button { flex:1 }
 #nearby { width:min(94%,34rem); margin-top:clamp(1rem, 12dvh, 10rem) }
 #nearby p:not(:empty) { margin-top:.875rem; font-size:.9375rem }
 #nearby p:not(.error) { color:var(--muted) }
@@ -174,6 +185,7 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 .nearbyRow { display:flex; align-items:center; gap:.75rem; padding:.875rem 0; border-bottom:1px solid var(--rule) }
 .nearbyRow:last-child { padding-bottom:0; border:0 }
 .nearbyRow button { min-width:6.75rem }
+.nearbyRow .buttons { display:grid; gap:.375rem }
 .nearbyRow .mono { font-weight:600 }
 #pathInfo p, #pathInfo h3 { margin-top:1rem }
 #pathInfo h3 { color:var(--blue) }
@@ -339,10 +351,11 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #login h1 { font-size:1.25rem }
   .page select, #jump { font-size:1rem; padding:.375rem }
   #type { max-width:46% }
-  #contacts > .bar { flex-wrap:wrap }
-  #discover { order:3; width:100% }
-  #nearby { padding:1rem }
-  #nearby button, #discover, #confirmation button { min-height:44px }
+  #contacts > .actions button { flex:auto }
+  #nearby, #contactEditor { padding:1rem }
+  #contactKey { height:5.5rem }
+  #contactKey:read-only { height:4rem }
+  #nearby button, #contacts > .actions button, #confirmation button, #contactEditor button { min-height:44px }
   #discoverTypes button { padding:.375rem }
   .nearbyRow { align-items:start; display:grid; grid-template-columns:1fr auto; gap:.25rem }
   .nearbyRow .badge { display:none }
@@ -365,7 +378,15 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #quick { width:100% }
   .term-hd button { flex:auto }
   .nearbyRow { grid-template-columns:1fr }
+  .nearbyRow .buttons { display:flex; flex-wrap:wrap }
+  .nearbyRow .buttons button { flex:auto }
+  #contactKey { height:6.5rem }
+  #contactKey:read-only { height:5.5rem }
   #discoverTypes svg { display:none }
+}
+@supports (field-sizing:content) {
+  #contactKey, #contactKey:read-only { field-sizing:content; height:auto; min-height:3em; max-height:7.5em }
+  #contactKey:read-write { min-height:calc(3em + .75rem + 2px) }
 }
 @media (pointer:coarse) {
   .term-line { font-size:1rem }
