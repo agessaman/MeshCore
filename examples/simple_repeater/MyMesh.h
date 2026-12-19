@@ -30,6 +30,7 @@
 #include "helpers/bridges/ObserverBridgeControl.h"
 #define WITH_BRIDGE
 #include "helpers/esp32/WebConfigServer.h"   // defines WITH_WEBCONFIG on ESP32
+#include "helpers/WebConfigAutostartPolicy.h"
 #endif
 
 #ifdef WITH_SNMP
@@ -175,6 +176,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks
 #endif
 #ifdef WITH_WEBCONFIG
   WebConfigServer* _webconfig = NULL;  // heap-allocated while running, freed on stop
+  bool _wc_operator_stopped = false;    // `stop webconfig` this boot pauses autostart
+  bool _wc_autostart_retry = false;
+  bool _wc_autostart_fail_logged = false;
+  uint32_t _wc_autostart_last_attempt = 0;
+  bool ensureWebConfig();
+  void maybeAutostartWebConfig();
 #endif
 
 #if defined(WITH_MQTT_NEIGHBORS)

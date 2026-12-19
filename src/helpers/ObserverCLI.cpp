@@ -9,6 +9,7 @@
 
 #ifdef WITH_MQTT_BRIDGE
 #include "CommonCLI.h"   // StrHelper and shared CLI helpers
+#include "WebConfigAutostartPolicy.h"
 #include "OtaChannel.h"
 #include "ui/OtaDisplayStatus.h"
 #include "TxtDataHelpers.h"
@@ -127,7 +128,8 @@ static bool isObserverPrefsSetCommand(const char* config) {
       strncmp(config, "wifi.", 5) == 0 ||
       strncmp(config, "timezone", 8) == 0 ||
       strncmp(config, "alert", 5) == 0 ||
-      strncmp(config, "display.", 8) == 0;
+      strncmp(config, "display.", 8) == 0 ||
+      strncmp(config, "webconfig.", 10) == 0;
 }
 
 // Keep observer setters atomic from the caller's perspective. The live object
@@ -395,6 +397,24 @@ bool ObserverConfig::handleSetCmd(uint32_t sender_timestamp, const char* config,
       // Published to the bridge only once saved, so a rolled-back value never applies.
       MQTTBridge::setBreakerProbeMinutes(minutes);
       sprintf(reply, "OK - breaker probe every %u minutes", (unsigned)minutes);
+    }
+  } else if (memcmp(config, "webconfig.autostart ", 20) == 0) {
+    char val[8];
+    StrHelper::strncpy(val, &config[20], sizeof(val));
+    for (size_t n = strlen(val); n > 0 && (val[n - 1] == ' ' || val[n - 1] == '\r' || val[n - 1] == '\n'); --n) {
+      val[n - 1] = '\0';
+    }
+    if (!WebConfigAutostartPolicy::boardSupported()) {
+      strcpy(reply, "ERR: webconfig.autostart needs a board with PSRAM");
+    } else if (strcmp(val, "on") == 0 || strcmp(val, "off") == 0) {
+      // Read live by the loop: on starts the LAN panel once the network is up.
+      _mqtt_prefs.webconfig_autostart = val[1] == 'n' ? 1 : 0;
+      if (!persistObserverPrefs(reply)) return true;
+      strcpy(reply, _mqtt_prefs.webconfig_autostart
+                        ? "OK - webconfig starts on the LAN at every boot"
+                        : "OK - autostart off (a running webconfig stays up until 'stop webconfig')");
+    } else {
+      strcpy(reply, "Error: use on or off");
     }
   } else if (memcmp(config, "mqtt.selfheal ", 14) == 0) {
     const char* val = &config[14];
@@ -1052,6 +1072,13 @@ bool ObserverConfig::handleGetCmd(uint32_t sender_timestamp, const char* config,
   } else if (memcmp(config, "mqtt.breaker.interval", 21) == 0) {
     sprintf(reply, "> %u minutes",
             (unsigned)(MQTTConnectionPolicy::breakerProbeMs(_mqtt_prefs.mqtt_breaker_probe_min) / 60000UL));
+  } else if (memcmp(config, "webconfig.autostart", 19) == 0 &&
+             (config[19] == '\0' || config[19] == ' ' || config[19] == '\r' || config[19] == '\n')) {
+    if (!WebConfigAutostartPolicy::boardSupported()) {
+      strcpy(reply, "> off (needs PSRAM)");
+    } else {
+      sprintf(reply, "> %s", _mqtt_prefs.webconfig_autostart ? "on" : "off");
+    }
   } else if (memcmp(config, "mqtt.selfheal", 13) == 0) {
     const MQTTSelfHealPolicy::RtcRecord rec = ObserverSelfHealRtc::load();
     const uint8_t n = ObserverSelfHealRtc::lastCount(rec);

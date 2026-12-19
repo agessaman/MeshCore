@@ -85,8 +85,10 @@ bool ESP32Board::startOTAUpdate(const char* id, char reply[], bool force_ap) {
     return true;
   }
   if (!HttpPort80Lease::acquire(HttpPort80Lease::Owner::Ota)) {
-    snprintf(reply, 160, "Error: port 80 is in use by %s",
-             HttpPort80Lease::ownerName());
+    snprintf(reply, 160, "Error: port 80 is in use by %s%s",
+             HttpPort80Lease::ownerName(),
+             HttpPort80Lease::current().load() == HttpPort80Lease::Owner::WebConfig
+                 ? " - 'stop webconfig' first" : "");
     return false;
   }
 

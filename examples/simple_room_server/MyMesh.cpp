@@ -1344,16 +1344,23 @@ void MyMesh::formatPacketStatsReply(char *reply) {
 }
 
 #ifdef WITH_WEBCONFIG
+bool MyMesh::ensureWebConfig() {
+  if (_webconfig) return true;
+  _webconfig = new (std::nothrow) WebConfigServer(&_prefs, _cli.getObserverPrefs(), this,
+                                   self_id.pub_key, getFirmwareVer(), getBuildDate(), getRole(),
+                                   _cli.getBoard()->getManufacturerName());
+  return _webconfig != NULL;
+}
+
 bool MyMesh::startWebConfig(bool force_ap, char* reply) {
   if (_webconfig && (_webconfig->isRunning() || _webconfig->isStopping())) {
     strcpy(reply, _webconfig->isStopping() ? "Err: webconfig still stopping, retry shortly"
                                            : "Err: webconfig already running");
     return true;
   }
-  if (!_webconfig) {
-    _webconfig = new WebConfigServer(&_prefs, _cli.getObserverPrefs(), this,
-                                     self_id.pub_key, getFirmwareVer(), getBuildDate(), getRole(),
-                                     _cli.getBoard()->getManufacturerName());
+  if (!ensureWebConfig()) {
+    strcpy(reply, "Err: out of memory");
+    return true;
   }
   if (force_ap) {
     // The setup AP owns WiFi outright; refuse while the bridge holds the STA.
@@ -1373,7 +1380,47 @@ bool MyMesh::startWebConfig(bool force_ap, char* reply) {
   return true;
 }
 
+// webconfig.autostart: LAN panel on every boot, unpinned so failover and
+// stall recovery stay free. A failed start retries; an operator stop holds.
+void MyMesh::maybeAutostartWebConfig() {
+  const MQTTPrefs* obs = _cli.getObserverPrefs();
+  if (obs == NULL || !obs->webconfig_autostart) return;
+  if (!WebConfigAutostartPolicy::boardSupported()) return;  // a prefs file from a PSRAM board
+  WebConfigAutostartPolicy::Input in = {};
+  in.enabled = true;
+  in.setup_complete = mqttNetworkSetupComplete(obs);
+  in.link_connected = activeNetworkLink().isConnected();
+  in.running = _webconfig && _webconfig->isRunning();
+  in.stopping = _webconfig && _webconfig->isStopping();
+  in.operator_stopped = _wc_operator_stopped;
+  in.retry_armed = _wc_autostart_retry;
+  in.last_attempt = _wc_autostart_last_attempt;
+  const uint32_t now = millis();
+  if (!WebConfigAutostartPolicy::shouldStart(in, now)) return;
+
+  _wc_autostart_last_attempt = now;
+  char reply[160];
+  if (!ensureWebConfig()) {
+    strcpy(reply, "Err: out of memory");
+  } else if (_webconfig->startLanMode(false, reply, false /*pin_network*/)) {
+    _wc_autostart_retry = false;
+    _wc_autostart_fail_logged = false;
+    Serial.printf("WC autostart: %s\n", reply);
+    return;
+  }
+  _wc_autostart_retry = true;
+  if (!_wc_autostart_fail_logged) {
+    Serial.printf("WC autostart: %s (retrying every 30 s)\n", reply);
+    _wc_autostart_fail_logged = true;
+  }
+}
+
 bool MyMesh::stopWebConfig(char* reply) {
+  _wc_operator_stopped = true;  // also pauses an autostart still waiting to start
+  if (WebConfigServer::isRebootPending()) {
+    strcpy(reply, "Err: webconfig is rebooting the node to apply settings");
+    return true;
+  }
   if (!_webconfig || !_webconfig->isRunning()) {
     strcpy(reply, "Err: webconfig not running");
     return true;
@@ -1718,6 +1765,7 @@ void MyMesh::loop() {
       _webconfig = NULL;
     }
   }
+  maybeAutostartWebConfig();
 #endif
 
 #if defined(WITH_MQTT_BRIDGE) && defined(OTA_MANIFEST_BASE)

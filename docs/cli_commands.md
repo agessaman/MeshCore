@@ -1504,6 +1504,17 @@ See [Recover one broker](../MQTT_IMPLEMENTATION.md#recover-one-broker).
 
 ---
 
+#### View or change webconfig autostart (MQTT observer only, ESP32 with PSRAM)
+**Usage:**
+- `get webconfig.autostart`
+- `set webconfig.autostart <on|off>`
+
+**Default:** `off`
+
+> **Note:** Only boards with PSRAM support this; on others `set` is refused and `get` shows `off (needs PSRAM)`, because an always-on portal takes internal heap the MQTT TLS connections need. When on, the node starts the LAN web portal by itself on every boot once its network has an address (admin password login, same as `start webconfig`), and retries every 30 s if the start fails. It never raises the open setup AP. The autostarted portal does not pin the network route, so Ethernet/WiFi failover and WiFi stall recovery keep working. `stop webconfig` pauses autostart until the next reboot. While the portal runs it holds port 80, so `start ota` needs `stop webconfig` first. Turning it off does not stop a running portal.
+
+---
+
 #### View or change the NTP server (MQTT observer only)
 **Usage:**
 - `get mqtt.ntp`

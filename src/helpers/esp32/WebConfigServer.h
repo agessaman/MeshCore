@@ -6,8 +6,8 @@
 //  - SETUP: open SoftAP + captive portal, raised automatically on first boot
 //    when no WiFi is configured (wifi_ssid empty), or manually via
 //    `start webconfig ap`. Save -> reboot; auto-stops after an idle timeout.
-//  - LAN: bound to the selected network, started via `start webconfig`,
-//    admin-password login required. First-run Ethernet uses a random one-time
+//  - LAN: bound to the selected network, started via `start webconfig` (or at
+//    boot with `set webconfig.autostart on`), admin-password login required. First-run Ethernet uses a random one-time
 //    login code and requires the operator to replace the admin password.
 //
 // Concurrency model: AsyncWebServer handlers run on the async_tcp task and
@@ -20,8 +20,8 @@
 // call. This lets a stopped session be reclaimed without deleting an
 // AsyncWebServer that may still be referenced by a partially received request.
 //
-// No persisted state: everything here is RAM-only, so prefs-file layouts
-// (fleet-critical) are untouched.
+// No persisted state here: everything is RAM-only. The autostart switch lives
+// in MQTTPrefs (webconfig.autostart) and is read by the host loop.
 
 #if defined(ESP_PLATFORM) && defined(WITH_MQTT_BRIDGE)
 
@@ -84,7 +84,8 @@ public:
   static bool isRebootPending();
 
   bool startSetupMode(char reply[]);   // open SoftAP + DNS captive portal
-  bool startLanMode(bool initial_setup, char reply[]);  // bind to the selected network
+  // Bind to the selected network; pin_network holds failover off for the session.
+  bool startLanMode(bool initial_setup, char reply[], bool pin_network = true);
   void requestStop();                  // stop listening and detach this session
   void tick(uint32_t now);             // call every loop iteration
 
@@ -211,7 +212,7 @@ private:
   uint8_t _board_cmds = 0;
   bool _board_cmds_probed = false;
 
-  void createServer();
+  bool createServer();  // false when the listener did not reach LISTEN
   void registerRoutes();
   typedef void (WebConfigServer::*RequestHandler)(AsyncWebServerRequest*);
   // locked=false only for handlers that touch no _mux-guarded state.
