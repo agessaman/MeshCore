@@ -44,11 +44,10 @@ function remoteCommands(room) {
   return table;
 }
 
-function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmAction}) {
+function setupAdmin({link, $, element, readings, now, contacts, resolveHash, stamp, confirmAction}) {
   const {cmd} = Companion;
   const sessions = new Map();
   const role = bits => ["Guest", "Read only", "Read/write", "Admin"][bits & 3];
-  const titles = {status:"Status", telemetry:"Telemetry", neighbors:"Neighbors", acl:"Access list", about:"About"};
   const actions = [
     ["Quick actions", "", "Command", "Tab to complete · ↑ ↓ for history · Esc to dismiss"],
     ["Change name", "set name ", "Node name", "Up to 31 UTF-8 bytes"],
@@ -64,6 +63,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
   ];
   const quick = $("quick"), command = $("command"), result = $("remoteResult");
   const panels = [...$("remotePanels").children];
+  const panelButton = name => panels.find(button => button.dataset.panel === name);
   const log = $("transcript"), suggestions = $("suggestions"), status = $("cliStatus");
   const nearEnd = () => log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
   const privateLine = line => /password|passwd|prv\.key|\.pwd|\.pass|\.secret|\.token|\.psk|snmp\.community/i.test(line);
@@ -131,7 +131,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     $("remoteTools").hidden = !login;
     if (!login) {
       $("consoleForm").hidden = true;
-      $("transcript").replaceChildren();
+      log.replaceChildren();
       $("reportRows").replaceChildren();
       return;
     }
@@ -151,20 +151,21 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
       return;
     }
     const report = reports[panel];
-    $("reportName").textContent = titles[panel];
-    $("refreshRemote").setAttribute("aria-label","Refresh " + titles[panel].toLowerCase());
+    const title = panel === "acl" ? "Access list" : panelButton(panel).textContent;
+    $("reportName").textContent = title;
+    $("refreshRemote").setAttribute("aria-label","Refresh " + title.toLowerCase());
     $("reportRows").replaceChildren();
     $("moreNeighbors").hidden = !report?.more;
     $("reportTime").textContent = report ? "Updated " + stamp(report.time) +
       (report.total !== undefined ? " · " + report.rows.length + " of " + report.total : "") +
       (report.columns || report.rows.length ? "" : " · No entries") :
-      "Choose Refresh to request " + titles[panel].toLowerCase() + " from this node.";
+      "Choose Refresh to request " + title.toLowerCase() + " from this node.";
     if (!report) return;
     for (const [heading,rows] of report.columns || [["",report.rows]]) {
       const column = element("div","");
       if (heading) column.append(element("h4",heading));
       const list = element("dl","");
-      for (const [label,value] of rows) list.append(element("dt",label),element("dd",value));
+      readings(list, rows);
       column.append(list);
       $("reportRows").append(column);
     }
@@ -238,7 +239,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     } finally {
       draw();
       if (current === session && !closed && document.activeElement === document.body) {
-        const next = session.login ? panels.find(button => button.dataset.panel === session.panel) : $("remotePassword");
+        const next = session.login ? panelButton(session.panel) : $("remotePassword");
         if (token && !command.disabled && matchMedia("(pointer:fine)").matches) command.focus({preventScroll:true});
         else (focus?.offsetWidth ? focus : next).focus({preventScroll:true});
       }
@@ -251,7 +252,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
       if (!login.admin) throw Error("This node requires an admin login to read its name.");
       const token = nextToken();
       const frame = await exchange(contact, key =>
-        cmd.cli(key.slice(0,12),Math.floor(Date.now()/1000),token + "get name"), "cli", token, progress);
+        cmd.cli(key.slice(0,12),now(),token + "get name"), "cli", token, progress);
       if (!frame.body.startsWith(token + "> ")) throw Error("The node did not return a name.");
       return {name:frame.body.slice(token.length + 2)};
     }
@@ -280,21 +281,6 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     if (current === session) choose();
   });
 
-  function statusColumns(s) {
-    const radio = [
-      ["Battery", (s.mv/1000).toFixed(3) + " V"], ["Uptime", Math.floor(s.uptime/3600) + " h " + Math.floor(s.uptime/60)%60 + " min"],
-      ["TX queue",s.queue], ["Noise floor",s.noise + " dBm"], ["Last RSSI",s.rssi + " dBm"], ["Last SNR",s.snr + " dB"],
-      ["TX airtime",s.txAir + " s"]
-    ];
-    if (s.rxAir !== undefined) radio.push(["RX airtime",s.rxAir + " s"]);
-    const packets = [["Received",s.received], ["Sent",s.sent], ["Flood RX / TX",s.rxFlood + " / " + s.txFlood],
-      ["Direct RX / TX",s.rxDirect + " / " + s.txDirect], ["Error flags","0x" + s.errors.toString(16)]];
-    if (s.directDups !== undefined) packets.push(["Duplicates (flood / direct)",s.floodDups + " / " + s.directDups]);
-    if (s.rxErrors !== undefined) packets.push(["Receive errors",s.rxErrors]);
-    if (s.posted !== undefined) packets.push(["Posts / pushes",s.posted + " / " + s.pushes]);
-    return [["Device and radio",radio],["Packets",packets]];
-  }
-
   function refresh(more) {
     const {panel,reports} = current;
     const previous = more ? reports.neighbors.rows : [];
@@ -303,8 +289,8 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
       neighbors:[key => cmd.neighbors(key,previous.length),0x8c], acl:[cmd.acl,0x8c]
     }[panel];
     send(make,code,(session,frame,contact) => {
-      const report = {time:Math.floor(Date.now()/1000)};
-      if (panel === "status") report.columns = statusColumns(Companion.remoteStatus(frame.data,contact.type === 3));
+      const report = {time:now()};
+      if (panel === "status") report.columns = statusRows({remote:Companion.remoteStatus(frame.data,contact.type === 3)});
       if (panel === "telemetry") report.rows = frame.readings;
       if (panel === "about") {
         const {firmware,name,owner} = Companion.ownerInfo(frame.data);
@@ -514,8 +500,8 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
     const token = nextToken();
     send(key => {
       if (line.length < 2 || line.endsWith(" ")) throw Error("Enter a command or value.");
-      const size = new TextEncoder().encode(value).length;
-      if (/^password /.test(line) && new TextEncoder().encode(line.slice(9)).length > 15) throw Error("Password exceeds 15 UTF-8 bytes.");
+      const size = Companion.byteLength(value);
+      if (/^password /.test(line) && Companion.byteLength(line.slice(9)) > 15) throw Error("Password exceeds 15 UTF-8 bytes.");
       if (start === "password " && command.value !== value) throw Error("Remove spaces at the start or end of the password.");
       if (start === "set name " && size > 31) throw Error("Name exceeds 31 UTF-8 bytes.");
       if (start === "set radio ") {
@@ -530,7 +516,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
           throw Error("Check the value and try again.");
         }
       }
-      const data = cmd.cli(key.slice(0,12),Math.floor(Date.now()/1000),token + line);
+      const data = cmd.cli(key.slice(0,12),now(),token + line);
       command.value = draft = "";
       position = -1;
       if (!secret && current.history.at(-1) !== line) {
@@ -563,7 +549,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmActi
       pending?.reject?.(Error("Radio disconnected."));
       sessions.clear();
       select(null);
-      $("transcript").replaceChildren();
+      log.replaceChildren();
       $("reportRows").replaceChildren();
     }
   };

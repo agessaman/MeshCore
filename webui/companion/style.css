@@ -22,7 +22,7 @@
 ::selection { color:white; background:#0a53be }
 body { overflow-wrap:anywhere }
 svg { width:1.15rem; height:1.15rem; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
-h1, h2, [data-icon], .bar, .actions, .line, .check, header, nav, #connection, #compose { display:flex; align-items:center; gap:.5rem }
+h1, h2, #threads h3, .date, .term-hd, .term-line, [data-icon], .bar, .actions, .line, .check, header, nav, #connection, #compose { display:flex; align-items:center; gap:.5rem }
 h1, h2 { line-height:1.25; font-size:1.25rem }
 h2, h3, h4, strong { font-weight:600 }
 h3 { font-size:1rem }
@@ -57,11 +57,10 @@ button.danger { border-color:currentColor }
 }
 #login { margin:clamp(1rem,15vh,10rem) auto 1rem; width:min(92%,27rem); padding:1.5rem }
 #login h1 { color:var(--blue); font-size:1.65rem; letter-spacing:-.03em }
-#login h1 svg, header h1 svg { width:1.65rem; height:1.65rem }
 #login code { white-space:nowrap }
 #login .primary { width:100% }
 #login > * + *, .panel > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
-main { height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--bg) }
+main { height:100vh; height:100dvh; background:var(--bg) }
 @media (min-width:86rem) and (min-height:40rem) {
   body:has(main:not([hidden])) { background:var(--canvas); padding:1.5rem }
   main {
@@ -74,7 +73,6 @@ header {
   justify-content:space-between; padding:0 1.25rem; border-bottom:1px solid #495057;
 }
 header h1 { color:#6ea8fe; margin-right:1.25rem; max-width:24% }
-#node, #title, .line strong, .line small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 header button { color:#e9ecef; border-color:#adb5bd }
 header button:hover { background:#343a40; border-color:#fff }
 header .plain, nav button { color:#ced4da; border:0 }
@@ -88,21 +86,20 @@ nav button { padding:0 1rem; height:100%; border-radius:0; font-size:.9375rem }
 nav [aria-current] { color:white; background:#343a40; box-shadow:inset 0 -3px #6ea8fe }
 .count { min-width:1.375rem; padding:.125rem .4rem; border-radius:999px; font-weight:650; font-size:.75rem; text-align:center }
 #notice, #volatile { padding:.5rem 1rem; background:var(--card); color:var(--blue); border-bottom:1px solid var(--rule) }
-section, article, aside, #log, #panels, #settingsIndex { min-height:0; flex:1 }
+section, article, aside, #log, #panels, #settingsIndex, #admin, .term-buffer { min-height:0; flex:1 }
 #chats, #device { display:grid; grid-template-rows:100%; grid-template-columns:clamp(19rem,29%,25rem) 1fr }
-article, aside { display:flex; flex-direction:column }
-aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rule) }
+main, article, aside, #remoteTools, #consoleForm, .term { display:flex; flex-direction:column }
+aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid var(--rule) }
 .search { position:relative; padding:1rem }
 .search svg { position:absolute; left:1.75rem; color:var(--muted) }
 .search input { margin:0; padding-left:2.375rem; padding-right:2.5rem; font-size:.9375rem }
 .search input::-webkit-search-cancel-button { appearance:none }
-.search .clear { position:absolute; right:1.375rem; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:2rem; height:2rem; padding:0; margin:0; border:0; border-radius:50%; background:none; color:var(--muted); cursor:pointer }
+.search .clear { position:absolute; right:1.375rem; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:2rem; height:2rem; padding:0; border:0; border-radius:50%; color:var(--muted) }
 .search .clear svg { position:static }
 .search .clear:hover, .search .clear:focus-visible { color:var(--ink); background:var(--hover) }
-.search .clear[hidden] { display:none }
-#threads, #log, #panels, #settingsIndex { overflow:auto; overscroll-behavior:contain }
+#threads, #log, #panels, #settingsIndex, .listing, .record { overflow:auto; overscroll-behavior:contain }
 #threads h3, .date {
-  display:flex; align-items:center; gap:.5rem; color:var(--muted);
+  color:var(--muted);
   font-size:.8rem; text-transform:uppercase; letter-spacing:.08em; font-weight:700;
 }
 #threads h3 { padding:.5rem 1rem; background:var(--card); position:sticky; top:0; z-index:1 }
@@ -124,7 +121,7 @@ aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rul
   display:inline-grid; place-items:center; width:2.5rem; height:2.5rem; border-radius:.5rem;
   color:var(--muted); background:color-mix(in srgb,currentColor 11%,transparent); flex:none;
 }
-.badge svg { width:1.375rem; height:1.375rem }
+.badge svg, .tools h2 svg, #settingsIndex svg { width:1.375rem; height:1.375rem }
 .role-1 { color:var(--orange) }
 .role-2, .role-channel { color:var(--blue) }
 .role-3 { color:var(--direct) }
@@ -132,7 +129,7 @@ aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rul
 .star, .favorite[aria-pressed=true] svg { color:var(--star); fill:currentColor }
 .star { width:1rem; height:1rem }
 .favorite svg { width:1.35rem; height:1.35rem }
-#chatBar, #compose { padding:.875rem 1.5rem; background:var(--card); border-bottom:1px solid var(--rule) }
+#chatBar, #compose { padding:.875rem 1.5rem; background:var(--card) }
 #title { font-size:1.125rem }
 #log { padding:0 1.5rem 1.5rem }
 #log p, #threads p { color:var(--muted); padding:1rem; text-align:center }
@@ -153,7 +150,8 @@ button.inline { display:inline; min-height:1.5rem; padding:0; border:0; font:inh
 .inline:hover, button.path, button.resend { text-decoration:underline }
 button.resend { font-weight:650 }
 button.sender { font-size:.875rem; font-weight:650; text-align:left }
-button.contactName { color:inherit; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#node, #title, .line strong, .line small, button.contactName { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+button.contactName { color:inherit }
 .contactName:focus-visible { outline-offset:-2px }
 .mention {
   background:var(--tint); color:var(--blue); font-weight:600; padding:0 .25rem;
@@ -172,13 +170,12 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #contactKey { display:block; resize:vertical; overflow-wrap:anywhere }
 #contactKey:read-only { max-width:min(100%,32ch); border:none; padding:0; background:none; resize:none }
 #fetchName { margin-bottom:.25rem }
-#nameHelp { margin-top:.375rem }
-#fetchHelp:empty { display:none }
+#nameHelp, #channelFields small:not(:empty) { margin-top:.375rem }
 #ownerInfo, #reportRows dd { white-space:pre-wrap }
 #ownerInfo { color:var(--ink); font-size:.875rem; padding-left:.75rem; border-left:3px solid var(--blue) }
 #contactForm .actions { margin-top:1rem }
 #contactForm .actions button { flex:1 }
-#nearby { width:min(94%,34rem); margin-top:clamp(1rem, 12dvh, 10rem) }
+#nearby { width:min(94%,34rem); margin-top:clamp(1rem,12dvh,10rem) }
 #nearby p:not(:empty) { margin-top:.875rem; font-size:.9375rem }
 #nearby p:not(.error) { color:var(--muted) }
 #discoverTypes button { flex:auto }
@@ -191,21 +188,21 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #signalHelp { margin-top:.5rem }
 #pathInfo p, #pathInfo h3 { margin-top:1rem }
 #pathInfo h3 { color:var(--blue) }
-#pathInfo ol { padding-left:1.5rem; margin:.5rem 0 }
+#pathInfo ol, #pathInfo button { margin:.5rem 0 }
+#pathInfo ol { padding-left:1.5rem }
 #pathInfo li { padding:.5rem 0; border-bottom:1px solid var(--rule) }
 #pathInfo li::marker { color:var(--muted); font-size:.875rem }
 #pathInfo code { display:inline-block; width:4.25rem; color:var(--direct) }
-#pathInfo button { margin:.5rem 0 }
-#pathInfo .receptions { margin:.5rem 0; padding-left:1.25rem }
+#pathInfo .receptions { padding-left:1.25rem }
 #pathInfo .receptions li { padding:.625rem 0 }
 #pathInfo .heardRoute { font-size:.9375rem; margin:.125rem 0 }
 #pathInfo .heardRoute code, #pathInfo .packetHash { width:auto }
 #pathInfo .packetHash { user-select:all }
-#admin { flex:1; min-height:0; overflow:auto; padding:1.25rem 1.5rem }
+#admin { overflow:auto; padding:1.25rem 1.5rem }
 #remoteLogin { max-width:26rem; margin:clamp(1rem,8vh,6rem) auto 0 }
 #remoteLogin h3 { font-size:1.25rem }
 #remoteLogin svg { color:var(--blue); width:1.5rem; height:1.5rem }
-#admin p, #commandHint, #reportTime { color:var(--muted); font-size:.875rem }
+#admin p { color:var(--muted); font-size:.875rem }
 #remoteLogin > * + *, #reportRows { margin-top:.875rem }
 #remotePanels { display:flex; gap:.25rem; flex-wrap:wrap; margin:.875rem 0 1.25rem; border-bottom:1px solid var(--rule) }
 #remotePanels button { color:var(--muted); border:0; border-radius:0 }
@@ -214,7 +211,6 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #reportRows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1.5rem 2.5rem }
 #reportRows h4 { font-size:.9375rem; color:var(--blue); padding-bottom:.5rem }
 #reportRows dt { padding-right:.5rem }
-#remoteTools, #consoleForm { display:flex; flex-direction:column }
 #remoteTools:has(#consoleForm:not([hidden])) { height:100% }
 #remoteTools > :not(#consoleForm) { flex:none }
 #consoleForm { flex:1; min-height:18rem; gap:.5rem }
@@ -227,17 +223,17 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 /* The webconfig terminal keeps the same reply colors in both themes. */
 .term {
   --dim:#a1afc0; --green:#57c26e; --focus:#58a6ff; color-scheme:dark;
-  flex:1; min-height:15rem; display:flex; flex-direction:column; overflow:hidden;
+  flex:1; min-height:15rem; overflow:hidden;
   background:#0b0e12; color:#d7e0ea; border:1px solid #202832; border-radius:12px; font:.875rem/1.5 var(--mono);
 }
-.term-hd, .term-line { display:flex; align-items:center; gap:.5rem; padding:.5rem .75rem }
+.term-hd, .term-line { padding:.5rem .75rem }
 .term-hd { background:#11161d; border-bottom:1px solid #202832 }
 .term button, #quick { background:transparent; color:var(--dim); border-color:#566474; font:inherit; padding:.125rem .5rem }
 .term button { flex:none }
 .term button:hover, #quick:hover { color:white; border-color:var(--dim) }
 #quick { width:16rem; margin-right:auto; text-overflow:ellipsis }
 #quick option { background:#11161d }
-.term-buffer { flex:1; min-height:0; position:relative }
+.term-buffer { position:relative }
 #transcript { height:100%; padding:.75rem; white-space:pre-wrap; overflow:auto; outline-offset:-3px }
 #transcript .prompt { color:white; margin-top:.6em }
 #transcript .prompt:before { content:"> "; color:var(--green) }
@@ -256,29 +252,26 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #cliStatus:not(:empty) { padding:.375rem .75rem; color:#e3b341 }
 .term-line { color:var(--green); background:#0e131a; border-top:1px solid #202832; border-radius:0 0 11px 11px }
 #commandPrefix { color:white }
-#commandPrefix:empty { display:none }
 #command {
   flex:1; margin:0; padding:0; border:0; border-radius:0; background:none; font:inherit; color:white; caret-color:var(--green);
 }
-#command:disabled { display:none }
 #command:focus-visible { outline:none }
 .term-line:has(#command:focus-visible) { box-shadow:inset 0 0 0 2px var(--focus) }
 #command::placeholder { color:var(--dim) }
 #cliRun { margin-left:auto }
 #cliRun:hover { color:var(--green) }
-#compose { border-top:1px solid var(--rule); border-bottom:none }
+#compose { border-top:1px solid var(--rule) }
 #body { margin:0; flex:1 }
 #compose button, #body { min-height:2.75rem }
-#back, #jump { display:none }
-#panels { overflow:auto; padding:1.5rem max(1rem, (100% - 43rem)/2) 3rem }
+#back, #jump, #fetchHelp:empty, #command:disabled, #commandPrefix:empty { display:none }
+#panels { padding:1.5rem max(1rem, (100% - 43rem)/2) 3rem }
 .actions { margin-top:.75rem; flex-wrap:wrap }
 .directory { display:grid; grid-template-columns:clamp(25rem,37%,32rem) 1fr; grid-template-rows:100% }
-.listing, .record { overflow:auto; overscroll-behavior:contain; scroll-padding-block:.5rem; padding-bottom:2rem }
-.listing { overflow-anchor:none; background:var(--card); border-right:1px solid var(--rule) }
+.listing, .record { scroll-padding-block:.5rem; padding-bottom:2rem }
+.listing { overflow-anchor:none }
 .tools { padding:1rem }
-.tools h2 svg, #settingsIndex svg { width:1.375rem; height:1.375rem; color:var(--blue) }
+.tools h2 svg, #settingsIndex svg { color:var(--blue) }
 .tools select { width:auto; max-width:48% }
-.tools .actions { margin-top:.75rem }
 .tools .actions button { flex:auto; padding-inline:.5rem }
 .tools .search { padding:.75rem 0 0 }
 .tools .search > svg { top:calc(50% + .375rem); transform:translateY(-50%); left:.75rem; pointer-events:none }
@@ -292,7 +285,7 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 .hint button { margin-top:.75rem; color:var(--ink) }
 .directory ul, .transcript { list-style:none; padding:0 }
 .entry { display:flex; align-items:center; padding-right:.5rem; border-top:1px solid var(--rule) }
-.entry:last-child { border-bottom:1px solid var(--rule) }
+#chatBar, .entry:last-child { border-bottom:1px solid var(--rule) }
 .entry .summary { text-align:left; border:0; border-radius:0; gap:.75rem; padding:.75rem .5rem .75rem 1rem }
 .entry .summary:focus-visible { outline-offset:-3px }
 .entry .favorite, .entry .link { flex:none; padding-inline:.5rem }
@@ -301,7 +294,7 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 .recordContent { margin:auto; max-width:44rem; padding:2rem }
 .recordHeader .bar { gap:1rem }
 .recordHeader .badge { width:3.25rem; height:3.25rem }
-.recordHeader svg { width:1.65rem; height:1.65rem }
+h1 svg, .recordHeader svg { width:1.65rem; height:1.65rem }
 .recordHeader small { margin-top:.25rem }
 .record h2 { font-size:1.375rem }
 .record h3 { padding-top:1.125rem; margin:1.25rem 0 .5rem; border-top:1px solid var(--rule) }
@@ -323,7 +316,6 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #channelEditor { width:min(94%,31rem) }
 #removeTitle { text-wrap:balance }
 #channelFields > :not(:empty), #sharing > * + *, #removeChannel > * + * { margin-top:1rem }
-#channelFields small:not(:empty), #keyHelp { margin-top:.375rem }
 #channelFields input[aria-invalid=true] { border-color:var(--danger) }
 .methods { display:flex }
 .methods button { flex:1; padding:.5rem .25rem }
@@ -331,7 +323,6 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #byKey { border-radius:0 .375rem .375rem 0 }
 .methods [aria-pressed=true] { color:var(--blue); background:var(--tint); border-color:currentColor; z-index:1 }
 #channelFields .actions, #sharing .actions, #removeChannel .actions { justify-content:flex-end }
-#channelFields .actions { flex-wrap:wrap }
 #cancel { margin-left:.25rem }
 #replaceChannel { color:var(--orange); border-color:currentColor }
 #channelFields .actions:has(#replaceChannel:not([hidden])) { display:grid; grid-template-columns:1fr 1fr }
@@ -339,40 +330,13 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #channelFields .actions:has(#replaceChannel:not([hidden])) #cancel { margin:0 }
 #rescan { margin-top:.875rem }
 #nearby .bar:has(#scanStatus) { align-items:baseline }
-.directory button, .directory select, .directory input:not([type=checkbox]), .directory .check,
-#undoFavorite, dialog:not(#pathView) button, dialog:not(#pathView) .check, dialog:not(#pathView) select,
-dialog:not(#pathView) input:not([type=checkbox]) { min-height:44px; min-width:44px }
+.directory button, .directory select, .directory input:not([type=checkbox]), .directory .check, #undoFavorite,
+dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { min-height:44px; min-width:44px }
 @media (min-width:56.001rem) {
   .recordContent { padding-block:1.5rem }
   .record h3, .record .maintenance { margin-top:1rem; padding-top:.75rem }
   .entry[aria-current] { background:var(--tint) }
   .entry[aria-current] strong { color:var(--blue) }
-}
-@media (max-width:56rem) {
-  .directory { display:flex }
-  .listing, .record { flex:1; border:none }
-  .directory:not(.showing) .record, .directory.showing .listing { display:none }
-  .recordContent { padding:.5rem 1rem 1rem }
-  .record .return { display:flex; margin-bottom:.625rem; color:var(--blue); padding-left:0 }
-  .return svg { width:1.25rem }
-  .tools { padding:.75rem }
-}
-@media (max-width:34rem) {
-  .entry { padding-right:.25rem }
-  .entry .summary { padding:.75rem .25rem .75rem .75rem; gap:.625rem }
-  .entry .line small { font-size:.8125rem }
-  .entry .link { min-width:4.5rem }
-  .directory h2 { font-size:1.125rem }
-  #channelEditor { padding:1rem }
-  .tools .actions { gap:.375rem }
-  .tools .actions button { padding-inline:.375rem; gap:.25rem }
-  .record .actions button { flex:auto }
-}
-@media (max-width:23rem) {
-  .tools .actions svg { display:none }
-  .entry .summary { gap:.375rem; padding-left:.5rem }
-  .entry .badge { width:2rem; height:2.25rem }
-  .entry .link { padding-inline:.25rem; min-width:4rem }
 }
 #device { grid-template-columns:minmax(14rem,23%) 1fr }
 #settingsIndex { padding:1.5rem 0 }
@@ -405,6 +369,13 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #logout { border:0; padding:.5rem }
 }
 @media (max-width:56rem) {
+  .directory { display:flex }
+  .listing, .record { flex:1; border:none }
+  .directory:not(.showing) .record, .directory.showing .listing { display:none }
+  .recordContent { padding:.5rem 1rem 1rem }
+  .record .return { display:flex; margin-bottom:.625rem; color:var(--blue); padding-left:0 }
+  .return svg { width:1.25rem }
+  .tools { padding:.75rem }
   #admin { padding:1rem }
   #remotePanels button { padding:.375rem .25rem; font-size:.8125rem }
   header { flex-wrap:wrap; gap:.25rem; padding:.375rem .75rem 0 }
@@ -435,7 +406,6 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #chatActions { gap:.125rem }
   #chatActions button, .actions button { padding:.375rem .5rem }
   .panel + .panel { margin-top:1rem }
-  #threads button { padding:.75rem 1rem }
   #chatBar { gap:.25rem; padding-left:.5rem }
   #route { font-size:.8125rem }
   #chatActions button { flex:none }
@@ -446,13 +416,19 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   header:has(nav[hidden]) { padding-bottom:.375rem }
 }
 @media (max-width:34rem) {
+  .entry { padding-right:.25rem }
+  .entry .summary { padding:.75rem .25rem .75rem .75rem; gap:.625rem }
+  .entry .line small { font-size:.8125rem }
+  .directory h2 { font-size:1.125rem }
+  .tools .actions { gap:.375rem }
+  .tools .actions button { padding-inline:.375rem; gap:.25rem }
+  .record .actions button { flex:auto }
   nav button { font-size:.875rem; gap:.25rem }
   nav svg { display:none }
   #connection { max-width:calc(100% - 6rem) }
-  #login { padding:1rem }
   #login h1 { font-size:1.25rem }
   #jump { font-size:1rem; padding:.375rem }
-  #nearby, #contactEditor { padding:1rem }
+  #login, #nearby, #contactEditor, #channelEditor { padding:1rem }
   #contactKey { height:5.5rem }
   #contactKey:read-only { height:4rem }
   #discoverTypes button { padding:.375rem }
@@ -461,12 +437,15 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .nearbyRow small { font-size:.8125rem }
   .term-hd, .term-line { padding:.375rem .5rem; gap:.375rem }
   .term button, #quick { padding-inline:.375rem; min-height:44px }
-  .term-line { font-size:1rem }
-  #suggestions [role=option] { min-height:44px; flex-wrap:wrap; gap:0 .75rem }
+  #suggestions [role=option] { flex-wrap:wrap; gap:0 .75rem }
   #admin { padding:.75rem }
   #remotePanels { margin:.5rem 0 .75rem }
 }
 @media (max-width:23rem) {
+  .tools .actions svg { display:none }
+  .entry .summary { gap:.375rem; padding-left:.5rem }
+  .entry .badge { width:2rem; height:2.25rem }
+  .entry .link { padding-inline:.25rem; min-width:4rem }
   header { padding-inline:.375rem }
   header h1 svg, #settingsIndex svg { display:none }
   nav button { font-size:.8125rem }
@@ -486,12 +465,13 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #contactKey, #contactKey:read-only { field-sizing:content; height:auto; min-height:3em; max-height:7.5em }
   #contactKey:read-write { min-height:calc(3em + .75rem + 2px) }
 }
-@media (pointer:coarse) {
+@media (pointer:coarse), (max-width:34rem) {
   .term-line { font-size:1rem }
   #suggestions [role=option] { min-height:44px }
-  button, input, select, summary, .check { min-height:44px }
+}
+@media (pointer:coarse) {
+  button, input, select, .check { min-height:44px }
   .check input { height:24px; width:24px }
   .plain, #logout { min-width:44px }
-  summary { padding-block:.625rem }
   button.inline { min-height:2rem }
 }

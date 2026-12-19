@@ -212,7 +212,7 @@ const Companion = (() => {
     },
     clearChannel: index => bytes(32, index, new Uint8Array(48)),
     direct: (prefix, time, body) => bytes(2, 0, 0, word(time), unhex(prefix, 6), text(body, 160)),
-    group: (index, time, body, sender) => bytes(3, 0, index, word(time), text(body, 158 - encoder.encode(sender).length)),
+    group: (index, time, body, sender) => bytes(3, 0, index, word(time), text(body, 158 - byteLength(sender))),
     advert: flood => bytes(7, Number(flood)),
     discover: (filter, tag, prefixOnly = false, since) =>
       bytes(55, prefixOnly ? 0x81 : 0x80, filter, word(tag), since === undefined ? [] : word(since)),
@@ -472,7 +472,7 @@ const Companion = (() => {
   }
 
   function cipherLength(message) {
-    const size = encoder.encode(channelText(message)).length + (message.sender ? 9 : 5);
+    const size = byteLength(channelText(message)) + (message.sender ? 9 : 5);
     return Math.ceil(size / 16) * 16;
   }
 

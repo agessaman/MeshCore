@@ -19,7 +19,7 @@ try {
   </div>
   <p>Use your radio’s web password. Run <code>get web.password</code> on the USB console to see it.</p>
   <label>Web password<input id="password" type="password" autocomplete="current-password" required></label>
-  <button class="primary" type="submit">Log in</button>
+  <button class="primary">Log in</button>
   <p id="loginError" role="alert"></p>
   <small>Use a trusted network. This connection is unencrypted.</small>
 </form>
@@ -44,7 +44,7 @@ try {
   <small id="volatile" role="status" hidden>Browser storage unavailable. New messages only stay in this tab.</small>
   <section id="chats" hidden>
     <aside>
-      <div class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"><button type="button" id="clearFilter" class="clear" aria-label="Clear search" title="Clear search" data-icon="close" hidden></button></div>
+      <div class="search" data-icon="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"><button id="clearFilter" class="clear" aria-label="Clear search" title="Clear search" data-icon="close" hidden></button></div>
       <div id="threads"></div>
     </aside>
     <article>
@@ -122,8 +122,6 @@ try {
           <h2 class="grow" data-icon="people">Contacts</h2>
           <select id="type" aria-label="Filter contacts">
             <option value="">All types</option><option value="fav">Favorites</option>
-            <option value="1">Companion</option><option value="2">Repeater</option>
-            <option value="3">Room Server</option><option value="4">Sensor</option>
           </select>
         </div>
         <div class="search" data-icon="search">
@@ -233,12 +231,7 @@ try {
         <div id="autoConfig">
           <fieldset id="exceptions">
             <legend>Auto-add exceptions</legend>
-            <div class="pair">
-              <label class="check"><input type="checkbox" id="auto1">Companion</label>
-              <label class="check"><input type="checkbox" id="auto2">Repeater</label>
-              <label class="check"><input type="checkbox" id="auto3">Room Server</label>
-              <label class="check"><input type="checkbox" id="auto4">Sensor</label>
-            </div>
+            <div class="pair"></div>
           </fieldset>
           <label>Maximum hops to auto-add<input type="number" id="hops" min="0" max="63" placeholder="No limit"></label>
           <small id="hopHint">Leave blank for no limit. Set to 0 for direct contacts only.</small>
@@ -305,7 +298,7 @@ try {
       <form class="panel" id="danger" autocomplete="off">
         <h3>Danger Zone</h3>
         <p>Factory reset erases the radio’s identity, contacts, channels, Wi-Fi settings and web password. You’ll need USB access to set it up again.</p>
-        <label>Type RESET to confirm<input required id="confirmReset" pattern="RESET" autocomplete="off"></label>
+        <label>Type RESET to confirm<input required id="confirmReset" pattern="RESET"></label>
         <button class="danger" disabled>Factory reset</button>
         <output></output>
       </form>
@@ -313,7 +306,7 @@ try {
   </section>
 </main>
 <dialog id="pathView" aria-labelledby="pathTitle">
-  <div class="bar"><h2 id="pathTitle" class="grow">Message path</h2><button id="closePath" autofocus>Close</button></div>
+  <div class="bar"><h2 id="pathTitle" class="grow">Message path</h2><button id="closePath" class="close" autofocus>Close</button></div>
   <div id="pathInfo"></div>
 </dialog>
 <template id="confirmTemplate">
@@ -335,7 +328,7 @@ try {
       </div>
       <p id="methodHelp"></p>
       <label for="channelName" id="nameLabel">Name</label>
-      <input id="channelName" aria-describedby="methodHelp byteCount nameError" required autocomplete="off" autocapitalize="none" spellcheck="false">
+      <input id="channelName" aria-describedby="methodHelp byteCount nameError" required autocapitalize="none" spellcheck="false">
       <small id="byteCount"></small>
       <small id="nameError" class="error" role="alert"></small>
       <div id="keyField">
@@ -350,7 +343,7 @@ try {
       <div class="actions">
         <button class="primary" id="saveChannel"></button>
         <button id="replaceChannel" type="button" hidden>Replace</button>
-        <button id="cancel" type="button">Cancel</button>
+        <button id="cancel" class="close" type="button">Cancel</button>
       </div>
     </fieldset>
   </form>
@@ -368,7 +361,7 @@ try {
   <h2 id="sharingTitle"></h2>
   <p id="shareHelp"></p>
   <input id="shareValue" class="mono" readonly hidden>
-  <div class="actions"><button id="closeSharing" autofocus>Cancel</button><button id="copyValue" class="primary">Copy key</button></div>
+  <div class="actions"><button id="closeSharing" class="close" autofocus>Cancel</button><button id="copyValue" class="primary">Copy key</button></div>
 </dialog>
 <dialog id="contactEditor" aria-labelledby="contactHeading">
   <form id="contactForm" autocomplete="off">
@@ -397,14 +390,14 @@ try {
     <output id="contactError" class="error" role="alert"></output>
     <div class="actions">
       <button class="primary" id="saveContact">Save contact</button>
-      <button type="button" id="cancelContact">Cancel</button>
+      <button type="button" id="cancelContact" class="close">Cancel</button>
     </div>
   </form>
 </dialog>
 <dialog id="nearby" aria-labelledby="nearbyTitle">
   <div class="bar">
     <h2 id="nearbyTitle" class="grow">Discover nearby</h2>
-    <button id="closeNearby">Close</button>
+    <button id="closeNearby" class="close">Close</button>
   </div>
   <p>Find devices in direct radio range. Each scan takes 5 seconds.</p>
   <div class="actions" id="discoverTypes" role="group" aria-label="Discover nearby">
@@ -417,9 +410,10 @@ try {
   <div id="found"></div>
 </dialog>
 <script src="protocol.js"></script>
-<script src="history.js"></script>
-<script src="settings.js"></script>
+<!-- Keep admin and settings together for compression. App starts after all helpers load. -->
 <script src="admin.js"></script>
+<script src="settings.js"></script>
+<script src="history.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
