@@ -98,10 +98,13 @@ class MessageHistory {
     return this.write(s => changed.forEach(m => s.put(m)));
   }
 
+  save(message) {
+    if (this.order.has(message)) return this.write(s => s.put(message));
+  }
+
   status(message, status) {
-    if (!this.order.has(message)) return;
     message.status = status;
-    return this.write(s => s.put(message));
+    return this.save(message);
   }
 
   forget(id) {

@@ -148,7 +148,29 @@ async function passTwo(page) {
   await first.locator(".sender").click();
   await page.keyboard.type("Loud and clear. I can hear you from the pass.");
   await page.press("#body","Enter");
-  await page.locator("#log .mine .mention").first().waitFor();
+  const reply = page.locator("#log .mine").filter({hasText:"Loud and clear."});
+  await reply.locator(".mention").waitFor();
+  await reply.getByRole("button",{name:/heard/}).click();
+  const path = page.locator("#pathView");
+  await path.getByRole("heading",{name:"Heard repeats"}).waitFor();
+  await path.locator("li").nth(2).waitFor();
+  assert.deepEqual(await path.locator("code").allTextContents(),["02","a5","6b"]);
+  await path.getByText("Summit",{exact:true}).waitFor();
+  await path.getByText(/SNR 3.75 dB · RSSI -87 dBm · \+\d+\.\d{2} s/).waitFor();
+  await viewport(320,700);
+  assert(await path.evaluate(el => el.scrollWidth === el.clientWidth));
+  await shot("repeats-mobile");
+  await page.keyboard.press("Escape");
+  await reply.locator(".path:focus").waitFor();
+  assert.match(await reply.textContent(),/Sent · heard 3 repeats/);
+
+  // The fourth accepted send receives no echoes. Let the window expire
+  // while running the other checks and resend after returning to Public.
+  await page.fill("#body","Can anyone hear me?");
+  await page.press("#body","Enter");
+  const quiet = page.locator("#log .mine").filter({hasText:"Can anyone hear me?"}).first();
+  await quiet.getByText(/listening for repeats/).waitFor();
+  assert.equal(await quiet.getByRole("button",{name:"Resend"}).count(),0);
   await viewport(390,844);
   await shot("mobile");
   await viewport(1280,800);
@@ -156,13 +178,16 @@ async function passTwo(page) {
   await shot("desktop-dark-1440");
   await click("header .theme");
   await shot("desktop-light");
+  await reply.locator(".path").click();
+  await shot("repeats-light");
+  await click("#closePath");
   await click("header .theme");
   await viewport(2560,1440);
   await shot("desktop-dark-2560");
   await viewport(1440,900);
   const live = page.locator("#log .message").filter({hasText:"Signal check"}).first();
   await live.locator(".path").click();
-  const path = page.locator("#pathView");
+  await path.getByRole("heading",{name:"Message path"}).waitFor();
   await path.getByText("Likely route · RX log").waitFor();
   assert.deepEqual(await path.locator("ol").first().locator("code").allTextContents(),["0202","a4be","0303"]);
   await path.getByText("Summit",{exact:true}).waitFor();
@@ -203,7 +228,13 @@ async function passTwo(page) {
   await click("#title button");
   assert.equal(await page.inputValue("#body"),"@[River] ");
   await page.fill("#body","");
-  await click("#log .path");
+  await page.locator("#log .mine").getByRole("button",{name:"heard 1 repeat (inferred)"}).click();
+  await path.getByText(/Inferred from/).waitFor();
+  assert.deepEqual(await path.locator("code").allTextContents(),["12"]);
+  await shot("repeats-direct");
+  await click("#closePath");
+  await shot("repeats-direct-chat");
+  await click("#log .message:not(.mine) .path");
   await path.getByText("Outbound path when saved").waitFor();
   await click("#pathInfo button");
   await path.getByText(/Last advert/).waitFor();
@@ -404,6 +435,21 @@ async function passTwo(page) {
   await page.locator("#log").getByText("Camp is open.").waitFor();
   await click("#back");
   await click("#threads strong:text-is('Public')");
+  await quiet.getByText(/Sent · no repeats heard/).waitFor({timeout:32000});
+  await quiet.scrollIntoViewIfNeeded();
+  await shot("repeats-quiet");
+  await page.fill("#body","Keep this draft");
+  await quiet.getByRole("button",{name:"Resend"}).click();
+  const retry = page.locator("#log .mine").last();
+  await retry.getByRole("button",{name:"heard 1 repeat",exact:true}).waitFor();
+  assert.match(await retry.textContent(),/Can anyone hear me\?/);
+  assert.equal(await page.inputValue("#body"),"Keep this draft");
+  const [original,resend] = await page.evaluate(() => window.sentGroups.slice(-2));
+  assert.deepEqual(original.slice(7),resend.slice(7));
+  assert.notDeepEqual(original.slice(3,7),resend.slice(3,7));
+  assert(await retry.evaluate(el => el.getBoundingClientRect().bottom <= document.getElementById("log").getBoundingClientRect().bottom));
+  await page.fill("#body","");
+  await shot("repeats-resent");
 
   await click("[data-view=contacts]");
   await click("#discover");
@@ -475,7 +521,10 @@ async function test(browser) {
   await page.addInitScript(() => {
     const Original = WebSocket;
     const put = IDBObjectStore.prototype.put;
+    // A loopback origin has SubtleCrypto, unlike a radio's HTTP LAN address.
+    Object.defineProperty(crypto,"subtle",{value:undefined});
     window.drained = [];
+    window.sentGroups = [];
     window.scans = [];
     let commits = 0;
     IDBObjectStore.prototype.put = function(...args) {
@@ -497,6 +546,7 @@ async function test(browser) {
       }
       send(data) {
         if (data[0] === 55) window.scans.push([...data]);
+        if (data[0] === 3) window.sentGroups.push([...data]);
         // An unknown contact prefix makes the mock reject the send.
         if (data[0] === 2 && window.rejectNext) {
           window.rejectNext = false;
@@ -542,7 +592,7 @@ async function test(browser) {
   await see("Are you at the trailhead?");
   await page.fill("#body", "<em>hello</em>");
   await button("Send");
-  await see("Confirmed");
+  await see("Confirmed · heard 1 repeat (inferred)");
   assert.equal(await page.locator("#log em").count(), 0);
   await page.evaluate(() => window.rejectNext = true);
   await page.fill("#body", "Second try");
@@ -554,7 +604,7 @@ async function test(browser) {
   await click("#threads button:has-text('Public')");
   await page.fill("#body", "On my way");
   await button("Send");
-  await see("Sent");
+  await see("Sent · heard 2 repeats");
   await see("Signal check");
   await page.waitForFunction(() => window.drained.filter(code => code === 10).length >= 2);
   assert.deepEqual(await reload(), [10]);
@@ -562,15 +612,17 @@ async function test(browser) {
   await click("#threads strong:text-is('River')");
   await see("Are you at the trailhead?");
   await see("<em>hello</em>");
-  await see("Confirmed");
-  await see("Failed");
+  await see("Confirmed · heard 1 repeat (inferred)");
+  const failed = page.locator("#log .mine").filter({hasText:"Failed"});
+  await failed.getByRole("button",{name:"Resend"}).waitFor();
+  assert.doesNotMatch(await failed.textContent(),/repeat/);
   assert.equal(await page.locator("#log .message").count(), 3);
   assert.equal(await page.locator("#log em").count(), 0);
   await button("All chats");
   await click("#threads button:has-text('Public')");
   await page.locator("#log .message").filter({hasText:"Radio check"}).getByText("River", {exact:true}).waitFor();
   await see("On my way");
-  await see("Sent");
+  await see("Sent · heard 2 repeats");
   await see("Signal check");
   await passTwo(page);
   await button("All chats");
@@ -737,9 +789,26 @@ async function test(browser) {
   await click("#threads strong:text-is('Public')");
   await see("No messages yet.");
   const second = await browser.newPage();
-  await second.addInitScript(() => Object.defineProperty(window, "indexedDB", {
-    get() { throw new DOMException("Blocked", "SecurityError"); }
-  }));
+  await second.addInitScript(() => {
+    Object.defineProperty(window, "indexedDB", {
+      get() { throw new DOMException("Blocked", "SecurityError"); }
+    });
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message",event => {
+          if (new Uint8Array(event.data)[0] === 0x82) event.stopImmediatePropagation();
+        });
+      }
+      send(data) {
+        if (window.dropSend && data[0] === 3) {
+          window.dropSend = false;
+          return this.close();
+        }
+        super.send(data);
+      }
+    };
+  });
   let attempts = 0;
   second.on("websocket", () => attempts++);
   await login(second);
@@ -752,6 +821,24 @@ async function test(browser) {
   await second.getByText("Connected", {exact:true}).waitFor();
   await second.getByText("Browser storage unavailable.").waitFor();
   await second.getByText("Signal check").first().waitFor();
+  // River's route has been reset. Inferred flood repeats cannot confirm a DM.
+  await second.click("#threads strong:text-is('River')");
+  await second.fill("#body","Any news?");
+  await second.press("#body","Enter");
+  const unconfirmed = second.locator("#log .mine");
+  await unconfirmed.getByText(/Sent · no confirmation · heard 3 repeats \(inferred\)/).waitFor({timeout:15000});
+  assert.equal(await unconfirmed.locator(".resend").count(),0);
+  await second.click("#threads strong:text-is('Public')");
+  await second.fill("#body","x".repeat(147));
+  await second.press("#body","Enter");
+  await second.getByText(/too long to track repeats/).waitFor();
+  await second.evaluate(() => window.dropSend = true);
+  await second.fill("#body","Still there?");
+  await second.press("#body","Enter");
+  const uncertain = second.locator("#log .mine").filter({hasText:"Send uncertain"});
+  await uncertain.getByRole("button",{name:"Resend"}).click();
+  assert.doesNotMatch(await uncertain.textContent(),/repeat/);
+  await second.locator("#log .mine").last().getByRole("button",{name:"heard 1 repeat",exact:true}).waitFor();
   await second.click("#logout");
   await second.waitForSelector("#login");
   await reducedDevice(browser);

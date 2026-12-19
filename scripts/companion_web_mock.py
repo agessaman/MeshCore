@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Loopback radio at http://127.0.0.1:8080. Web password meshcore, remote admin or guest."""
+"""Loopback radio at http://127.0.0.1:8080. Web password meshcore, remote admin or guest.
+Requires the Python cryptography package for encrypted radio packets.
+"""
 
 import argparse
 import asyncio
@@ -7,6 +9,7 @@ import base64
 from collections import deque
 from contextlib import suppress
 import hashlib
+import hmac
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 import json
@@ -15,6 +18,8 @@ import secrets
 import struct
 import time
 from urllib.parse import parse_qs, urlsplit
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from generate_companion_web import shipped_page, compress, etag
 
@@ -44,6 +49,17 @@ def message(source, body, legacy=False, path=2, kind=0):
     meta = b"" if legacy else bytes([245, 0, 0])
     target = source[:6] if direct else bytes([source])
     return bytes([code]) + meta + target + struct.pack("<BBI", path, kind, now()) + body.encode()
+
+
+def encrypted(secret, plain):
+    # Utils::encryptThenMAC, with zero padding only on a partial last block.
+    aes = Cipher(algorithms.AES(secret[:16]), modes.ECB()).encryptor()
+    ciphertext = aes.update(plain + bytes(-len(plain) % 16)) + aes.finalize()
+    return hmac.digest(secret.ljust(32, b"\0"), ciphertext, "sha256")[:2] + ciphertext
+
+
+def group_payload(secret, timestamp, text):
+    return hashlib.sha256(secret).digest()[:1] + encrypted(secret, timestamp + b"\0" + text)
 
 
 class Remote:
@@ -139,6 +155,35 @@ class Radio:
                                message(0, "River: Radio check, @[Trailhead] and @[Camp].", True), message(people[2], "Camp is open."),
                                message(2, "River: Clear above the pass.")], maxlen=64)
         self.sequence = 0
+        self.echo_count = 0
+
+    def echoes(self, writer, data, peer=None):
+        # Cycle through 1, 2, 3, 0 repeats so quiet sends are reproducible.
+        self.echo_count = (self.echo_count + 1) % 4
+        timestamp = data[3:7]
+        if peer:
+            # A mock-only shared secret. The web client never gets this key.
+            secret = hashlib.sha256(peer[:32] + bytes([99])*32).digest()
+            payload = peer[:1] + bytes([99]) + encrypted(secret, timestamp + data[2:3] + data[13:])
+        else:
+            secret = self.slots[data[2]][32:]
+            payload = group_payload(secret, timestamp, self.name + b": " + data[7:])
+        for i in range(self.echo_count):
+            if peer and peer[34] != 255:
+                # Direct forwarding removes one address from the path at each hop.
+                count, width = peer[34] & 63, 1 + (peer[34] >> 6)
+                if i >= count:
+                    break
+                path = bytes([peer[34]-i-1]) + peer[35+(i+1)*width:35+count*width]
+                header = 0x0a
+            else:
+                hops = [bytes([2])*3, bytes.fromhex("a5719e"), bytes.fromhex("6ba141")]
+                path = bytes([(self.path_mode << 6) | (i+1)]) + b"".join(
+                    hop[:self.path_mode+1] for hop in hops[:i+1])
+                header = 0x09 if peer else 0x15
+            frame = struct.pack("<BbbB", 0x88, 15-i*13, -87-i*8, header) + path + payload
+            if len(frame) <= 176:
+                asyncio.get_running_loop().call_later(0.35 + i*0.55, send_frame, writer, frame)
 
     def command(self, data, writer):
         code, arg = data[0], data[1:]
@@ -195,9 +240,11 @@ class Radio:
                 return [struct.pack("<BBII", 6, 0, 0, 3000)]
             self.sequence += 1
             ack = self.sequence
+            self.echoes(writer, data, self.people[key])
             asyncio.get_running_loop().call_later(0.6, send_frame, writer, struct.pack("<BII", 130, ack, 600))
-            return [struct.pack("<BBII", 6, 0, ack, 3000)]
+            return [struct.pack("<BBII", 6, int(self.people[key][34] == 255), ack, 3000)]
         if code == 3 and len(data) >= 7 and data[2] < len(self.slots):
+            self.echoes(writer, data)
             return [OK]
         if code == 5:
             return [struct.pack("<BI", 9, now() + self.clock_offset)]
@@ -318,9 +365,8 @@ class Radio:
                 count += 1
                 body = f"River: Signal check {count}"
                 if isinstance(target, int):
-                    address = hashlib.sha256(self.slots[target][32:]).digest()[:1]
-                    padding = bytes(2 + 16 * math.ceil((5 + len(body.encode())) / 16))
-                    raw = bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + address + padding
+                    payload = group_payload(self.slots[target][32:], struct.pack("<I", now()), body.encode())
+                    raw = bytes.fromhex("88 f5 a1 15 43 0202 a4be 0303") + payload
                     send_frame(writer, raw)
                     self.messages.append(message(target, body, path=0x43))
                 else:

@@ -1,8 +1,9 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {createHash} = require("node:crypto");
-const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl} = require("../webui/companion/protocol.js");
+const {createHash, createHmac, createCipheriv} = require("node:crypto");
+const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl,
+  aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -213,4 +214,93 @@ assert.deepEqual(matchRx([dm],{snr:1,path:1,id:prefix,body:"Hi"},{key:"63"}),{ha
 for (const bad of ["88","88 00 00 15 82 ff","88 04 a1 15 c1 01020304 42","88 04 a1 16 01 ff 42"]) {
   assert.equal(parse(frame(bad + payload)).rx,undefined);
 }
+// FIPS 197 Appendix C.1, RFC 4231 case 1.
+assert.deepEqual(aesDecrypt(secret,frame("69c4e0d86a7b0430d8cdb78070b4c55a")),frame("00112233445566778899aabbccddeeff"));
+assert.deepEqual(hmac(new Uint8Array(20).fill(11),Buffer.from("Hi There")),
+  frame("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+
+// Reference for BaseChatMesh::sendGroupMessage and Utils::encryptThenMAC.
+// Encrypt only the final partial block with zero padding, without PKCS padding.
+function groupPacket(body, type = 0, lastPad = 0) {
+  const plain = Buffer.concat([frame("78563412"),Buffer.from([type]),Buffer.from("Lake: " + body)]);
+  const expected = Buffer.concat([plain,Buffer.alloc((16-plain.length%16)%16,lastPad)]);
+  const aes = createCipheriv("aes-128-ecb",secret,null).setAutoPadding(false);
+  const encrypted = Buffer.concat([aes.update(expected),aes.final()]);
+  const mac = createHmac("sha256",Buffer.concat([secret,Buffer.alloc(16)])).update(encrypted).digest();
+  assert.deepEqual(aesDecrypt(secret,encrypted),Uint8Array.from(expected));
+  assert.deepEqual(hmac(secret,encrypted),Uint8Array.from(mac));
+  return Uint8Array.from(Buffer.concat([frame("88 f5 a1 15 42 1234 abcd be"),mac.subarray(0,2),encrypted]));
+}
+
+const body = "Check in, café ☕";
+const golden = frame("88 f5 a1 15 42 1234 abcd be d2f5 03182bc73f724432c9b475983c7e4c04 cc9c157450b801b570fe7f7f0518cee2");
+assert.deepEqual(groupPacket(body),golden);
+const sent = {id:1,fromName:"Lake",time,body,channel:channel.tag,sentAt:1234,repeats:[]};
+const self = {key:"63".repeat(32)};
+const listen = (data, m = sent, delay = 753) =>
+  recordRepeat([m],parse(data).rx,self,[null,channel],m.sentAt + delay);
+for (const change of [{time:time+1},{fromName:"Lake "},{body:body+"!"},{channel:"be00"}]) {
+  assert.equal(listen(golden,{...sent,...change}),undefined);
+}
+for (const i of [9,10,11,12,43]) {
+  const bad = golden.slice();
+  bad[i] ^= 1;
+  assert.equal(listen(bad),undefined);
+}
+assert.equal(listen(groupPacket(body,1)),undefined);
+assert.equal(listen(groupPacket(body,0,1)),undefined);
+assert.equal(listen(golden,sent,-1),undefined);
+assert.equal(listen(golden,sent,repeatWindow),undefined);
+assert.deepEqual(sent.repeats,[]);
+assert.equal(listen(golden),sent);
+assert.deepEqual(sent.repeats,[{path:"1234.abcd",hop:"abcd",snr:-2.75,rssi:-95,delay:753}]);
+const another = golden.slice();
+another[1] = 21;
+assert.equal(listen(another),undefined);
+another[5] ^= 1;
+assert.equal(listen(another,sent,repeatWindow-1),sent);
+assert.equal(sent.repeats.length,2);
+const scoped = Uint8Array.of(136,0,0,20,1,2,3,4,129,1,2,3,...golden.slice(9));
+assert.equal(listen(scoped),sent);
+assert.equal(sent.repeats.at(-1).hop,"010203");
+for (const n of [5,6,44,45,46,53,117,149]) {
+  const m = {...sent,body:"x".repeat(n),repeats:[]};
+  assert.equal(listen(groupPacket(m.body),m),m);
+}
+assert.equal(cipherLength({...sent,body:"x".repeat(150)}),176);
+assert.throws(() => parse(groupPacket("x".repeat(150))),/length/);
+assert.equal(parse(Uint8Array.of(136,0,0,21,0,...golden.slice(9))).rx,undefined);
+
+// A repeated TXT_MSG is inferred from the two address bytes and block count.
+// Do not confuse the incoming direction, same-size concurrent sends or ACKs.
+const direct = {id:prefix,body:"é".repeat(5),sentAt:1000,flood:true,repeats:[]};
+const echo = frame("88 04 a2 09 01 ff 00 63 " + payload);
+const sameSize = {...direct,body:"hello",repeats:[]};
+assert.equal(recordRepeat([direct,sameSize],parse(echo).rx,self,[],1900),undefined);
+assert.equal(listen(frame("88 04 a2 09 01 ff 63 00 " + payload),direct),undefined);
+assert.equal(listen(echo,{...direct,body:"é".repeat(6)}),undefined);
+assert.equal(listen(echo,direct),direct);
+assert.equal(listen(echo,direct),undefined);
+echo[5] = 1;
+const anotherSend = {...sameSize,body:"Hi",repeats:[]};
+assert.equal(recordRepeat([sameSize,anotherSend,direct],parse(echo).rx,self,[],1900),direct);
+echo[9] = 1;
+assert.equal(listen(echo,direct),undefined);
+assert.equal(recordRepeat([direct,sameSize],parse(echo).rx,self,[],1900),sameSize);
+assert.equal(direct.repeats.length,2);
+assert.equal(sameSize.repeats.length,1);
+
+// A routed DM carries only the remaining suffix, including a final zero-hop leg.
+const routed = {id:prefix,body:"Hi",sentAt:1000,flood:false,outPath:["1234","5678"],repeats:[]};
+assert.equal(listen(echo,routed),undefined);
+for (const path of ["42 12345678","41 1234","01 ab"]) {
+  assert.equal(listen(frame("88 04 a2 0a " + path + " 00 63 " + payload),routed),undefined);
+}
+assert.equal(listen(frame("88 04 a2 0a 41 5678 00 63 " + payload),routed),routed);
+const lastLeg = frame("88 04 a2 0b 11223344 40 00 63 " + payload);
+assert.equal(listen(lastLeg,routed),routed);
+assert.equal(listen(lastLeg,routed),undefined);
+assert.deepEqual(routed.repeats.map(r => r.hop),["1234","5678"]);
+assert.equal(listen(lastLeg,{...routed,outPath:[],repeats:[]}),undefined);
+assert.equal(matchRx([parse(lastLeg).rx],{snr:1,path:64,id:"63",body:"Hi"},{key:"00"}),undefined);
 console.log("Companion protocol tests passed");
