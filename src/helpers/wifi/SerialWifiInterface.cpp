@@ -16,7 +16,20 @@ void SerialWifiInterface::enable() {
 
 void SerialWifiInterface::disable() {
   _isEnabled = false;
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  disconnectPeer();
+#endif
 }
+
+#ifdef COMPANION_EXCLUSIVE_SESSION
+void SerialWifiInterface::disconnectPeer() {
+  if (deviceConnected) ++_generation;
+  deviceConnected = false;
+  client.stop();
+  clearBuffers();
+  resetReceivedFrameHeader();
+}
+#endif
 
 size_t SerialWifiInterface::writeFrame(const uint8_t src[], size_t len) {
   if (len > MAX_FRAME_SIZE) {
@@ -80,10 +93,11 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
     }
   } else {
     if (deviceConnected) {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+      disconnectPeer();
+#else
       deviceConnected = false;
       ++_generation;
-#ifdef COMPANION_EXCLUSIVE_SESSION
-      clearBuffers();
 #endif
       WIFI_DEBUG_PRINTLN("Disconnected");
     }
@@ -95,7 +109,7 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
       _last_write = millis();
       int len = send_queue[0].len;
 
-      uint8_t pkt[3+len]; // use same header as serial interface so client can delimit frames
+      uint8_t pkt[3 + MAX_FRAME_SIZE];
       pkt[0] = '>';
       pkt[1] = (len & 0xFF);  // LSB
       pkt[2] = (len >> 8);    // MSB
@@ -116,8 +130,18 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
         if(client.available() >= frame_header_length){
 
           // read frame header
+#ifdef COMPANION_EXCLUSIVE_SESSION
+          if (client.readBytes(&received_frame_header.type, 1) != 1 ||
+              client.readBytes((uint8_t*)&received_frame_header.length, 2) != 2 ||
+              received_frame_header.type != '<' || received_frame_header.length > MAX_FRAME_SIZE) {
+            // A malformed length can exceed the entire TCP receive window.
+            disconnectPeer();
+            return 0;
+          }
+#else
           client.readBytes(&received_frame_header.type, 1);
           client.readBytes((uint8_t*)&received_frame_header.length, 2);
+#endif
 
         }
 
@@ -161,7 +185,14 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
         }
 
         // read frame data to provided buffer
+#ifdef COMPANION_EXCLUSIVE_SESSION
+        if (client.readBytes(dest, frame_length) != (size_t)frame_length) {
+          disconnectPeer();
+          return 0;
+        }
+#else
         client.readBytes(dest, frame_length);
+#endif
 
         // ready for next frame
         resetReceivedFrameHeader();

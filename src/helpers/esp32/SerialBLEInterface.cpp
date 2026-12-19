@@ -48,7 +48,16 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
 
   BLECharacteristic * pRxCharacteristic = pService->createCharacteristic(CHARACTERISTIC_UUID_RX, BLECharacteristic::PROPERTY_WRITE);
   pRxCharacteristic->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  // The stack's prepared-write buffer can outlive a connection.
+  _rx = pRxCharacteristic;
+  static auto* uart = this;
+  BLEDevice::setCustomGattsHandler([](esp_gatts_cb_event_t event, esp_gatt_if_t, esp_ble_gatts_cb_param_t* param) {
+    uart->receiveGatt(event, param);
+  });
+#else
   pRxCharacteristic->setCallbacks(this);
+#endif
 
   pServer->getAdvertising()->addServiceUUID(SERVICE_UUID);
 }
@@ -94,7 +103,12 @@ void SerialBLEInterface::onConnect(BLEServer* pServer) {
 
 void SerialBLEInterface::onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t *param) {
   BLE_DEBUG_PRINTLN("onConnect(), conn_id=%d, mtu=%d", param->connect.conn_id, pServer->getPeerMTU(param->connect.conn_id));
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  std::lock_guard<std::mutex> guard(_peerLock);
+  changePeer();
+#else
   ++_generation;
+#endif
   last_conn_id = param->connect.conn_id;
 }
 
@@ -104,10 +118,12 @@ void SerialBLEInterface::onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param
 
 void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
   BLE_DEBUG_PRINTLN("onDisconnect()");
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  std::lock_guard<std::mutex> guard(_peerLock);
+  changePeer();
+#else
   deviceConnected = false;
   ++_generation;
-#ifdef COMPANION_EXCLUSIVE_SESSION
-  xQueueReset(recv_queue);
 #endif
   if (_isEnabled) {
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;
@@ -116,6 +132,36 @@ void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
 
 // -------- BLECharacteristicCallbacks methods
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+void SerialBLEInterface::changePeer() {
+  deviceConnected = false;
+  _frames.transition();
+  _invalidWrite = false;
+  pTxCharacteristic->setValue("");
+}
+
+void SerialBLEInterface::receiveGatt(esp_gatts_cb_event_t event, esp_ble_gatts_cb_param_t* param) {
+  if (event != ESP_GATTS_WRITE_EVT && event != ESP_GATTS_EXEC_WRITE_EVT) return;
+  std::lock_guard<std::mutex> guard(_peerLock);
+  if (!deviceConnected) return;
+  if (event == ESP_GATTS_WRITE_EVT) {
+    const auto& write = param->write;
+    if (write.conn_id != last_conn_id || write.handle != _rx->getHandle()) return;
+    if (!write.is_prep) {
+      _frames.receive.push(write.value, write.len);
+    } else if (write.offset != _frames.used() || !_frames.append(write.value, write.len)) {
+      _invalidWrite = true;
+    }
+  } else if (param->exec_write.conn_id == last_conn_id) {
+    if (!_invalidWrite && param->exec_write.exec_write_flag == ESP_GATT_PREP_WRITE_EXEC) {
+      _frames.finish();
+    } else {
+      _frames.cancel();
+    }
+    _invalidWrite = false;
+  }
+}
+#else
 void SerialBLEInterface::onWrite(BLECharacteristic* pCharacteristic, esp_ble_gatts_cb_param_t* param) {
   uint8_t* rxValue = pCharacteristic->getData();
   int len = pCharacteristic->getLength();
@@ -139,12 +185,15 @@ void SerialBLEInterface::clearBuffers() {
   xQueueReset(recv_queue);
   send_queue_len = 0;
 }
+#endif
 
 void SerialBLEInterface::enable() { 
   if (_isEnabled) return;
 
   _isEnabled = true;
+#ifndef COMPANION_EXCLUSIVE_SESSION
   clearBuffers();
+#endif
 
   // Start the service
   pService->start();
@@ -163,6 +212,12 @@ void SerialBLEInterface::disable() {
 
   BLE_DEBUG_PRINTLN("SerialBLEInterface::disable");
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  {
+    std::lock_guard<std::mutex> guard(_peerLock);
+    if (deviceConnected) changePeer();
+  }
+#endif
   pServer->getAdvertising()->stop();
   pServer->disconnect(last_conn_id);
   pService->stop();
@@ -171,15 +226,16 @@ void SerialBLEInterface::disable() {
 }
 
 size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  std::lock_guard<std::mutex> guard(_peerLock);
+  return deviceConnected && _frames.write(src, len) ? len : 0;
+#else
   if (len > MAX_FRAME_SIZE) {
     BLE_DEBUG_PRINTLN("writeFrame(), frame too big, len=%d", len);
     return 0;
   }
 
   if (deviceConnected && len > 0) {
-#ifdef COMPANION_EXCLUSIVE_SESSION
-    if (_sendGeneration != connectionGeneration()) return 0;
-#endif
     if (send_queue_len >= FRAME_QUEUE_SIZE) {
       BLE_DEBUG_PRINTLN("writeFrame(), send_queue is full!");
       return 0;
@@ -192,6 +248,7 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
     return len;
   }
   return 0;
+#endif
 }
 
 #define  BLE_WRITE_MIN_INTERVAL   60
@@ -202,9 +259,19 @@ bool SerialBLEInterface::isWriteBusy() const {
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 #ifdef COMPANION_EXCLUSIVE_SESSION
-  const uint32_t generation = connectionGeneration();
-  if (_sendGeneration != generation) send_queue_len = 0;
-#endif
+  {
+    std::lock_guard<std::mutex> guard(_peerLock);
+    if (deviceConnected && _frames.send.front() && !isWriteBusy()) {
+      _last_write = millis();
+      uint8_t buf[MAX_FRAME_SIZE];
+      size_t len = _frames.send.pop(buf);
+      pTxCharacteristic->setValue(buf, len);
+      pTxCharacteristic->notify();
+    }
+    size_t len = _frames.read(dest);
+    if (len) return len;
+  }
+#else
   if (send_queue_len > 0   // first, check send queue
     && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
   ) {
@@ -222,17 +289,17 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 
   Frame frame;
   if (xQueueReceive(recv_queue, &frame, 0) == pdTRUE) {
-#ifdef COMPANION_EXCLUSIVE_SESSION
-    _sendGeneration = generation;
-#endif
     memcpy(dest, frame.buf, frame.len);
     BLE_DEBUG_PRINTLN("readBytes: sz=%d, hdr=%d", (uint32_t) frame.len, (uint32_t) dest[0]);
     return frame.len;
   }
 
+#endif
   if (deviceConnected != oldDeviceConnected) {
     if (!deviceConnected) {    // disconnecting
+#ifndef COMPANION_EXCLUSIVE_SESSION
       clearBuffers();
+#endif
 
       BLE_DEBUG_PRINTLN("SerialBLEInterface -> disconnecting...");
 

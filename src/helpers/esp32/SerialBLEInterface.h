@@ -2,6 +2,10 @@
 
 #include "../BaseSerialInterface.h"
 #include <atomic>
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  #include "../CompanionPeerFrames.h"
+  #include <mutex>
+#endif
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -14,9 +18,15 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   BLEService *pService;
   BLECharacteristic * pTxCharacteristic;
   std::atomic<bool> deviceConnected{false};
-  std::atomic<uint32_t> _generation{0};
 #ifdef COMPANION_EXCLUSIVE_SESSION
-  uint32_t _sendGeneration = 0;
+  mutable std::mutex _peerLock;
+  CompanionPeerFrames<4> _frames;
+  BLECharacteristic* _rx = nullptr;
+  bool _invalidWrite = false;
+  void receiveGatt(esp_gatts_cb_event_t event, esp_ble_gatts_cb_param_t* param);
+  void changePeer();
+#else
+  std::atomic<uint32_t> _generation{0};
 #endif
   bool oldDeviceConnected;
   bool _isEnabled;
@@ -25,6 +35,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   unsigned long _last_write;
   unsigned long adv_restart_time;
 
+#ifndef COMPANION_EXCLUSIVE_SESSION
   struct Frame {
     uint8_t len;
     uint8_t buf[MAX_FRAME_SIZE];
@@ -38,6 +49,7 @@ class SerialBLEInterface : public BaseSerialInterface, BLESecurityCallbacks, BLE
   Frame send_queue[FRAME_QUEUE_SIZE];
 
   void clearBuffers();
+#endif
 
 protected:
   // BLESecurityCallbacks methods
@@ -53,8 +65,10 @@ protected:
   void onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param_t* param) override;
   void onDisconnect(BLEServer* pServer) override;
 
+#ifndef COMPANION_EXCLUSIVE_SESSION
   // BLECharacteristicCallbacks methods
   void onWrite(BLECharacteristic* pCharacteristic, esp_ble_gatts_cb_param_t* param) override;
+#endif
 
 public:
   SerialBLEInterface() {
@@ -66,10 +80,12 @@ public:
     _isEnabled = false;
     _last_write = 0;
     last_conn_id = 0;
+#ifndef COMPANION_EXCLUSIVE_SESSION
     recv_queue = xQueueCreateStatic(
       FRAME_QUEUE_SIZE, sizeof(Frame), recv_queue_storage, &recv_queue_state
     );
     send_queue_len = 0;
+#endif
   }
 
   /**
@@ -86,7 +102,14 @@ public:
   bool isEnabled() const override { return _isEnabled; }
 
   bool isConnected() const override;
-  uint32_t connectionGeneration() const override { return _generation.load(); }
+  uint32_t connectionGeneration() const override {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    std::lock_guard<std::mutex> guard(_peerLock);
+    return _frames.generation;
+#else
+    return _generation.load();
+#endif
+  }
 
   bool isWriteBusy() const override;
   size_t writeFrame(const uint8_t src[], size_t len) override;

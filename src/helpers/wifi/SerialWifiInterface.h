@@ -31,6 +31,9 @@ class SerialWifiInterface : public BaseSerialInterface {
   int send_queue_len;
   Frame send_queue[FRAME_QUEUE_SIZE];
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  void disconnectPeer();
+#endif
   void clearBuffers() { recv_queue_len = 0; send_queue_len = 0; }
 
 protected:
