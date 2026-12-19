@@ -381,9 +381,21 @@
       $("volatile").hidden = !!archive.store;
     }
 
+    // Radios without an RTC restart with a stale clock; remote nodes drop logins and requests stamped
+    // earlier than ones they already saw, so move the clock forward like the official apps do.
+    async syncClock() {
+      try {
+        const clock = await this.request(cmd.clock(), 9);
+        if (now() - clock.time > 5) await this.request(cmd.time(now()));
+      } catch (error) {
+        console.warn("Clock sync skipped:", error.message);
+      }
+    }
+
     async initialize() {
       device = await this.request(cmd.query(), 13);
       self = await this.request(cmd.start(), 5);
+      await this.syncClock();
       await this.restoreHistory(self.key);
       $("status").textContent = "Loading contacts and channels…";
       const rows = await this.request(cmd.contacts(), 4);
