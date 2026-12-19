@@ -13,7 +13,7 @@
 CompanionObserver::CompanionObserver(mesh::MainBoard& board, CompanionObserverHost& host, uint8_t* ota_channel,
                                      const char* firmware_version, const char* build_date)
     : _board(board), _host(host), _firmware_version(firmware_version), _build_date(build_date),
-      _ota_channel(ota_channel), _config(&board, this, ota_channel) { }
+      _ota_channel(ota_channel), _config(&board, this, ota_channel, ObserverRole::Companion) { }
 
 void CompanionObserver::loadPrefs(FILESYSTEM* fs, const char* import_ssid, const char* import_pwd) {
   _fs = fs;

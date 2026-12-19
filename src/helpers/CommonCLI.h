@@ -488,7 +488,8 @@ public:
       : _board(&board), _rtc(&rtc), _sensors(&sensors), _region_map(&region_map), _acl(&acl), _prefs(prefs), _callbacks(callbacks),
         _diag_host(this)
 #ifdef WITH_MQTT_BRIDGE
-      , _observer_host(this), _observer(&board, &_observer_host, &prefs->ota_channel)
+      , _observer_host(this), _observer(&board, &_observer_host, &prefs->ota_channel,
+                    ObserverRole::Infrastructure)
 #endif
       { }
 
