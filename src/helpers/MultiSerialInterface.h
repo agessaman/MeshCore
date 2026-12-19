@@ -2,6 +2,10 @@
 
 #include "BaseSerialInterface.h"
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  #include "CompanionSessionPolicy.h"
+#endif
+
 #ifndef MAX_INTERFACES
   // ble, usb, wifi, ethernet
   #define MAX_INTERFACES 4
@@ -13,7 +17,8 @@ enum class InterfaceType : uint8_t {
   USB,
   WiFi,
   Ethernet,
-  HardwareSerial
+  HardwareSerial,
+  WebSocket
 };
 
 class MultiSerialInterface : public BaseSerialInterface {
@@ -26,6 +31,19 @@ private:
 
   bool _enabled = false;
   RegisteredInterface _interfaces[MAX_INTERFACES] = {};
+
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  using Session = CompanionSessionPolicy<MAX_INTERFACES>;
+  mutable Session _session;
+
+  BaseSerialInterface* owner() const {
+    int slot = _session.owner();
+    if (slot < 0) return nullptr;
+    auto* iface = _interfaces[slot].instance;
+    _session.refresh(iface->isEnabled() && iface->isConnected(), iface->connectionGeneration(), millis());
+    return _session.owner() < 0 ? nullptr : iface;
+  }
+#endif
 
 public:
   bool addInterface(InterfaceType type, BaseSerialInterface* iface) {
@@ -56,6 +74,9 @@ public:
     // find and remove interface
     for(int i = 0; i < MAX_INTERFACES; i++){
       if(_interfaces[i].instance == iface){
+#ifdef COMPANION_EXCLUSIVE_SESSION
+        _session.remove(i);
+#endif
         _interfaces[i] = {};
         return true;
       }
@@ -103,6 +124,9 @@ public:
   // disable all interfaces
   void disable() override {
     _enabled = false;
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    _session.release();
+#endif
     for(auto iface : _interfaces){
       if(iface.instance){
         iface.instance->disable();
@@ -120,6 +144,9 @@ public:
       return false;
     }
     
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    return owner() != nullptr;
+#else
     // check if any interface is connected
     for(auto iface : _interfaces){
       if(iface.instance && iface.instance->isConnected()) {
@@ -129,6 +156,7 @@ public:
 
     // nothing connected
     return false;
+#endif
   }
 
   // loop all interfaces
@@ -146,6 +174,10 @@ public:
       return false;
     }
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    auto* iface = owner();
+    return iface && iface->isWriteBusy();
+#else
     // check if any interface is busy
     for(auto iface : _interfaces){
       if(iface.instance && iface.instance->isEnabled() && iface.instance->isWriteBusy()){
@@ -155,6 +187,7 @@ public:
 
     // nothing busy
     return false;
+#endif
   }
 
   size_t writeFrame(const uint8_t src[], size_t len) override {
@@ -163,6 +196,10 @@ public:
       return 0;
     }
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    auto* iface = owner();
+    return iface ? iface->writeFrame(src, len) : 0;
+#else
     // write frame to all enabled interfaces
     bool allSuccessful = true;
     for(auto iface : _interfaces){
@@ -174,7 +211,8 @@ public:
     }
 
     // report success if all writes completed successfully
-    return allSuccessful ? len : 0; 
+    return allSuccessful ? len : 0;
+#endif
   }
 
   size_t checkRecvFrame(uint8_t dest[]) override {
@@ -183,6 +221,30 @@ public:
       return 0;
     }
 
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    // Poll the owner first so TCP can detect disconnects before other peers claim.
+    const int first = owner() ? _session.owner() : 0;
+    size_t accepted = 0;
+    uint8_t discard[MAX_FRAME_SIZE];
+    for (int i = 0; i < MAX_INTERFACES; ++i) {
+      const int slot = (first + i) % MAX_INTERFACES;
+      const auto& entry = _interfaces[slot];
+      auto* iface = entry.instance;
+      if (!iface || !iface->isEnabled()) continue;
+
+      const uint32_t before = iface->connectionGeneration();
+      const size_t len = iface->checkRecvFrame(accepted ? discard : dest);
+      if (slot == first) owner();
+      if (!len || len > MAX_FRAME_SIZE) continue;
+      const uint32_t generation = iface->connectionGeneration();
+      if (entry.type != InterfaceType::WiFi && before != generation) continue;
+
+      auto decision = _session.receive(slot, iface->isConnected(), generation, entry.type == InterfaceType::USB, millis());
+      if (decision == Session::Decision::NotifyBusy) iface->onSessionBusy();
+      if (decision == Session::Decision::Accept) accepted = len;
+    }
+    return accepted;
+#else
     // try to read a frame from any enabled interface
     for(auto iface : _interfaces){
       if(iface.instance && iface.instance->isEnabled()){
@@ -195,6 +257,7 @@ public:
 
     // no frame received
     return 0;
+#endif
   }
 
 };

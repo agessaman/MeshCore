@@ -6,9 +6,10 @@
 
 #include "../BaseSerialInterface.h"
 #include "../FrameQueue.h"
+#include <atomic>
+#include <mutex>
 
 class AsyncWebServer;
-class AsyncWebSocket;
 class AsyncWebSocketClient;
 class AsyncWebServerRequest;
 
@@ -41,14 +42,24 @@ public:
   void onSessionBusy() override;   // another transport owns the session: close with 4001
 
 private:
-  bool _enabled;
-  AsyncWebSocket* _ws;
-  Authorizer _authorize;
-  void* _auth_ctx;
-  // Implementation-defined state (client id, generation, queues, lock) lives in the .cpp
-  // or below; FrameQueue is the shared bounded queue from ../FrameQueue.h.
-  struct Impl;
-  Impl* _impl;
+  std::atomic<bool> _enabled{false};
+  mutable std::recursive_mutex _lock;
+  // The disconnect callback takes the same lock before the library frees the client.
+  AsyncWebSocketClient* _client = nullptr;
+  uint32_t _generation = 0;
+  FrameQueue<COMPANION_WS_QUEUE_SIZE> _recv;
+  FrameQueue<COMPANION_WS_QUEUE_SIZE> _send;
+  uint8_t _message[MAX_FRAME_SIZE];
+  size_t _used = 0;
+  size_t _offset = 0;
+  bool _assembling = false;
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  bool _receivedFrame = false;
+#endif
+
+  bool canSend() const;
+  void disconnect(uint16_t code = 0, const char* reason = nullptr);
+  void receive(const void* arg, const uint8_t* data, size_t len);
 };
 
 #endif

@@ -94,6 +94,7 @@ void SerialBLEInterface::onConnect(BLEServer* pServer) {
 
 void SerialBLEInterface::onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t *param) {
   BLE_DEBUG_PRINTLN("onConnect(), conn_id=%d, mtu=%d", param->connect.conn_id, pServer->getPeerMTU(param->connect.conn_id));
+  ++_generation;
   last_conn_id = param->connect.conn_id;
 }
 
@@ -104,6 +105,10 @@ void SerialBLEInterface::onMtuChanged(BLEServer* pServer, esp_ble_gatts_cb_param
 void SerialBLEInterface::onDisconnect(BLEServer* pServer) {
   BLE_DEBUG_PRINTLN("onDisconnect()");
   deviceConnected = false;
+  ++_generation;
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  xQueueReset(recv_queue);
+#endif
   if (_isEnabled) {
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;
   }
@@ -172,6 +177,9 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
   }
 
   if (deviceConnected && len > 0) {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    if (_sendGeneration != connectionGeneration()) return 0;
+#endif
     if (send_queue_len >= FRAME_QUEUE_SIZE) {
       BLE_DEBUG_PRINTLN("writeFrame(), send_queue is full!");
       return 0;
@@ -193,6 +201,10 @@ bool SerialBLEInterface::isWriteBusy() const {
 }
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+  const uint32_t generation = connectionGeneration();
+  if (_sendGeneration != generation) send_queue_len = 0;
+#endif
   if (send_queue_len > 0   // first, check send queue
     && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
   ) {
@@ -210,6 +222,9 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 
   Frame frame;
   if (xQueueReceive(recv_queue, &frame, 0) == pdTRUE) {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    _sendGeneration = generation;
+#endif
     memcpy(dest, frame.buf, frame.len);
     BLE_DEBUG_PRINTLN("readBytes: sz=%d, hdr=%d", (uint32_t) frame.len, (uint32_t) dest[0]);
     return frame.len;
