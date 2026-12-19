@@ -145,7 +145,8 @@ aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rul
 .mine { margin-left:auto; background:var(--tint); border-radius:10px 10px 2px 10px }
 .mine small { text-align:right; color:var(--blue) }
 button.inline { display:inline; min-height:1.5rem; padding:0; border:0; font:inherit; color:var(--blue); text-underline-offset:.2em }
-.inline:hover, button.path { text-decoration:underline }
+.inline:hover, button.path, button.resend { text-decoration:underline }
+button.resend { font-weight:650 }
 button.sender { font-size:.875rem; font-weight:650; text-align:left }
 button.contactName { color:inherit; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .contactName:focus-visible { outline-offset:-2px }

@@ -151,6 +151,29 @@ match is an estimate. The browser saves matching hashes and the contact’s
 outbound path with the message. The outbound path and the latest **Advert
 Path** describe separate routes. Several nodes can share a hash prefix.
 
+### Sent messages and repeats
+
+**Sent** means the radio accepted the message. For 30 seconds after that,
+the browser listens for rebroadcasts. Select **heard 2 repeats** to see the
+last hop, signal readings and time since the send for each distinct path.
+The browser saves the results in message history. It can miss repeats while
+disconnected or when the raw packet would exceed the 176-byte log frame.
+
+For channels, the browser checks the packet MAC and compares the decrypted
+sender name, timestamp and message text. Anyone with the channel key can
+use the same name. A repeat shows that a packet was forwarded. It doesn’t
+tell you who received it.
+
+For direct messages, **Confirmed** means the radio received an acknowledgment.
+The repeat count is **inferred** from the address prefixes, packet length,
+route and timing. The browser has no shared key for direct messages. A
+zero-hop route has no repeaters.
+
+If no repeat or acknowledgment arrives, choose **Resend** to send a new
+copy with a fresh timestamp. **Failed** means the radio rejected the send.
+**Send uncertain** means the browser lost the result. Resending can produce
+a duplicate if the first copy got through.
+
 ### Remote administration
 
 Open a Repeater or Room Server in Chats, or choose **Manage** in Contacts.

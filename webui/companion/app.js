@@ -170,6 +170,7 @@
       this.socket = socket;
       this.tail = Promise.resolve();
       this.logs = [];
+      this.watching = new Set();
       socket.onmessage = event => {
         if (link !== this) return;
         try {
@@ -231,9 +232,37 @@
       return next;
     }
 
+    track(message) {
+      const remaining = message.sentAt + Companion.repeatWindow - Date.now();
+      if (message.outPath?.length !== 0 && remaining > 0 && remaining <= Companion.repeatWindow) {
+        this.watching.add(message);
+        setTimeout(() => {
+          if (link === this && this.watching.delete(message)) refreshDelivery(message);
+        },remaining);
+      }
+      if (message.ack && message.status === "Sent") {
+        const wait = message.ackUntil - Date.now();
+        if (wait <= 0) return archive.status(message,"Sent · no confirmation");
+        pending.set(message.ack,message);
+        setTimeout(() => {
+          if (link !== this || pending.get(message.ack) !== message) return;
+          pending.delete(message.ack);
+          archive.status(message,"Sent · no confirmation");
+          refreshDelivery(message);
+        },wait);
+      }
+    }
+
     push(frame) {
       if (frame.code === 0x88) {
-        if (this.synced && frame.rx) {
+        if (!frame.rx) return;
+        const message = Companion.recordRepeat(this.watching,frame.rx,self,slots,Date.now());
+        if (message) {
+          archive.save(message);
+          refreshDelivery(message);
+          return;
+        }
+        if (this.synced && !frame.rx.direct) {
           this.logs.push({...frame.rx, at:performance.now()});
           if (this.logs.length > 32) this.logs.shift();
         }
@@ -247,7 +276,7 @@
         if (entry) {
           archive.status(entry, "Confirmed");
           pending.delete(frame.ack);
-          renderChat(true);
+          refreshDelivery(entry);
         }
       } else if (frame.code === 0x8e) {
         receiveNearby(frame);
@@ -362,6 +391,9 @@
         }
       }
       slots = channels;
+      for (const message of archive.order) {
+        if (message.sentAt) this.track(message);
+      }
       this.admin = setupAdmin({link:this, $, element, contacts, resolveHash, stamp, confirmAction});
       await setupSettings({link:this, device, self, firmware, $, element, clearHistory, confirmAction, isCurrent:() => link === this});
       if (link !== this) return;
@@ -715,15 +747,82 @@
         box.append(button,info);
       }
     }
+    openPath(message,"Message path");
+  }
+
+  function openPath(message, title) {
     const dialog = $("pathView");
+    $("pathTitle").textContent = title;
     dialog.onclose = () => {
+      repeatView = null;
       const button = $("log").querySelector('[data-seq="' + message.seq + '"] .path');
-      if (button && document.activeElement === document.body) button.focus({preventScroll:true});
+      if (!dialog.open) button?.focus({preventScroll:true});
     };
     dialog.showModal();
     dialog.scrollTop = 0;
   }
   $("closePath").onclick = () => $("pathView").close();
+
+  let repeatView;
+  function renderRepeats(message) {
+    const group = typeof message.id === "number";
+    const box = $("pathInfo"), list = element("ol","");
+    const summary = group ? "The channel key, sender name, timestamp and text matched."
+      : "Inferred from the address prefixes, packet length, route and timing. Only an acknowledgment confirms delivery.";
+    box.replaceChildren(element("p",summary),list);
+    for (const {hop,snr,rssi,delay} of message.repeats) {
+      const item = element("li","");
+      item.append(element("code",hop || "—"),element("span",hop && hashNames(hop) || "Unknown node"),
+        element("small","SNR " + snr + " dB · RSSI " + rssi + " dBm · +" + (delay/1000).toFixed(2) + " s"));
+      list.append(item);
+    }
+    box.append(element("small",group ? "A repeat means a node forwarded the message. It doesn’t confirm delivery."
+      : "Several nodes can share a hash prefix."));
+  }
+
+  function delivery(meta, message) {
+    const {status,repeats,id} = message;
+    meta.replaceChildren(timeOnly(message.time) + " · " + status);
+    let retry = status === "Failed" || status === "Send uncertain";
+    if (repeats?.length) {
+      const label = "heard " + repeats.length + (repeats.length === 1 ? " repeat" : " repeats");
+      const button = element("button",label + (typeof id === "string" ? " (inferred)" : ""),"inline path");
+      button.setAttribute("aria-haspopup","dialog");
+      button.title = "View repeat details";
+      button.onclick = () => {
+        repeatView = message;
+        renderRepeats(message);
+        openPath(message,"Heard repeats");
+      };
+      meta.append(" · ",button);
+    } else if (repeats) {
+      const listening = link?.watching.has(message);
+      meta.append(listening ? " · listening for repeats…" : " · no repeats heard");
+      retry = !listening && status !== "Confirmed";
+    } else if (message.sentAt) {
+      // A zero-hop DM has no repeater. Oversize packets get no RX log.
+      if (message.outPath?.length !== 0) meta.append(" · too long to track repeats");
+      retry = status !== "Confirmed" && !link?.watching.has(message) &&
+        (typeof id === "number" || status === "Sent · no confirmation");
+    }
+    if (retry && !$("compose").hidden) {
+      meta.append(" · ",action("Resend",() => send(id,message.body,true),"inline resend"));
+    }
+  }
+
+  // Update just the affected bubble so new repeats don't rebuild the chat log.
+  function refreshDelivery(message) {
+    if (!archive.order.has(message)) return;
+    if (repeatView === message && $("pathView").open) renderRepeats(message);
+    if (message.id !== active) return;
+    const log = $("log"), meta = log.querySelector('[data-seq="' + message.seq + '"] small');
+    if (!meta) return;
+    const nearEnd = log.scrollHeight - log.clientHeight - log.scrollTop < 50;
+    const focused = meta.contains(document.activeElement);
+    delivery(meta,message);
+    if (focused) meta.querySelector("button")?.focus({preventScroll:true});
+    if (nearEnd) log.scrollTop = log.scrollHeight;
+  }
 
   function renderChat(scroll = false) {
     const log = $("log");
@@ -787,7 +886,7 @@
         if (sender) row.append(split > 0 && target ? mention(sender,"sender") : element("strong",sender));
         row.append(messageText(split > 0 ? message.body.slice(split+2) : message.body));
         const meta = element("small",timeOnly(message.time));
-        if (message.status) meta.append(" · " + message.status);
+        if (message.status) delivery(meta,message);
         if (message.path !== undefined) {
           const path = element("button",message.path === 255 ? "Direct" : hops(message.path),"inline path");
           path.title = "View message path";
@@ -798,7 +897,7 @@
         if (message.snr != null) meta.append(" · SNR " + message.snr + " dB");
         row.append(meta);
         log.append(row);
-        if (row.dataset.seq === messageFocus) row.querySelector(focused.classList.contains("sender") ? ".sender" : ".path")?.focus({preventScroll:true});
+        if (row.dataset.seq === messageFocus) row.querySelector(focused.classList.contains("sender") ? ".sender" : ".path, .resend")?.focus({preventScroll:true});
       }
       if (!thread.messages.length) log.append(element("p", "No messages yet."));
     } else {
@@ -817,32 +916,49 @@
     if (!document.hidden && !main.hidden && !$("chats").hidden) renderChat();
   };
 
-  submit("compose", async () => {
-    const id = active, time = now(), body = $("body").value;
+  submit("compose", () => send(active,$("body").value));
+
+  async function send(id, body, resend = false) {
     const group = typeof id === "number";
+    const thread = archive.chat(id);
+    // Same-second copies otherwise produce identical packets and ACKs.
+    let time = now();
+    for (const prior of thread.messages) {
+      if (prior.mine && prior.body === body && prior.time >= time) time = prior.time + 1;
+    }
     const data = group ? cmd.group(id,time,body,self.name) : cmd.direct(id,time,body);
     const message = {id, time, body, mine:true, status:"Sending…"};
+    if (group) message.fromName = self.name;
+    else {
+      const contact = messageContact(message);
+      if (contact) message.outPath = storedPath(contact);
+    }
     append(message);
-    archive.chat(id).draft = $("body").value = "";
+    if (resend) {
+      $("log").scrollTop = $("log").scrollHeight;
+      $("log").focus({preventScroll:true});
+    } else thread.draft = $("body").value = "";
     try {
       const response = await request(data, group ? 0 : 6);
-      archive.status(message, "Sent");
-      if (response.ack) {
-        pending.set(response.ack, message);
-        setTimeout(() => {
-          if (pending.get(response.ack) !== message) return;
-          pending.delete(response.ack);
-          archive.status(message, "Sent · no confirmation");
-          renderChat(true);
-        }, Math.max(10000, response.timeout * 2));
+      if (!archive.order.has(message)) return;
+      message.sentAt = Date.now();
+      if (!group) {
+        message.flood = response.flood;
+        if (response.flood) delete message.outPath;
+        message.ack = response.ack;
+        message.ackUntil = message.sentAt + Math.max(10000,response.timeout * 2);
       }
+      // logRxRaw caps the entire push at 176 bytes, including the header.
+      if (message.outPath?.length !== 0 && Companion.cipherLength(message) <= 160) message.repeats = [];
+      archive.status(message,"Sent");
+      link.track(message);
     } catch (error) {
-      archive.status(message, error.radio ? "Failed" : "Send uncertain");
+      archive.status(message,error.radio != null || error.disabled ? "Failed" : "Send uncertain");
       throw error;
     } finally {
-      renderChat(true);
+      refreshDelivery(message);
     }
-  });
+  }
 
   const updating = new Set();
   async function updateFlags(key, mask, value) {
@@ -1125,6 +1241,9 @@
   }
 
   function forgetChannel(index) {
+    for (const message of link.watching) {
+      if (message.id === index) link.watching.delete(message);
+    }
     archive.forget(index);
     if (active === index) {
       active = undefined;
@@ -1159,6 +1278,7 @@
   async function clearHistory() {
     if (!await confirmAction("Clear all messages for this radio on this browser?", "Clear history")) return;
     pending.clear();
+    link.watching.clear();
     const saved = archive.clear();
     renderChat();
     await saved;

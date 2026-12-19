@@ -58,9 +58,16 @@ async function test() {
   assert.equal(thread.unread, 2);
   assert.equal(thread.messages.length, 8);
   assert.deepEqual(thread.messages.slice(4).map(m => m.status), ["Sent", "Confirmed", "Failed", "Send uncertain"]);
+  const sent = thread.messages[4];
+  sent.sentAt = 1000;
+  sent.repeats = [{path:"ab.cd",hop:"cd",snr:-0.25,rssi:-87,delay:342}];
+  await history.save(sent);
+  await history.status(sent,"Confirmed");
+  assert.deepEqual((await load()).chat(peer).messages[4],sent);
   await history.forget(0);
   assert.equal((await load()).chats.has(0), false);
   await history.clear();
+  await history.save(sent);
   await history.status(thread.messages.at(-1), "Confirmed");
   assert.equal((await load()).chats.size, 0);
   assert.equal((await load(second)).chat(peer).messages[0].body, "other radio");

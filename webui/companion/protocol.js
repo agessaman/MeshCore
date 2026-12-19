@@ -23,12 +23,14 @@ const Companion = (() => {
 
   const hashtag = name => hash(text(name, 31));
 
-  // Plain HTTP lacks SubtleCrypto. A channel name or key fits in one SHA-256 block.
-  function hash(input) {
-    const block = new DataView(new ArrayBuffer(64));
+  // Plain HTTP on the LAN lacks SubtleCrypto. Channel IDs use the first 16
+  // bytes of SHA-256, but HMAC needs the full digest and multiple blocks.
+  const hash = input => hex(sha256(input).subarray(0,16));
+  function sha256(input) {
+    const block = new DataView(new ArrayBuffer(Math.ceil((input.length + 9) / 64) * 64));
     new Uint8Array(block.buffer).set(input);
     block.setUint8(input.length, 128);
-    block.setUint32(60, input.length * 8);
+    block.setUint32(block.byteLength - 4, input.length * 8);
     const k = [
       0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
       0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -39,23 +41,89 @@ const Companion = (() => {
       0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
       0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
     ];
-    const initial = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-    let [a,b,c,d,e,f,g,h] = initial;
+    const state = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
     const rotate = (x, n) => (x >>> n) | (x << (32 - n));
     const w = new Uint32Array(64);
-    for (let i = 0; i < 64; i++) {
-      if (i < 16) w[i] = block.getUint32(i * 4);
-      else {
-        const x = w[i-15], y = w[i-2];
-        w[i] = w[i-16] + (rotate(x,7) ^ rotate(x,18) ^ (x >>> 3))
-          + w[i-7] + (rotate(y,17) ^ rotate(y,19) ^ (y >>> 10));
+    for (let offset = 0; offset < block.byteLength; offset += 64) {
+      let [a,b,c,d,e,f,g,h] = state;
+      for (let i = 0; i < 64; i++) {
+        if (i < 16) w[i] = block.getUint32(offset + i * 4);
+        else {
+          const x = w[i-15], y = w[i-2];
+          w[i] = w[i-16] + (rotate(x,7) ^ rotate(x,18) ^ (x >>> 3))
+            + w[i-7] + (rotate(y,17) ^ rotate(y,19) ^ (y >>> 10));
+        }
+        const first = h + (rotate(e,6) ^ rotate(e,11) ^ rotate(e,25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+        const second = (rotate(a,2) ^ rotate(a,13) ^ rotate(a,22)) + ((a & b) ^ (a & c) ^ (b & c));
+        [a,b,c,d,e,f,g,h] = [(first + second) | 0,a,b,c,(d + first) | 0,e,f,g];
       }
-      const first = h + (rotate(e,6) ^ rotate(e,11) ^ rotate(e,25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
-      const second = (rotate(a,2) ^ rotate(a,13) ^ rotate(a,22)) + ((a & b) ^ (a & c) ^ (b & c));
-      [a,b,c,d,e,f,g,h] = [(first + second) | 0,a,b,c,(d + first) | 0,e,f,g];
+      [a,b,c,d,e,f,g,h].forEach((v, i) => state[i] = (v + state[i]) | 0);
     }
-    [a,b,c,d].forEach((v, i) => block.setUint32(i * 4, v + initial[i]));
-    return hex(new Uint8Array(block.buffer, 0, 16));
+    state.forEach((v, i) => block.setUint32(i * 4, v));
+    return new Uint8Array(block.buffer, 0, 32);
+  }
+
+  function hmac(key, data) {
+    // Utils::encryptThenMAC uses a 32-byte secret. Companion channel
+    // keys have 16 trailing zeros, already covered by HMAC's key padding.
+    const pad = new Uint8Array(64);
+    pad.set(key);
+    const inner = sha256(bytes(pad.map(b => b ^ 0x36), data));
+    return sha256(bytes(pad.map(b => b ^ 0x5c), inner));
+  }
+
+  // FIPS 197 AES-128. The firmware encrypts each block independently.
+  const sbox = unhex(
+    "637c777bf26b6fc53001672bfed7ab76ca82c97dfa5947f0add4a2af9ca472c0" +
+    "b7fd9326363ff7cc34a5e5f171d8311504c723c31896059a071280e2eb27b275" +
+    "09832c1a1b6e5aa0523bd6b329e32f8453d100ed20fcb15b6acbbe394a4c58cf" +
+    "d0efaafb434d338545f9027f503c9fa851a3408f929d38f5bcb6da2110fff3d2" +
+    "cd0c13ec5f974417c4a77e3d645d197360814fdc222a908846eeb814de5e0bdb" +
+    "e0323a0a4906245cc2d3ac629195e479e7c8376d8dd54ea96c56f4ea657aae08" +
+    "ba78252e1ca6b4c6e8dd741f4bbd8b8a703eb5664803f60e613557b986c11d9e" +
+    "e1f8981169d98e949b1e87e9ce5528df8ca1890dbfe6426841992d0fb054bb16", 256);
+  const inverse = new Uint8Array(256);
+  sbox.forEach((v, i) => inverse[v] = i);
+  const xtime = x => (x << 1) ^ (x & 128 ? 0x11b : 0);
+
+  function inverseMix(state) {
+    for (let i = 0; i < 16; i += 4) {
+      // Pre-mix opposite rows, then apply the forward MixColumns matrix.
+      const even = xtime(xtime(state[i] ^ state[i+2]));
+      const odd = xtime(xtime(state[i+1] ^ state[i+3]));
+      const a = state[i] ^ even, b = state[i+1] ^ odd;
+      const c = state[i+2] ^ even, d = state[i+3] ^ odd;
+      const sum = a ^ b ^ c ^ d;
+      state[i] = a ^ sum ^ xtime(a ^ b);
+      state[i+1] = b ^ sum ^ xtime(b ^ c);
+      state[i+2] = c ^ sum ^ xtime(c ^ d);
+      state[i+3] = d ^ sum ^ xtime(d ^ a);
+    }
+  }
+
+  function aesDecrypt(key, ciphertext) {
+    const keys = new Uint8Array(176);
+    keys.set(key);
+    for (let i = 16, rc = 1; i < keys.length; i += 16) {
+      for (let j = 0; j < 4; j++) keys[i+j] = keys[i+j-16] ^ sbox[keys[i-4 + (j+1)%4]];
+      keys[i] ^= rc;
+      rc = xtime(rc);
+      for (let j = 4; j < 16; j++) keys[i+j] = keys[i+j-16] ^ keys[i+j-4];
+    }
+    const plain = new Uint8Array(ciphertext);
+    for (let i = 0; i < plain.length; i += 16) {
+      const state = plain.subarray(i,i+16);
+      for (let j = 0; j < 16; j++) state[j] ^= keys[160+j];
+      for (let round = 9; round >= 0; round--) {
+        const prev = state.slice();
+        for (let j = 0; j < 16; j++) {
+          // Inverse ShiftRows and SubBytes, then AddRoundKey.
+          state[j] = inverse[prev[(j - 4*(j%4) + 16) % 16]] ^ keys[16*round+j];
+        }
+        if (round) inverseMix(state);
+      }
+    }
+    return plain;
   }
 
   function pathHashes(path, data) {
@@ -316,16 +384,18 @@ const Companion = (() => {
     return pathHashes(contact.path, contact.raw.subarray(36,100));
   }
 
-  // Raw radio logs include unrelated and malformed packets. Keep only flood text metadata.
+  // Raw radio logs also include unrelated traffic. A direct route shrinks
+  // to zero hops as it travels. A repeated flood always has a path.
   function rxPath(b) {
     const header = b[3], group = header >> 2 === 5;
-    if ((header & 3) > 1 || (!group && header >> 2 !== 2)) return;
-    const i = header & 1 ? 4 : 8;
+    const route = header & 3, direct = route >= 2;
+    if (group ? direct : header >> 2 !== 2) return;
+    const i = route === 0 || route === 3 ? 8 : 4;
     const path = b[i], size = (path & 63) * (1 + (path >> 6));
     const start = i + 1 + size, length = b.length - start - (group ? 3 : 4);
-    if (path >= 192 || !size || size > 64 || length < 16 || length % 16) return;
+    if (path >= 192 || (!direct && !size) || size > 64 || length < 16 || length % 16) return;
     const signed = n => n < 128 ? n : n - 256;
-    return {path, hashes:pathHashes(path,b.subarray(i+1)), group, length,
+    return {path, hashes:pathHashes(path,b.subarray(i+1)), group, direct, length, payload:b.subarray(start + (group ? 1 : 2)),
       address:hex(b.slice(start,start+(group ? 1 : 2))), snr:signed(b[1])/4, rssi:signed(b[2])};
   }
 
@@ -334,9 +404,65 @@ const Companion = (() => {
     const group = typeof message.id === "number";
     const address = group ? channel?.tag.slice(0,2) : self.key.slice(0,2) + message.id.slice(0,2);
     const size = encoder.encode(message.body).length + (message.sender ? 9 : 5);
-    const matches = candidates.filter(rx => rx.group === group && rx.address === address &&
+    const matches = candidates.filter(rx => !rx.direct && rx.group === group && rx.address === address &&
       rx.path === message.path && rx.snr === message.snr && rx.length === Math.ceil(size/16)*16);
     if (matches.length === 1) return {hashes:matches[0].hashes, rssi:matches[0].rssi};
+  }
+
+  // MyMesh uses 500 ms + 16 packet airtimes for a flood. A group send
+  // returns no estimate. Allow 30 s (about 1.84 s per packet) for echoes.
+  const repeatWindow = 30000;
+  function cipherLength(message) {
+    const prefix = typeof message.id === "number" ? message.fromName + ": " : "";
+    return Math.ceil((5 + encoder.encode(prefix + message.body).length) / 16) * 16;
+  }
+
+  function matchesGroup(message, rx, slot) {
+    if (!slot || slot.tag !== message.channel || slot.tag.slice(0,2) !== rx.address) return false;
+    const key = unhex(slot.secret,16), encrypted = rx.payload.subarray(2);
+    const mac = hmac(key,encrypted);
+    if ((mac[0] ^ rx.payload[0]) | (mac[1] ^ rx.payload[1])) return false;
+    const expected = bytes(word(message.time),0,encoder.encode(message.fromName + ": " + message.body));
+    return aesDecrypt(key,encrypted).every((b,i) => b === (expected[i] ?? 0));
+  }
+
+  function repeatHop(message, rx) {
+    if (!rx.direct) return rx.hashes.at(-1);
+    // Mesh::removeSelfFromPath removes a prefix. The last removed hash
+    // identifies the forwarding hop, even on the final (empty) leg.
+    const path = message.outPath;
+    if (!path) return null;
+    const removed = path.length - rx.hashes.length;
+    if (removed > 0 && rx.hashes.every((h,i) => path[removed+i] === h)) return path[removed-1];
+  }
+
+  function recordRepeat(watching, rx, self, slots, at) {
+    let packet, match, hop, candidates = 0;
+    for (const m of watching) {
+      if (!m.repeats || at < m.sentAt || at - m.sentAt >= repeatWindow || rx.group !== (typeof m.id === "number")) continue;
+      if (rx.length !== cipherLength(m)) continue;
+      if (rx.group) {
+        if (!matchesGroup(m,rx,slots[m.id])) continue;
+      } else {
+        if (rx.direct === m.flood || rx.address !== m.id.slice(0,2) + self.key.slice(0,2)) continue;
+        // Bind subsequent paths to the same encrypted DM. Skip ambiguous
+        // first sightings when multiple pending sends fit the packet.
+        packet ??= hash(rx.payload);
+        if (m.packet && m.packet !== packet) continue;
+      }
+      const last = repeatHop(m,rx);
+      if (last === undefined) continue;
+      match = m;
+      hop = last;
+      candidates++;
+      if (m.packet) break;
+    }
+    if (!match || (candidates > 1 && !match.packet)) return;
+    const path = rx.hashes.join(".");
+    if (match.repeats.some(r => r.path === path)) return;
+    if (packet) match.packet = packet;
+    match.repeats.push({path,hop,snr:rx.snr,rssi:rx.rssi,delay:at - match.sentAt});
+    return match;
   }
 
   function remoteStatus(data, room) {
@@ -375,6 +501,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl};
+  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl,
+    aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;
