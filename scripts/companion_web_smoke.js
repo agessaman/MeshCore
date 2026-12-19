@@ -1,10 +1,12 @@
 "use strict";
 
-// Optional browser test against a freshly started companion_web_mock.py --interval 3.
+// Use a fresh companion_web_mock.py --interval 3. Optional SCREENSHOTS directory and CHECK_A11Y=1 (axe-core).
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 const url = process.argv[2] || "http://127.0.0.1:8080";
 const errors = [];
+const screenshots = process.env.SCREENSHOTS;
+if (screenshots) require("node:fs").mkdirSync(screenshots,{recursive:true});
 
 async function login(page, wrong = false) {
   page.on("pageerror", error => errors.push(error.message));
@@ -102,6 +104,200 @@ async function reducedDevice(browser) {
   await page.click("#logout");
   await page.waitForSelector("#login");
   await page.close();
+}
+
+async function passTwo(page) {
+  const click = selector => page.click(selector);
+  const shot = async name => {
+    if (process.env.CHECK_A11Y) {
+      if (!await page.evaluate(() => !!window.axe)) await page.addScriptTag({path:require.resolve("axe-core/axe.min.js")});
+      const issues = await page.evaluate(async () => {
+        const report = await axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21aa","wcag22aa"]}});
+        return report.violations.map(issue => [issue.id,issue.nodes.map(n => n.target.join(" "))]);
+      });
+      if (issues.length) errors.push([name,issues]);
+    }
+    if (screenshots) {
+      await page.mouse.move(0,0);
+      await page.screenshot({path:screenshots + "/" + name + ".png"});
+    }
+  };
+  const viewport = async (width,height) => {
+    await page.setViewportSize({width,height});
+    const bounds = await page.locator("main").evaluate(el => {
+      const {x,y,width} = el.getBoundingClientRect();
+      return {x,y,width, radius:parseFloat(getComputedStyle(el).borderRadius),
+        fits:document.body.scrollWidth <= innerWidth && document.body.scrollHeight <= innerHeight};
+    });
+    assert(bounds.fits);
+    if (width >= 1440) {
+      assert(bounds.radius > 0 && bounds.x > 0 && bounds.y > 0 && bounds.width <= 1440);
+      assert.equal(bounds.width + bounds.x*2,width);
+    } else assert.deepEqual(bounds,{x:0,y:0,width,radius:0,fits:true});
+    assert(await page.locator("#log").evaluate(el => parseFloat(getComputedStyle(el).paddingLeft) <= 24));
+  };
+  const first = page.locator("#log .message").first();
+  assert.equal(await first.locator(".mention.own").textContent(),"@Trailhead");
+  assert.equal(await first.locator(".mention:not(.own)").textContent(),"@Camp");
+  await page.fill("#body","Hi all, loud and clear.");
+  await page.locator("#body").evaluate(input => input.setSelectionRange(3,6));
+  await first.locator(".sender").press("Enter");
+  assert.equal(await page.inputValue("#body"),"Hi @[River], loud and clear.");
+  assert(await page.locator("#body").evaluate(el => document.activeElement === el));
+  await page.fill("#body","");
+  await first.locator(".sender").click();
+  await page.keyboard.type("Loud and clear. I can hear you from the pass.");
+  await page.press("#body","Enter");
+  await page.locator("#log .mine .mention").first().waitFor();
+  await viewport(390,844);
+  await shot("mobile");
+  await viewport(1280,800);
+  await viewport(1440,900);
+  await shot("desktop-dark-1440");
+  await click("header .theme");
+  await shot("desktop-light");
+  await click("header .theme");
+  await viewport(2560,1440);
+  await shot("desktop-dark-2560");
+  await viewport(1440,900);
+  const live = page.locator("#log .message").filter({hasText:"Signal check"}).first();
+  await live.locator(".path").click();
+  const path = page.locator("#pathView");
+  await path.getByText("Likely route · RX log").waitFor();
+  assert.deepEqual(await path.locator("ol").first().locator("code").allTextContents(),["0202","a4be","0303"]);
+  await path.getByText("Summit",{exact:true}).waitFor();
+  await path.getByText("Ambiguous · Camp / Weather Station").waitFor();
+  await path.getByText("Final SNR -2.75 dB").waitFor();
+  await shot("path-view");
+  await page.keyboard.press("Escape");
+  assert(await path.isHidden());
+  await click("#threads strong:text-is('River')");
+  await click("#title button");
+  assert.equal(await page.inputValue("#body"),"@[River] ");
+  await page.fill("#body","");
+  await click("#log .path");
+  await path.getByText("Outbound path when saved").waitFor();
+  await click("#pathInfo button");
+  await path.getByText(/Last advert/).waitFor();
+  await click("#closePath");
+
+  const loginRemote = async password => {
+    await page.fill("#remotePassword",password);
+    await page.press("#remotePassword","Enter");
+    await page.waitForSelector("#remoteTools");
+    assert.equal(await page.inputValue("#remotePassword"),"");
+  };
+  await click("#threads strong:text-is('Summit')");
+  await page.fill("#remotePassword","wrong");
+  await page.press("#remotePassword","Enter");
+  await page.locator("#remoteResult.error").filter({hasText:"rejected"}).waitFor();
+  await loginRemote("admin");
+  assert.equal(await page.locator("#reportRows dd").count(),0);
+  await click("#refreshRemote");
+  assert(await page.isDisabled("#remoteLogout"));
+  await page.locator("#reportRows").getByText("4.085 V").waitFor();
+  await page.locator("#reportRows").getByText("-3.25 dB").waitFor();
+  await shot("repeater-admin");
+  await click("header .theme");
+  await shot("repeater-light");
+  await click("header .theme");
+  await click("[data-panel=telemetry]");
+  await click("#refreshRemote");
+  await page.locator("#reportRows").getByText("21.5 °C").waitFor();
+  await click("[data-panel=neighbours]");
+  await click("#refreshRemote");
+  await page.evaluate(() => {
+    const unrelated = Uint8Array.of(0x8c,0,255,255,255,255,0,0,0,0);
+    window.mockSocket.dispatchEvent(new MessageEvent("message",{data:unrelated.buffer}));
+  });
+  await page.locator("#reportTime").filter({hasText:"10 of 12"}).waitFor();
+  await click("#moreNeighbours");
+  await page.locator("#reportTime").filter({hasText:"12 of 12"}).waitFor();
+  await click("[data-panel=acl]");
+  await click("#refreshRemote");
+  await page.locator("#reportRows").getByText("Admin (3)").waitFor();
+  await click("[data-panel=cli]");
+  await page.fill("#command","get name");
+  await page.press("#command","Enter");
+  await page.locator("#transcript").getByText("Summit",{exact:true}).waitFor();
+  await page.selectOption("#quick",{label:"Set TX power"});
+  await page.fill("#command","15");
+  await page.press("#command","Enter");
+  await page.locator("#transcript").getByText("OK",{exact:true}).waitFor();
+  await page.selectOption("#quick","0");
+  await page.fill("#command","get tx");
+  await page.press("#command","Enter");
+  await page.locator("#transcript").getByText("15",{exact:true}).waitFor();
+  await shot("repeater-console");
+  await viewport(390,844);
+  await shot("mobile-console");
+  await page.evaluate(() => {
+    const timer = window.setTimeout;
+    window.setTimeout = (fn,ms,...args) => timer(fn,ms === 30000 ? 250 : ms,...args);
+  });
+  await page.fill("#command","timeout");
+  await page.press("#command","Enter");
+  await page.locator("#remoteResult.error").filter({hasText:"No reply after 30 s"}).waitFor();
+  assert(await page.isEnabled("#remoteLogout"));
+  await page.fill("#command","unknown");
+  await page.press("#command","Enter");
+  await page.locator("#transcript .error:text-is('Unknown command')").waitFor();
+  for (const [label,value,expected] of [
+    ["Change name","Ridge","set name Ridge"],
+    ["Change radio","915.125,62.5,8,5","set radio 915.125,62.5,8,5"],
+    ["Set advert interval","120","set advert.interval 120"],
+    ["Set flood limit","5","set flood.max 5"],
+    ["Enable repeat","","set repeat on"],
+    ["Disable repeat","","set repeat off"],
+    ["Send advert","","advert"],
+    ["Reboot","","reboot"]
+  ]) {
+    await page.selectOption("#quick",{label});
+    if (value) await page.fill("#command",value);
+    await click("#consoleForm button");
+    await page.waitForFunction(expected => {
+      const lines = document.getElementById("transcript").children;
+      return lines[lines.length-2]?.textContent === expected && /^(OK|Reboot sent)/.test(lines[lines.length-1].textContent);
+    },expected);
+  }
+  await page.selectOption("#quick",{label:"Change admin password"});
+  await page.fill("#command","private-example");
+  await page.press("#command","Enter");
+  await page.locator("#transcript").getByText("Password changed.").waitFor();
+  assert(!(await page.textContent("body")).includes("private-example"));
+  assert(await page.evaluate(() => !JSON.stringify(localStorage).includes("private-example") &&
+    !JSON.stringify(sessionStorage).includes("private-example")));
+  assert(await page.evaluate(async () => {
+    const db = await new Promise(resolve => {
+      const request = indexedDB.open("MeshCore-" + "63".repeat(32));
+      request.onsuccess = () => resolve(request.result);
+    });
+    const rows = await new Promise(resolve => {
+      const request = db.transaction("messages").objectStore("messages").getAll();
+      request.onsuccess = () => resolve(request.result);
+    });
+    db.close();
+    return rows.length > 0 && rows.every(row => row.type !== 1 && !row.body.includes("private-example"));
+  }));
+  await click("#remoteLogout");
+  await loginRemote("private-example");
+  await click("#remoteLogout");
+  await loginRemote("guest");
+  assert(await page.isHidden("[data-panel=cli]"));
+  assert(await page.isHidden("[data-panel=acl]"));
+  await click("#remoteLogout");
+  await click("#back");
+  await click("#threads strong:text-is('Camp')");
+  await loginRemote("admin");
+  assert(await page.isHidden("[data-panel=neighbours]"));
+  await click("#refreshRemote");
+  await page.locator("#reportRows").getByText("123 / 420").waitFor();
+  await shot("mobile-room");
+  await click("#remoteLogout");
+  await click("#chatActions button:text-is('Chat')");
+  await page.locator("#log").getByText("Camp is open.").waitFor();
+  await click("#back");
+  await click("#threads strong:text-is('Public')");
 }
 
 async function test(browser) {
@@ -210,6 +406,7 @@ async function test(browser) {
   await see("On my way");
   await see("Sent");
   await see("Signal check");
+  await passTwo(page);
   await button("All chats");
   await see("Clear above the pass.");
   await page.evaluate(() => sessionStorage.rekey = "yes");

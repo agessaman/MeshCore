@@ -9,7 +9,7 @@ independent of every other network feature in the firmware.
 | Flag | Default | Meaning |
 |---|---|---|
 | `ENABLE_COMPANION_WS` | off | Enable the HTTP server, login and the WebSocket transport. Requires `ENABLE_WIFI_INTERFACE`. |
-| `ENABLE_COMPANION_WEB_UI` | off | Embed and serve the browser client at `/`. Requires `ENABLE_COMPANION_WS`. |
+| `ENABLE_COMPANION_WEB_UI` | off | Embed and serve the browser client at `/` (gzipped, at most 64 KiB of flash). Requires `ENABLE_COMPANION_WS`. |
 | `COMPANION_HTTP_PORT` | 80 | HTTP listener: UI, login, session API. |
 | `COMPANION_WS_PORT` | 8765 | WebSocket listener for companion frames. Deliberately not the TCP app port (5000). |
 | `COMPANION_WS_ALLOWED_ORIGIN` | unset | Extra allowed `Origin` (exact string). The UI's own origin is always allowed. |
@@ -137,6 +137,40 @@ Channels stay in slot order. Star a contact in Chats or Contacts to move it
 above other contacts. The star updates the radio’s favourite flag. Reset Path
 and Share Contact are in Contacts, alongside the last advert and per-contact
 telemetry permissions.
+
+Select a sender in a channel or a contact’s name above a chat to insert
+`@[Name]` at the cursor. Mentions of the connected node use a stronger
+highlight. Channel sender names come from the message text.
+
+Select a message’s hop count or **Direct** to see its path information.
+The radio reports only a hop count for floods and a direct-route flag for
+direct messages. Version 3 frames also include final receiver SNR. When
+connected, the browser can sometimes match a live flood to a raw RX log
+by timing, address, payload length, path mode, hop count and SNR. The
+match is an estimate. The browser saves matching hashes and the contact’s
+outbound path with the message. The outbound path and the latest **Advert
+Path** describe separate routes. Several nodes can share a hash prefix.
+
+### Remote administration
+
+Open a Repeater or Room Server in Chats, or choose **Manage** in Contacts.
+For rooms, **Chat** switches back to room messages. Enter the node’s admin
+or guest password (up to 15 UTF-8 bytes). A blank password tries existing
+access or an open guest login. A node may ignore an incorrect password.
+
+Choose **Refresh** in Status, Telemetry, Neighbours (repeaters only) or
+ACL (admins only). **Load more** requests another page of neighbours.
+Requests run one at a time across all nodes. Admins can send individual
+commands and quick actions in Console. Reboot has no remote confirmation.
+Changing the radio settings can make the node unreachable after a reboot.
+
+The browser keeps remote logins and console results in memory until
+logout, disconnect or reload. It excludes CLI replies from chat history
+and hides password echoes. **Log out of node** clears the local login and
+stops the companion’s connection. It leaves the remote access list intact.
+The unencrypted web connection carries these commands and passwords.
+
+### Radio and browser settings
 
 Settings reads the connected radio’s values. Each section saves separately.
 On builds with custom sensor variables, only the names the radio returns are

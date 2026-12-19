@@ -4,7 +4,7 @@
   --ink:#e9ecef; --muted:#adb5bd; --border:#89939d; --blue:#9ec5fe; --direct:#6fdcbf;
   --orange:#f6b384; --violet:#d0c4fe; --star:#ffd65a; --danger:#f1aeb5; --good:#75b798;
   --tint:#233c60; --shadow:rgba(0,0,0,.3);
-  --signal:#0d6efd; --console:#212529; --focus:#6ea8fe;
+  --signal:#0b63e2; --console:#212529; --focus:#6ea8fe; --canvas:#121416;
   --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
   font:1rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   color:var(--ink); background:var(--bg); accent-color:var(--signal);
@@ -15,7 +15,7 @@
   --bg:#f8f9fa; --card:#fff; --field:#fff; --hover:#e9ecef; --rule:#dee2e6;
   --ink:#212529; --muted:#565e66; --border:#79828b; --blue:#0a53be; --direct:#0a6650;
   --orange:#9a4316; --violet:#6d28d9; --star:#875900; --danger:#b02a37; --good:#146c43;
-  --tint:#e3efff; --shadow:rgba(0,0,0,.1); --focus:#0a58ca;
+  --tint:#e3efff; --shadow:rgba(0,0,0,.1); --focus:#0a58ca; --canvas:#e5e9ee;
 }
 * { box-sizing:border-box; min-width:0; margin:0 }
 [hidden], #notice:empty, #loginError:empty, .count:empty, output:empty, dl:empty { display:none !important }
@@ -61,7 +61,14 @@ button.danger { border-color:currentColor }
 #login code { white-space:nowrap }
 #login .primary { width:100% }
 #login > * + *, .panel > * + *, #editor > * + *, #autoConfig > * + *, #variables > * + * { margin-top:1rem }
-main { height:100vh; height:100dvh; display:flex; flex-direction:column }
+main { height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--bg) }
+@media (min-width:86rem) and (min-height:40rem) {
+  body:has(main:not([hidden])) { background:var(--canvas); padding:1.5rem }
+  main {
+    max-width:90rem; margin:auto; height:calc(100vh - 3rem); height:calc(100dvh - 3rem);
+    border-radius:1rem; overflow:hidden; border:1px solid var(--rule); box-shadow:0 .75rem 2.5rem var(--shadow);
+  }
+}
 header {
   --focus:#9ec5fe; background:var(--console); color:#fff; min-height:3.75rem;
   justify-content:space-between; padding:0 1.25rem; border-bottom:1px solid #495057;
@@ -122,7 +129,7 @@ aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rul
 .favourite svg { width:1.35rem; height:1.35rem }
 #chatBar, #compose { padding:.875rem 1.5rem; background:var(--card); border-bottom:1px solid var(--rule) }
 #title { font-size:1.125rem }
-#log { padding:0 max(1.5rem, (100% - 52rem)/2) 1.5rem }
+#log { padding:0 1.5rem 1.5rem }
 #log p, #threads p { color:var(--muted); padding:1rem; text-align:center }
 .empty { display:grid; height:100%; align-content:center; justify-items:center; text-align:center }
 .empty svg { width:3rem; height:3rem; color:var(--blue); margin-bottom:1rem; stroke-width:1.4 }
@@ -137,6 +144,60 @@ aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rul
 .message small { margin-top:.25rem; font-size:.75rem }
 .mine { margin-left:auto; background:var(--tint); border-radius:10px 10px 2px 10px }
 .mine small { text-align:right; color:var(--blue) }
+button.inline { display:inline; min-height:1.5rem; padding:0; border:0; font:inherit; color:var(--blue); text-underline-offset:.2em }
+.inline:hover, button.path { text-decoration:underline }
+button.sender { font-size:.875rem; font-weight:650; text-align:left }
+button.contactName { color:inherit; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.contactName:focus-visible { outline-offset:-2px }
+.mention {
+  background:var(--tint); color:var(--blue); font-weight:600; padding:0 .25rem;
+  border-radius:.25rem; box-decoration-break:clone; -webkit-box-decoration-break:clone;
+}
+.mine .mention { background:var(--card) }
+.mention.own { background:var(--direct); color:var(--bg) }
+dialog {
+  width:min(92%,29rem); max-height:85dvh; margin:auto; padding:1.25rem; color:var(--ink);
+  background:var(--card); border:1px solid var(--rule); border-radius:.75rem; box-shadow:0 .5rem 2rem var(--shadow);
+}
+dialog::backdrop { background:rgba(0,0,0,.55) }
+#pathInfo p, #pathInfo h3 { margin-top:1rem }
+#pathInfo h3 { color:var(--blue) }
+#pathInfo ol { padding-left:1.5rem; margin:.5rem 0 }
+#pathInfo li { padding:.5rem 0; border-bottom:1px solid var(--rule) }
+#pathInfo li::marker { color:var(--muted); font-size:.875rem }
+#pathInfo code { display:inline-block; width:4.25rem; color:var(--direct) }
+#pathInfo button { margin:.5rem 0 }
+#admin { flex:1; min-height:0; overflow:auto; padding:1.25rem 1.5rem }
+#remoteLogin { max-width:26rem; margin:clamp(1rem,8vh,6rem) auto 0 }
+#remoteLogin h3 { font-size:1.25rem }
+#remoteLogin svg { color:var(--blue); width:1.5rem; height:1.5rem }
+#admin p, #commandHint, #reportTime { color:var(--muted); font-size:.875rem }
+#remoteLogin > * + *, #consoleForm > * + *, #reportRows { margin-top:.875rem }
+#remotePanels { display:flex; gap:.25rem; flex-wrap:wrap; margin:.875rem 0 1.25rem; border-bottom:1px solid var(--rule) }
+#remotePanels button { color:var(--muted); border:0; border-radius:0 }
+#remotePanels [aria-pressed=true] { color:var(--blue); background:var(--tint); box-shadow:inset 0 -3px var(--blue) }
+#reportTime { margin-top:.25rem }
+#reportRows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1.5rem 2.5rem }
+#reportRows h4 { font-size:.9375rem; color:var(--blue); padding-bottom:.5rem }
+#reportRows dt { padding-right:.5rem }
+#consoleForm { display:grid; grid-template-columns:minmax(12rem,1fr) 2fr; gap:0 1rem }
+#consoleForm > :not(label) { grid-column:1 / -1 }
+#consoleForm button { justify-self:start }
+#moreNeighbours { margin-top:1rem }
+#remoteResult:not(:empty) {
+  position:sticky; bottom:0; margin-top:1rem; background:var(--card);
+  padding:.75rem; border:1px solid var(--rule); border-radius:.375rem;
+}
+#transcript {
+  padding:1rem; min-height:6rem; max-height:26vh; overflow:auto; background:var(--console);
+  color:#e9ecef; white-space:pre-wrap; border-radius:.375rem;
+}
+#transcript:empty:before { content:"Replies appear here."; color:#adb5bd }
+#transcript .prompt { color:#9ec5fe }
+#transcript .prompt:before { content:"> " }
+#transcript .error { color:#f1aeb5 }
+#transcript div + .prompt { margin-top:.5rem }
+#command { font-family:var(--mono) }
 #compose { border-top:1px solid var(--rule); border-bottom:none }
 #body { margin:0; flex:1 }
 #compose button, #body { min-height:2.75rem }
@@ -181,6 +242,9 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #logout { border:0; padding:.5rem }
 }
 @media (max-width:56rem) {
+  #admin { padding:1rem }
+  #remotePanels button { padding:.375rem .25rem; font-size:.8125rem }
+  #consoleForm { display:block }
   header { flex-wrap:wrap; gap:.25rem; padding:.375rem .75rem 0 }
   header h1 { max-width:40%; font-size:1.125rem }
   nav { order:5; flex:1 0 100%; justify-content:center }
@@ -212,6 +276,10 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #chatBar { gap:.25rem; padding-left:.5rem }
   #route { font-size:.8125rem }
   #chatActions button { flex:none }
+  #chatActions:has(button:nth-child(3)) button { padding:.25rem; font-size:.8125rem }
+  #remotePanels { gap:0 }
+  #remotePanels button { flex:auto }
+  #remoteLogin { margin-top:1rem }
   header:has(nav[hidden]) { padding-bottom:.375rem }
 }
 @media (max-width:34rem) {
@@ -236,4 +304,5 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .check input { height:24px; width:24px }
   .plain, #logout { min-width:44px }
   summary { padding-block:.625rem }
+  button.inline { min-height:2rem }
 }

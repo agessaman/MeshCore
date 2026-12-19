@@ -53,6 +53,48 @@ try {
         <div class="grow"><h2 id="title"></h2><small id="route"></small></div>
         <div id="chatActions" class="bar"></div>
       </div>
+      <div id="admin" hidden>
+        <form id="remoteLogin" autocomplete="off">
+          <h3 data-icon="tower">Remote login</h3>
+          <p id="remoteTarget"></p>
+          <label>Admin or guest password<input id="remotePassword" type="password" autocomplete="off"></label>
+          <small>Leave blank to try saved access or an open guest login. Use a trusted network. Web traffic is unencrypted.</small>
+          <button class="primary">Log in</button>
+        </form>
+        <div id="remoteTools" hidden>
+          <div class="bar">
+            <strong id="access" class="grow"></strong>
+            <button id="remoteLogout" title="Forget this login and stop the radio connection">Log out of node</button>
+          </div>
+          <div id="remotePanels" role="group" aria-label="Remote tools">
+            <button data-panel="status">Status</button>
+            <button data-panel="telemetry">Telemetry</button>
+            <button data-panel="neighbours">Neighbours</button>
+            <button data-panel="acl">ACL</button>
+            <button data-panel="cli">Console</button>
+          </div>
+          <div id="report">
+            <div class="bar">
+              <h3 id="reportName" class="grow"></h3>
+              <button id="refreshRemote" data-icon="refresh">Refresh</button>
+            </div>
+            <small id="reportTime"></small>
+            <div id="reportRows"></div>
+            <button id="moreNeighbours" hidden>Load more</button>
+          </div>
+          <form id="consoleForm" autocomplete="off" hidden>
+            <h3>Remote CLI</h3>
+            <div id="transcript" class="mono" role="log" aria-label="CLI replies" tabindex="0"></div>
+            <label>Quick action<select id="quick"></select></label>
+            <label id="argument"><span id="commandLabel">Command</span>
+              <input id="command" autocapitalize="off" autocomplete="off" spellcheck="false" required>
+            </label>
+            <small id="commandHint"></small>
+            <button class="primary" data-icon="send">Send command</button>
+          </form>
+        </div>
+        <output id="remoteResult" aria-live="polite"></output>
+      </div>
       <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
       <form id="compose" hidden>
         <input id="body" aria-label="Message" autocomplete="off" required placeholder="Message">
@@ -233,9 +275,14 @@ try {
     </div>
   </section>
 </main>
+<dialog id="pathView" aria-labelledby="pathTitle">
+  <div class="bar"><h2 id="pathTitle" class="grow">Message path</h2><button id="closePath" autofocus>Close</button></div>
+  <div id="pathInfo"></div>
+</dialog>
 <script src="protocol.js"></script>
 <script src="history.js"></script>
 <script src="settings.js"></script>
+<script src="admin.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
