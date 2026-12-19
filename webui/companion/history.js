@@ -35,6 +35,14 @@ class MessageHistory {
       this.store = await open("MeshCore-" + this.key);
       for (const message of await this.store.run(s => s.getAll())) {
         if (message.status === "Sending…") message.status = "Send uncertain";
+        // Old sent records measured delay from send time and only kept the
+        // forwarding hop separately for display. Keep the v1 store readable.
+        if (message.repeats) {
+          message.receptions = message.repeats.slice(0,8).map(({delay,...row}) => ({
+            ...row, direct:message.flood === false, at:message.sentAt + delay
+          }));
+          delete message.repeats;
+        }
         this.insert(message);
       }
     } catch {
@@ -68,7 +76,9 @@ class MessageHistory {
   append(message, visible) {
     const {id, time, sender, body} = message;
     const {messages} = this.chat(id);
-    if (!message.mine && messages.some(m => !m.mine && m.time === time && m.sender === sender && m.body === body)) return;
+    if (!message.mine && messages.some(m => !m.mine && (message.packetHash && m.packetHash
+      ? message.packetHash === m.packetHash
+      : m.time === time && m.sender === sender && m.body === body))) return;
     message.seq = this.seq + 1;
     message.unread = !message.mine && !visible;
     this.insert(message);

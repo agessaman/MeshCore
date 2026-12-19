@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {createHash, createHmac, createCipheriv} = require("node:crypto");
-const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl, ownerInfo,
+const {parse, cmd, hashtag, contactPath, packetHash, ReceptionTracker, remoteStatus, neighbors, acl, ownerInfo,
   aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -242,17 +242,23 @@ for (const bad of ["06","85 00","86","87 00","8c 00"]) assert.throws(() => parse
 const payload = "0000" + "00".repeat(16);
 for (const [path,hashes] of [["02 12 34",["12","34"]],["42 1234 abcd",["1234","abcd"]],["82 123456 abcdef",["123456","abcdef"]]]) {
   const {rx} = parse(frame("88 f5 a1 14 11223344 " + path + " 42 " + payload));
-  const message = {path:parseInt(path,16),snr:-2.75,body:"River: Hi",id:0};
-  const slot = {tag:"42ff"};
-  assert.deepEqual(matchRx([rx],message,null,slot),{hashes,rssi:-95});
-  assert.equal(matchRx([rx,rx],message,null,slot),undefined);
-  assert.equal(matchRx([rx],message,null,{tag:"43"}),undefined);
-  assert.equal(matchRx([rx],{...message,snr:null},null,slot),undefined);
-  assert.equal(matchRx([rx],{...message,body:"x".repeat(12)},null,slot),undefined);
+  assert.deepEqual(rx.hashes,hashes);
+  assert.equal(rx.packetHash,"5703C48712406D4F");
+  assert.equal(rx.snr,-2.75);
+  assert.equal(rx.rssi,-95);
 }
+// Python golden values for Packet.cpp:41-49. The MCU stores a two-byte
+// path_len, despite sending only one byte over the air.
+// hashlib.sha256(bytes([t]) + (struct.pack("<H", path) if t == 9 else b"")
+//                + payload).digest()[:8].hex().upper()
+const trace = frame("78563412 01020304 00 abcd");
+assert.equal(packetHash(9,trace,0),"6D43D090F502A264");
+assert.equal(packetHash(9,trace,1),"460760BD2B3D63D1");
+assert.equal(packetHash(9,trace,2),"D92901B41B38CD80");
+assert.equal(packetHash(2,frame("63001234"+"ff".repeat(160))),"6DA211739AB734F1");
 const dm = parse(frame("88 04 a2 09 01 ff 63 00 " + payload)).rx;
-assert.deepEqual(matchRx([dm],{snr:1,path:1,id:prefix,body:"Hi"},{key:"63"}),{hashes:["ff"],rssi:-94});
-for (const bad of ["88","88 00 00 15 82 ff","88 04 a1 15 c1 01020304 42","88 04 a1 16 01 ff 42"]) {
+assert.equal(dm.packetHash,"910C8D9B95C8E8B7");
+for (const bad of ["88","88 00 00 15 82 ff","88 04 a1 15 c1 01020304 42","88 04 a1 56 01 ff 42","88 04 a1 0d 01 ff 42"]) {
   assert.equal(parse(frame(bad + payload)).rx,undefined);
 }
 // FIPS 197 Appendix C.1, RFC 4231 case 1.
@@ -276,7 +282,7 @@ function groupPacket(body, type = 0, lastPad = 0) {
 const body = "Check in, café ☕";
 const golden = frame("88 f5 a1 15 42 1234 abcd be d2f5 03182bc73f724432c9b475983c7e4c04 cc9c157450b801b570fe7f7f0518cee2");
 assert.deepEqual(groupPacket(body),golden);
-const sent = {id:1,fromName:"Lake",time,body,channel:channel.tag,sentAt:1234,repeats:[]};
+const sent = {id:1,fromName:"Lake",time,body,channel:channel.tag,sentAt:1234,receptions:[]};
 const self = {key:"63".repeat(32)};
 const listen = (data, m = sent, delay = 753) =>
   recordRepeat([m],parse(data).rx,self,[null,channel],m.sentAt + delay);
@@ -292,47 +298,51 @@ assert.equal(listen(groupPacket(body,1)),undefined);
 assert.equal(listen(groupPacket(body,0,1)),undefined);
 assert.equal(listen(golden,sent,-1),undefined);
 assert.equal(listen(golden,sent,repeatWindow),undefined);
-assert.deepEqual(sent.repeats,[]);
+assert.deepEqual(sent.receptions,[]);
 assert.equal(listen(golden),sent);
-assert.deepEqual(sent.repeats,[{path:"1234.abcd",hop:"abcd",snr:-2.75,rssi:-95,delay:753}]);
+assert.equal(sent.packetHash,"AFFD4A30C2FC78E2");
+assert.deepEqual(sent.receptions,[{path:"1234.abcd",hop:"abcd",direct:false,snr:-2.75,rssi:-95,at:1987}]);
 const another = golden.slice();
 another[1] = 21;
 assert.equal(listen(another),undefined);
 another[5] ^= 1;
 assert.equal(listen(another,sent,repeatWindow-1),sent);
-assert.equal(sent.repeats.length,2);
+assert.equal(sent.receptions.length,2);
 const scoped = Uint8Array.of(136,0,0,20,1,2,3,4,129,1,2,3,...golden.slice(9));
 assert.equal(listen(scoped),sent);
-assert.equal(sent.repeats.at(-1).hop,"010203");
+assert.equal(sent.receptions.at(-1).hop,"010203");
 for (const n of [5,6,44,45,46,53,117,149]) {
-  const m = {...sent,body:"x".repeat(n),repeats:[]};
+  const m = {...sent,body:"x".repeat(n),packetHash:undefined,receptions:[]};
   assert.equal(listen(groupPacket(m.body),m),m);
 }
 assert.equal(cipherLength({...sent,body:"x".repeat(150)}),176);
 assert.throws(() => parse(groupPacket("x".repeat(150))),/length/);
-assert.equal(parse(Uint8Array.of(136,0,0,21,0,...golden.slice(9))).rx,undefined);
+const zero = Uint8Array.of(136,0,0,21,0,...golden.slice(9));
+assert.equal(parse(zero).rx.packetHash,sent.packetHash);
+assert.equal(listen(zero),undefined);
 
 // A repeated TXT_MSG is inferred from the two address bytes and block count.
 // Do not confuse the incoming direction, same-size concurrent sends or ACKs.
-const direct = {id:prefix,body:"é".repeat(5),sentAt:1000,flood:true,repeats:[]};
+const direct = {id:prefix,body:"é".repeat(5),sentAt:1000,flood:true,receptions:[]};
 const echo = frame("88 04 a2 09 01 ff 00 63 " + payload);
-const sameSize = {...direct,body:"hello",repeats:[]};
+const sameSize = {...direct,body:"hello",receptions:[]};
 assert.equal(recordRepeat([direct,sameSize],parse(echo).rx,self,[],1900),undefined);
 assert.equal(listen(frame("88 04 a2 09 01 ff 63 00 " + payload),direct),undefined);
 assert.equal(listen(echo,{...direct,body:"é".repeat(6)}),undefined);
 assert.equal(listen(echo,direct),direct);
+assert.equal(direct.packetHash,"B16693F5E5D6530B");
 assert.equal(listen(echo,direct),undefined);
 echo[5] = 1;
-const anotherSend = {...sameSize,body:"Hi",repeats:[]};
+const anotherSend = {...sameSize,body:"Hi",receptions:[]};
 assert.equal(recordRepeat([sameSize,anotherSend,direct],parse(echo).rx,self,[],1900),direct);
 echo[9] = 1;
 assert.equal(listen(echo,direct),undefined);
 assert.equal(recordRepeat([direct,sameSize],parse(echo).rx,self,[],1900),sameSize);
-assert.equal(direct.repeats.length,2);
-assert.equal(sameSize.repeats.length,1);
+assert.equal(direct.receptions.length,2);
+assert.equal(sameSize.receptions.length,1);
 
 // A routed DM carries only the remaining suffix, including a final zero-hop leg.
-const routed = {id:prefix,body:"Hi",sentAt:1000,flood:false,outPath:["1234","5678"],repeats:[]};
+const routed = {id:prefix,body:"Hi",sentAt:1000,flood:false,outPath:["1234","5678"],receptions:[]};
 assert.equal(listen(echo,routed),undefined);
 for (const path of ["42 12345678","41 1234","01 ab"]) {
   assert.equal(listen(frame("88 04 a2 0a " + path + " 00 63 " + payload),routed),undefined);
@@ -341,7 +351,115 @@ assert.equal(listen(frame("88 04 a2 0a 41 5678 00 63 " + payload),routed),routed
 const lastLeg = frame("88 04 a2 0b 11223344 40 00 63 " + payload);
 assert.equal(listen(lastLeg,routed),routed);
 assert.equal(listen(lastLeg,routed),undefined);
-assert.deepEqual(routed.repeats.map(r => r.hop),["1234","5678"]);
-assert.equal(listen(lastLeg,{...routed,outPath:[],repeats:[]}),undefined);
-assert.equal(matchRx([parse(lastLeg).rx],{snr:1,path:64,id:"63",body:"Hi"},{key:"00"}),undefined);
+assert.deepEqual(routed.receptions.map(r => r.hop),["1234","5678"]);
+assert.equal(listen(lastLeg,{...routed,outPath:[],receptions:[]}),undefined);
+assert.equal(routed.packetHash,direct.packetHash);
+
+// A valid MAC alone is insufficient. The channel frame includes "sender: text".
+const slots = [null,channel];
+const groupMessage = {id:1,time,body:"Lake: " + body,snr:-2.75,path:66,type:0};
+const dmMessage = {id:prefix,time,body:"Hi",path:1,snr:1,type:0};
+function receive(message, packets, delay = 10, channels = slots) {
+  const tracker = new ReceptionTracker();
+  tracker.synced();
+  for (const packet of packets) tracker.log(packet,channels,1000);
+  tracker.waiting(1000 + delay);
+  const result = {...message};
+  tracker.match(result,self,channels,1100 + delay);
+  return result;
+}
+const initial = parse(golden).rx;
+assert.equal(initial.packetHash,"AFFD4A30C2FC78E2");
+for (const change of [{time:time+1},{body:"Lark: "+body},{body:"Lake: "+body+"!"},{id:0}]) {
+  assert.equal(receive({...groupMessage,...change},[initial]).packetHash,undefined);
+}
+for (const i of [9,10,11,12,43]) {
+  const corrupt = golden.slice();
+  corrupt[i] ^= 1;
+  assert.equal(receive(groupMessage,[parse(corrupt).rx]).packetHash,undefined);
+}
+assert.equal(receive(groupMessage,[initial],0,[null,{...channel,secret:"00".repeat(16)}]).packetHash,undefined);
+assert.equal(receive(groupMessage,[parse(groupPacket(body,4)).rx]).packetHash,undefined);
+assert.equal(receive({...groupMessage,snr:null},[initial]).packetHash,initial.packetHash);
+
+// Before the queue drains, after a notification and after the message has
+// been saved. Duplicate paths, unrelated traffic and old logs don't count.
+const tracker = new ReceptionTracker();
+const offline = {...groupMessage};
+tracker.match(offline,self,slots,0);
+assert(offline.offline);
+tracker.synced();
+tracker.log(initial,slots,100);
+tracker.log(parse(zero).rx,slots,132);
+tracker.waiting(150);
+tracker.log(parse(scoped).rx,slots,200);
+const incoming = {...groupMessage};
+tracker.match(incoming,self,slots,220);
+assert.equal(incoming.packetHash,initial.packetHash);
+assert.equal(tracker.log(parse(another).rx,slots,333),incoming);
+assert.equal(tracker.log(initial,slots,350),undefined);
+assert.equal(tracker.log(parse(groupPacket("else")).rx,slots,351),undefined);
+assert.deepEqual(incoming.receptions.map(r => [r.path,r.at]),
+  [["1234.abcd",100],["",132],["010203",200],["1334.abcd",333]]);
+assert(!incoming.receptions.some(r => "payload" in r));
+assert.equal(tracker.log({...initial,hashes:["11"]},slots,100+repeatWindow),undefined);
+assert.equal(offline.packetHash,undefined);
+const late = {...groupMessage};
+tracker.waiting(40000);
+tracker.match(late,self,slots,40001);
+assert.equal(tracker.log(initial,slots,40002),late);
+for (let i = 0; i < 10; i++) {
+  const copy = golden.slice();
+  copy[5] = i;
+  tracker.log(parse(copy).rx,slots,40003+i);
+  listen(copy);
+}
+assert.equal(late.receptions.length,8);
+assert.equal(sent.receptions.length,8);
+
+// Match an incoming DM only to a unique candidate hash preceding its
+// waiting push. Other routes may have any SNR, path length or width.
+const otherRoute = parse(frame("88 09 97 08 12340000 42 0123 4567 63 00 " + payload)).rx;
+const otherDM = parse(frame("88 04 a2 09 01 ff 63 00 0100 " + "00".repeat(16))).rx;
+const linked = receive(dmMessage,[otherRoute,dm,dm]);
+assert.equal(linked.packetHash,dm.packetHash);
+assert.deepEqual(linked.receptions.map(r => r.path),["0123.4567","ff"]);
+for (const change of [{path:2},{path:255},{snr:2},{id:"ab"},{body:"é".repeat(6)}]) {
+  assert.equal(receive({...dmMessage,...change},[dm]).packetHash,undefined);
+}
+assert.equal(receive(dmMessage,[{...dm,address:"6400"}]).packetHash,undefined);
+assert.equal(receive(dmMessage,[dm,otherDM]).packetHash,undefined);
+assert.equal(receive(dmMessage,[dm],5000).packetHash,undefined);
+assert.equal(receive({...dmMessage,sender:"01020304",body:"12345678"},[dm]).packetHash,undefined);
+const finalLeg = parse(frame("88 04 a2 0b 11223344 40 63 00 " + payload)).rx;
+assert.equal(receive({...dmMessage,path:255},[finalLeg]).packetHash,dm.packetHash);
+assert.equal(receive({...dmMessage,path:255},[{...finalLeg,hashes:["ab"]}]).packetHash,undefined);
+const burst = new ReceptionTracker();
+burst.synced();
+burst.waiting(100);
+burst.log(dm,slots,100);
+burst.waiting(100);
+burst.log(otherDM,slots,100);
+burst.waiting(100);
+const empty = {...dmMessage}, one = {...dmMessage}, two = {...dmMessage};
+burst.match(empty,self,slots,101);
+burst.match(one,self,slots,102);
+burst.match(two,self,slots,103);
+assert.equal(empty.packetHash,undefined);
+assert.equal(one.packetHash,dm.packetHash);
+assert.equal(two.packetHash,otherDM.packetHash);
+assert.equal(burst.log(otherRoute,slots,200),one);
+assert.equal(burst.log(otherRoute,slots,201),undefined);
+assert.equal(burst.log(finalLeg,slots,202),one);
+assert.deepEqual(one.receptions.map(r => r.direct),[false,false,true]);
+// A CLI or data notification also ends the preceding DM candidate interval.
+const skipped = new ReceptionTracker();
+skipped.synced();
+skipped.log(dm,slots,10);
+skipped.waiting(11);
+skipped.waiting(12);
+skipped.match({code:27},self,slots,15);
+const lost = {...dmMessage};
+skipped.match(lost,self,slots,16);
+assert.equal(lost.packetHash,undefined);
 console.log("Companion protocol tests passed");
