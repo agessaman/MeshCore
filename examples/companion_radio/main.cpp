@@ -11,6 +11,7 @@
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
 #define HAS_ESP_MDNS
 #include <ESPmDNS.h>
+#include "CompanionWebRequest.h"
 #endif
 
 // Believe it or not, this std C function is busted on some platforms!
@@ -56,6 +57,9 @@ MultiSerialInterface interface_manager;
   #endif
   #ifndef TCP_PORT
     #define TCP_PORT 5000
+  #endif
+  #if defined(ENABLE_COMPANION_WS) && !defined(COMPANION_DISABLE_TCP)
+    static_assert(COMPANION_HTTP_PORT != TCP_PORT && COMPANION_WS_PORT != TCP_PORT, "Duplicate companion ports");
   #endif
   #ifndef WIFI_RETRY_INTERVAL
     #if defined(RP2040_PLATFORM)
@@ -161,18 +165,7 @@ static void loopDuringDisplayRefresh();
 static bool mdns_started = false;
 static char mdns_node_name[32];   // node name the responder currently advertises
 
-// "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
-static void buildMdnsName(const char* nodeName, char mdnsName[64]) {
-  size_t pos = snprintf(mdnsName, 64, "meshcore_");
-  for (size_t i = 0; nodeName[i] != '\0' && pos < 63; ++i) {
-    const char c = nodeName[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '_') {
-      mdnsName[pos++] = c;
-    }
-  }
-  mdnsName[pos] = '\0';
-}
+using CompanionWebRequest::buildMdnsName;
 
 static void startMdns() {
   const char* nodeName = the_mesh.getNodeName();

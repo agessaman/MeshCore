@@ -1,14 +1,17 @@
 #if defined(ESP32) && defined(ENABLE_COMPANION_WS)
 
 #include "CompanionWebServer.h"
+#include "CompanionWebRequest.h"
 #include <ArduinoJson.h>
-#include <SPIFFS.h>
+#include <memory>
 #include <WiFi.h>
 #include <esp_random.h>
 
 #if defined(ENABLE_COMPANION_WEB_UI) && __has_include("CompanionWebUiAsset.h")
 #include "CompanionWebUiAsset.h"
-#define HAS_COMPANION_WEB_ASSET
+#define HAS_COMPANION_WEB_ASSET 1
+#else
+#define HAS_COMPANION_WEB_ASSET 0
 #endif
 #ifndef COMPANION_WS_ALLOWED_ORIGIN
 #define COMPANION_WS_ALLOWED_ORIGIN nullptr
@@ -18,11 +21,39 @@
 #endif
 
 using Token = CompanionWebAuth::Token;
+using Result = CompanionWebAuth::Result;
+using CompanionWebRequest::uniqueHeader;
 using Lock = std::lock_guard<std::mutex>;
 static const char WS_PATH[] = "/companion";
 static const char OK_JSON[] = "{\"ok\":true}";
 
 CompanionWebServer companion_web;
+
+CompanionWebListener::CompanionWebListener(uint16_t port) : AsyncServer(port), routes(port) {
+  setNoDelay(true);
+  onClient([](void* ctx, AsyncClient* client) {
+    client->setRxTimeout(3);
+    if (!new (std::nothrow) AsyncWebServerRequest(static_cast<AsyncWebServer*>(ctx), client)) {
+      client->abort();
+      delete client;
+    }
+  }, &routes);
+}
+
+void CompanionWebListener::listen(uint32_t station) {
+  if (_station != station) {
+    _running = false;
+    end();
+    _station = station;
+    _reported = false;
+  }
+  if (!station || status() == LISTEN) return;
+  ip_addr_set_ip4_u32_val(_addr, station);
+  begin();
+  _running = status() == LISTEN;
+  if (!_running && !_reported) Serial.printf("Companion listen failed on port %u\n", _port);
+  _reported = !_running;
+}
 
 CompanionWebServer::CompanionWebServer()
     : _http(COMPANION_HTTP_PORT), _wsServer(COMPANION_WS_PORT), _auth(esp_random) {}
@@ -30,22 +61,36 @@ CompanionWebServer::CompanionWebServer()
 static bool generatePassword(char (&password)[13]) {
   // Enable RF entropy even when the station has no configured SSID.
   bool startRadio = WiFi.getMode() == WIFI_MODE_NULL;
+#ifdef WITH_MQTT_BRIDGE
+  if (startRadio) return false;
+#else
   if (startRadio && !WiFi.mode(WIFI_MODE_STA)) return false;
+#endif
   static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   for (size_t i = 0; i < 12; ++i) password[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
   password[12] = 0;
+#ifndef WITH_MQTT_BRIDGE
   if (startRadio) WiFi.mode(WIFI_MODE_NULL);
+#endif
   return true;
 }
 
-bool CompanionWebServer::savePassword(const char* password, bool announce) {
-  bool saved = _password.save(password, announce);
-  _auth.reset();
-  if (_ws.isEnabled()) {
+void CompanionWebServer::provision() {
+#ifdef WITH_MQTT_BRIDGE
+  if (WiFi.getMode() == WIFI_MODE_NULL) return;
+#endif
+  _provision = false;
+  char generated[13];
+  if (generatePassword(generated)) _password.save(generated, true);
+  if (!_password.value()[0]) Serial.println("Web password unavailable. Use web.password reset.");
+  else Serial.printf("Web password: %s\n", _password.value());
+}
+
+void CompanionWebServer::closeRevokedSocket() {
+  if (_ws.isEnabled() && _auth.socketRevoked(_ws.connectionGeneration())) {
     _ws.disable();
     _ws.enable();
   }
-  return saved;
 }
 
 bool CompanionWebServer::handleCommand(const char* command, char* reply) {
@@ -76,7 +121,11 @@ bool CompanionWebServer::handleCommand(const char* command, char* reply) {
   }
   {
     Lock lock(_mutex);
-    if (!savePassword(password, reset)) {
+    _provision = false;
+    bool saved = _password.save(password, reset);
+    _auth.reset();
+    closeRevokedSocket();
+    if (!saved) {
       strcpy(reply, "Error: cannot save web.password");
       return true;
     }
@@ -92,24 +141,64 @@ static void sendJson(AsyncWebServerRequest* request, int status, const String& j
   request->send(response);
 }
 
+static uint32_t stationAddress() {
+  return CompanionWebRequest::stationAddress(WiFi.getMode() == WIFI_MODE_STA, WiFi.status() == WL_CONNECTED,
+                                              (uint32_t)WiFi.localIP());
+}
+
+void CompanionWebServer::checkRequest(AsyncWebServerRequest* request, ArMiddlewareNext next, bool ws) {
+  uint32_t station = stationAddress();
+  if (!station || (uint32_t)request->client()->localIP() != station) return request->send(421);
+  const auto& headers = request->getHeaders();
+  char mdns[70] = {};
+#ifdef ENABLE_ESP_MDNS
+  {
+    Lock lock(_mutex);
+    CompanionWebRequest::buildMdnsName(_node, mdns);
+  }
+  strcat(mdns, ".local");
+#endif
+  bool upgrade = ws && request->isWebSocketUpgrade();
+  int status = CompanionWebRequest::check(uniqueHeader(headers, "Host"), IPAddress(station).toString().c_str(), mdns,
+      WiFi.getHostname(), ws ? COMPANION_WS_PORT : COMPANION_HTTP_PORT, COMPANION_HTTP_PORT,
+      request->method() == HTTP_POST, upgrade, uniqueHeader(headers, "Origin"),
+      uniqueHeader(headers, "Sec-WebSocket-Protocol"), COMPANION_WS_ALLOWED_ORIGIN, COMPANION_WS_ALLOW_ANY_ORIGIN);
+  if (status) return sendJson(request, status, "{\"ok\":false,\"error\":\"invalid_request\"}");
+  if (!ws) {
+    status = CompanionWebRequest::availability(request->url().c_str(), HAS_COMPANION_WEB_ASSET,
+                                                 _wsServer.running() && _ws.isEnabled());
+    if (status == 503) return sendJson(request, status, "{\"ok\":false,\"error\":\"ws_unavailable\"}");
+    if (status) return request->send(status);
+  }
+  // The transport's handler middleware may remove the protocol header.
+  if (upgrade) request->setAttribute("checked", true);
+  next();
+}
+
 void CompanionWebServer::login(AsyncWebServerRequest* request) {
   const auto* param = request->contentType() == "application/x-www-form-urlencoded"
                       ? request->getParam("password", true) : nullptr;
   Token id;
   unsigned retry;
-  bool ok;
+  Result result;
+  bool available;
   {
     Lock lock(_mutex);
-    ok = _auth.login(millis(), _password.value(), param ? param->value().c_str() : "",
-                     param ? param->value().length() : 0, id, retry);
-    if (ok && _password.announce() && !_password.save(_password.value(), false)) {
+    result = _auth.login(millis(), _password.value(), param ? param->value().c_str() : "",
+                         param ? param->value().length() : 0, id, retry);
+    if (result == Result::Ok && _password.announce() && !_password.save(_password.value(), false)) {
       _auth.reset();
-      ok = false;
     }
+    available = _password.value()[0];
+    closeRevokedSocket();
   }
-  if (ok) {
+  if (!available) {
+    sendJson(request, 503, "{\"ok\":false,\"error\":\"password_unavailable\"}");
+  } else if (result == Result::Ok) {
     sendJson(request, 200, OK_JSON, String("mc_session=") + id + "; Path=/; HttpOnly; SameSite=Strict");
-  } else if (retry) {
+  } else if (result == Result::Full) {
+    sendJson(request, 429, "{\"ok\":false,\"error\":\"sessions_full\"}");
+  } else if (result == Result::Locked) {
     sendJson(request, 429, String("{\"ok\":false,\"error\":\"locked\",\"retry_s\":") + retry + "}");
   } else {
     sendJson(request, 401, "{\"ok\":false,\"error\":\"bad_password\"}");
@@ -121,6 +210,7 @@ void CompanionWebServer::logout(AsyncWebServerRequest* request) {
   if (CompanionWebAuth::cookie(request->header("Cookie").c_str(), id)) {
     Lock lock(_mutex);
     _auth.logout(id);
+    closeRevokedSocket();
   }
   sendJson(request, 200, OK_JSON, "mc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
 }
@@ -128,13 +218,15 @@ void CompanionWebServer::logout(AsyncWebServerRequest* request) {
 void CompanionWebServer::session(AsyncWebServerRequest* request, bool issueTicket) {
   Token id, ticket;
   char node[sizeof(_node)];
-  bool valid = false;
+  Result result = Result::Denied;
   if (CompanionWebAuth::cookie(request->header("Cookie").c_str(), id)) {
     Lock lock(_mutex);
-    valid = _auth.session(millis(), id, issueTicket ? &ticket : nullptr);
+    result = _auth.session(millis(), id, issueTicket ? &ticket : nullptr);
+    closeRevokedSocket();
     memcpy(node, _node, sizeof(node));
   }
-  if (!valid) {
+  if (result == Result::Full) return sendJson(request, 429, "{\"ok\":false,\"error\":\"tickets_full\"}");
+  if (result != Result::Ok) {
     sendJson(request, 401, "{\"ok\":false,\"error\":\"unauthorized\"}");
     return;
   }
@@ -154,19 +246,40 @@ void CompanionWebServer::session(AsyncWebServerRequest* request, bool issueTicke
   sendJson(request, 200, json);
 }
 
+// The request releases its disconnect handler just after CONNECT, or calls it on abort.
+struct CompanionWebServer::Upgrade {
+  CompanionWebServer* server = nullptr;
+  Token owner;
+
+  ~Upgrade() {
+    if (!server) return;
+    Lock lock(server->_mutex);
+    if (!server->_ws.isConnected()) return;
+    server->_auth.expire(millis());
+    server->_auth.bindSocket(owner, server->_ws.connectionGeneration());
+    server->closeRevokedSocket();
+  }
+};
+
 bool CompanionWebServer::authorize(void* ctx, AsyncWebServerRequest* request) {
   auto* self = static_cast<CompanionWebServer*>(ctx);
   const auto* ticket = request->getParam("t");
-  if (!ticket || ticket->value().length() != 32 ||
-      !CompanionWebAuth::allowedOrigin(request->header("Origin").c_str(), request->host().c_str(),
-                                       COMPANION_HTTP_PORT, COMPANION_WS_ALLOWED_ORIGIN,
-                                       COMPANION_WS_ALLOW_ANY_ORIGIN)) return false;
-  Lock lock(self->_mutex);
-  return self->_auth.consume(millis(), ticket->value().c_str());
+  if (!request->hasAttribute("checked") || !ticket || ticket->value().length() != 32 ||
+      request->header("Sec-WebSocket-Version") != "13") return false;
+  auto upgrade = std::make_shared<Upgrade>();
+  {
+    Lock lock(self->_mutex);
+    bool ok = self->_auth.consume(millis(), ticket->value().c_str(), upgrade->owner);
+    self->closeRevokedSocket();
+    if (!ok) return false;
+  }
+  upgrade->server = self;
+  request->onDisconnect([upgrade]() { upgrade->server = nullptr; });
+  return true;
 }
 
+#if HAS_COMPANION_WEB_ASSET
 static void serveUi(AsyncWebServerRequest* request) {
-#ifdef HAS_COMPANION_WEB_ASSET
   auto* response = request->header("If-None-Match") == COMPANION_WEB_UI_ETAG
       ? request->beginResponse(304)
       : request->beginResponse(200, "text/html", COMPANION_WEB_UI_GZ, COMPANION_WEB_UI_GZ_LEN);
@@ -174,26 +287,26 @@ static void serveUi(AsyncWebServerRequest* request) {
   response->addHeader("ETag", COMPANION_WEB_UI_ETAG);
   response->addHeader("Cache-Control", "no-cache");
   request->send(response);
-#else
-  request->send(200, "text/plain", "web UI not built in");
-#endif
 }
+#endif
 
 void CompanionWebServer::begin(const char* version) {
-  if (_password.load() == CompanionWebPassword::Load::Missing) {
-    char generated[13];
-    if (generatePassword(generated)) _password.save(generated, true);
-  }
-  if (!_password.value()[0]) Serial.println("Web password unavailable. Use web.password reset.");
+  _provision = _password.load() == CompanionWebPassword::Load::Missing;
+  if (_provision) provision();
+  else if (!_password.value()[0]) Serial.println("Web password unavailable. Use web.password reset.");
   else if (_password.announce()) Serial.printf("Web password: %s\n", _password.value());
 
   _version = version;
-  _http.on("/", HTTP_GET, serveUi);
-  _http.on("/api/login", HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
-  _http.on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
-  _http.on("/api/session", HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });
-  _http.on("/api/ws-ticket", HTTP_POST, [this](AsyncWebServerRequest* r) { session(r, true); });
-  _ws.begin(_wsServer, WS_PATH, &authorize, this);
+  _http.routes.addMiddleware([this](AsyncWebServerRequest* r, ArMiddlewareNext next) { checkRequest(r, next, false); });
+  _wsServer.routes.addMiddleware([this](AsyncWebServerRequest* r, ArMiddlewareNext next) { checkRequest(r, next, true); });
+#if HAS_COMPANION_WEB_ASSET
+  _http.routes.on("/", HTTP_GET, serveUi);
+#endif
+  _http.routes.on("/api/login", HTTP_POST, [this](AsyncWebServerRequest* r) { login(r); });
+  _http.routes.on("/api/logout", HTTP_POST, [this](AsyncWebServerRequest* r) { logout(r); });
+  _http.routes.on(CompanionWebRequest::SessionPath, HTTP_GET, [this](AsyncWebServerRequest* r) { session(r, false); });
+  _http.routes.on(CompanionWebRequest::TicketPath, HTTP_POST, [this](AsyncWebServerRequest* r) { session(r, true); });
+  _ws.begin(_wsServer.routes, WS_PATH, &authorize, this);
 }
 
 void CompanionWebServer::loop(const char* nodeName) {
@@ -202,13 +315,14 @@ void CompanionWebServer::loop(const char* nodeName) {
   _lastCheck = now;
   {
     Lock lock(_mutex);
+    if (_provision) provision();
     _auth.expire(millis());
+    closeRevokedSocket();
     strlcpy(_node, nodeName, sizeof(_node));
   }
-  // Wildcard listeners stay bound when the station loses and regains its address.
-  if (WiFi.status() != WL_CONNECTED || !(uint32_t)WiFi.localIP()) return;
-  if (_wsServer.state() == CLOSED) _wsServer.begin();
-  if (_http.state() == CLOSED) _http.begin();
+  uint32_t station = stationAddress();
+  _wsServer.listen(station);
+  _http.listen(station);
 }
 
 #endif
