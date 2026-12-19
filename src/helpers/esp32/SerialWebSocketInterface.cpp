@@ -4,6 +4,12 @@
 #include <ESPAsyncWebServer.h>
 #include <WiFi.h>
 
+#if COMPANION_WS_DEBUG
+  #define WS_LOG(F, ...) Serial.printf("WS: " F "\n", ##__VA_ARGS__)
+#else
+  #define WS_LOG(...) {}
+#endif
+
 namespace {
 using Guard = std::lock_guard<std::recursive_mutex>;
 constexpr char linkEpoch[] = "companion-link";
@@ -30,13 +36,21 @@ void SerialWebSocketInterface::begin(AsyncWebServer& server, const char* path, A
         event == ARDUINO_EVENT_WIFI_STA_STOP) invalidateLink();
   });
   _socket->handleHandshake([this, authorize, ctx](AsyncWebServerRequest* request) {
-    if (!authorize || !exactProtocol(request) || request->header("Sec-WebSocket-Version") != "13") return false;
+    if (!authorize || !exactProtocol(request) || request->header("Sec-WebSocket-Version") != "13") {
+      WS_LOG("reject: protocol/version");
+      return false;
+    }
     {
       Guard guard(_lock);
-      if (!isEnabled()) return false;
+      if (!isEnabled()) {
+        WS_LOG("reject: disabled");
+        return false;
+      }
       request->setAttribute(linkEpoch, (long)_linkEpoch);
     }
-    return authorize(ctx, request);
+    bool ok = authorize(ctx, request);
+    WS_LOG("handshake %s", ok ? "accepted" : "reject: auth");
+    return ok;
   });
   _socket->onEvent([this](AsyncWebSocket* socket, AsyncWebSocketClient* client, AwsEventType event,
                           void* arg, uint8_t* data, size_t len) {
@@ -45,21 +59,25 @@ void SerialWebSocketInterface::begin(AsyncWebServer& server, const char* path, A
     if (event == WS_EVT_CONNECT) {
       auto* request = static_cast<AsyncWebServerRequest*>(arg);
       if (!isEnabled() || !request || request->getAttribute(linkEpoch, -1L) != (long)_linkEpoch) {
+        WS_LOG("connect %u closed 1001 (link changed)", id);
         client->close(1001);
         return;
       }
       if (_clientId || _closingId) {
+        WS_LOG("connect %u busy (client %u closing %u)", id, _clientId, _closingId);
         client->close(4001, "busy");
         return;
       }
 
       _clientId = id;
+      WS_LOG("connect %u", id);
       _frames.transition();
       client->setCloseClientOnQueueFull(false);
       // WS_EVT_DISCONNECT runs in the destructor, too late to protect a concurrent send.
       client->client()->onDisconnect([this, socket, id](void*, AsyncClient* tcp) {
         {
           Guard guard(_lock);
+          WS_LOG("tcp disconnect %u", id);
           if (_clientId == id) detach();
           if (_closingId == id) _closingId = 0;
         }

@@ -163,7 +163,13 @@ void CompanionWebServer::checkRequest(AsyncWebServerRequest* request, ArMiddlewa
       WiFi.getHostname(), ws ? COMPANION_WS_PORT : COMPANION_HTTP_PORT, COMPANION_HTTP_PORT,
       request->method() == HTTP_POST, upgrade, uniqueHeader(headers, "Origin"),
       uniqueHeader(headers, "Sec-WebSocket-Protocol"), COMPANION_WS_ALLOWED_ORIGIN, COMPANION_WS_ALLOW_ANY_ORIGIN);
-  if (status) return sendJson(request, status, "{\"ok\":false,\"error\":\"invalid_request\"}");
+  if (status) {
+#if COMPANION_WS_DEBUG
+    if (ws) Serial.printf("WS: request check %d origin=%s host=%s\n", status,
+                          request->header("Origin").c_str(), request->header("Host").c_str());
+#endif
+    return sendJson(request, status, "{\"ok\":false,\"error\":\"invalid_request\"}");
+  }
   if (!ws) {
     status = CompanionWebRequest::availability(request->url().c_str(), HAS_COMPANION_WEB_ASSET,
                                                  _wsServer.running() && _ws.isEnabled());
@@ -265,13 +271,25 @@ bool CompanionWebServer::authorize(void* ctx, AsyncWebServerRequest* request) {
   auto* self = static_cast<CompanionWebServer*>(ctx);
   const auto* ticket = request->getParam("t");
   if (!request->hasAttribute("checked") || !ticket || ticket->value().length() != 32 ||
-      request->header("Sec-WebSocket-Version") != "13") return false;
+      request->header("Sec-WebSocket-Version") != "13") {
+#if COMPANION_WS_DEBUG
+    Serial.printf("WS: auth precheck failed checked=%d ticket=%d origin=%s host=%s\n",
+                  request->hasAttribute("checked"), ticket ? 1 : 0,
+                  request->header("Origin").c_str(), request->header("Host").c_str());
+#endif
+    return false;
+  }
   auto upgrade = std::make_shared<Upgrade>();
   {
     Lock lock(self->_mutex);
     bool ok = self->_auth.consume(millis(), ticket->value().c_str(), upgrade->owner);
     self->closeRevokedSocket();
-    if (!ok) return false;
+    if (!ok) {
+#if COMPANION_WS_DEBUG
+      Serial.println("WS: ticket rejected (unknown, used or expired)");
+#endif
+      return false;
+    }
   }
   upgrade->server = self;
   request->onDisconnect([upgrade]() { upgrade->server = nullptr; });
