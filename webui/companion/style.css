@@ -94,7 +94,12 @@ article, aside { display:flex; flex-direction:column }
 aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rule) }
 .search { position:relative; padding:1rem }
 .search svg { position:absolute; left:1.75rem; color:var(--muted) }
-.search input { margin:0; padding-left:2.375rem; font-size:.9375rem }
+.search input { margin:0; padding-left:2.375rem; padding-right:2.5rem; font-size:.9375rem }
+.search input::-webkit-search-cancel-button { appearance:none }
+.search .clear { position:absolute; right:1.375rem; top:50%; transform:translateY(-50%); display:grid; place-items:center; width:2rem; height:2rem; padding:0; margin:0; border:0; border-radius:50%; background:none; color:var(--muted); cursor:pointer }
+.search .clear svg { position:static }
+.search .clear:hover, .search .clear:focus-visible { color:var(--ink); background:var(--hover) }
+.search .clear[hidden] { display:none }
 #threads, #log, #panels, #settingsIndex { overflow:auto; overscroll-behavior:contain }
 #threads h3, .date {
   display:flex; align-items:center; gap:.5rem; color:var(--muted);
@@ -310,6 +315,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #log { padding:0 .75rem 1rem }
   #compose { padding-bottom:max(.75rem,env(safe-area-inset-bottom)) }
   .search svg { left:1.5rem }
+  .search .clear { right:1.125rem }
   .search input { font-size:1rem }
   .message { max-width:92% }
   #chatActions { gap:.125rem }

@@ -600,7 +600,10 @@ async function test(browser) {
   await see("Failed");
   await fits();
   await button("All chats");
-  await page.fill("#filter", "");
+  assert.equal(await page.isVisible("#clearFilter"), true);
+  await click("#clearFilter");
+  assert.equal(await page.inputValue("#filter"), "");
+  assert.equal(await page.isVisible("#clearFilter"), false);
   await click("#threads button:has-text('Public')");
   await page.fill("#body", "On my way");
   await button("Send");

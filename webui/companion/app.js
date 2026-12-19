@@ -29,7 +29,7 @@
     moon:"M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z",
     search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
     back:"M20 12H4l7-7m-7 7 7 7", send:"M3 3l18 9-18 9 3-9-3-9Zm3 9h15",
-    plus:"M4 12h16M12 4v16", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
+    plus:"M4 12h16M12 4v16", close:"M6 6l12 12M18 6 6 18", clock:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
     refresh:"M21 4v6h-6m6 0A9 9 0 1 0 20 16",
     star:"m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z",
     person:"M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0Z",
@@ -358,6 +358,7 @@
         active = undefined;
         slots = [];
         $("body").value = $("filter").value = "";
+        $("clearFilter").hidden = true;
       }
       archive?.store?.close();
       archive = next;
@@ -909,7 +910,9 @@
     renderThreads();
   }
 
-  $("filter").oninput = renderThreads;
+  $("filter").oninput = () => { $("clearFilter").hidden = !$("filter").value; renderThreads(); };
+  $("clearFilter").onclick = () => { $("filter").value = ""; $("filter").oninput(); $("filter").focus(); };
+  $("filter").onkeydown = event => { if (event.key === "Escape" && $("filter").value) { event.preventDefault(); $("clearFilter").onclick(); } };
   $("back").onclick = () => openChat(undefined);
   $("body").oninput = () => archive.chat(active).draft = $("body").value;
   document.onvisibilitychange = () => {
