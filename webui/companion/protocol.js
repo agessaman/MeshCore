@@ -81,6 +81,7 @@ const Companion = (() => {
     manual: flags => bytes(38, flags),
     battery: () => bytes(20),
     time: seconds => bytes(6, word(seconds)),
+    lookup: key => bytes(30, unhex(key, 32)),
     reset: key => bytes(13, unhex(key, 32)),
     remove: key => bytes(15, unhex(key, 32)),
     share: key => bytes(16, unhex(key, 32)),
@@ -105,6 +106,9 @@ const Companion = (() => {
         return {code, type:b[1], power:view.getInt8(2), maxPower:b[3], key:hex(b.slice(4,36)),
           lat:view.getInt32(36,true)/1e6, lon:view.getInt32(40,true)/1e6, multi:b[44], policy:b[45],
           telemetry:b[46], manual:b[47], freq:u32(48)/1000, bw:u32(52)/1000, sf:b[56], cr:b[57], name:string(58)};
+      case 0x80: case 0x81: case 0x8f:
+        need(33);
+        return {code, key:hex(b.slice(1,33))};
       case 3: case 0x8a:
         need(148);
         return {code, key:hex(b.slice(1,33)), type:b[33], flags:b[34], path:b[35], name:string(100,132),

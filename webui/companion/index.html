@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshCore Companion</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="login">
+  <h1>MeshCore Companion</h1>
+  <p>Use the web password from your radio’s USB console. Run <code>get web.password</code> to see it.</p>
+  <label>Web password<input id="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Log in</button>
+  <p id="loginError" role="alert"></p>
+  <small>Use a trusted network. This connection is unencrypted.</small>
+</form>
+<main hidden>
+  <header>
+    <div><h1 id="node"></h1><small id="status" role="status"></small></div>
+    <button id="retry" hidden>Reconnect</button>
+    <button id="logout">Log out</button>
+  </header>
+  <div id="notice" role="status"></div>
+  <nav aria-label="Companion">
+    <button data-view="chats">Chats <span id="unread"></span></button>
+    <button data-view="contacts">Contacts</button>
+    <button data-view="channels">Channels</button>
+    <button data-view="device">Device</button>
+  </nav>
+  <section id="chats">
+    <aside>
+      <label class="search"><input type="search" id="filter" aria-label="Find a chat" placeholder="Find a chat"></label>
+      <div id="threads"></div>
+    </aside>
+    <article>
+      <div class="bar"><button id="back">All chats</button><h2 id="title">Choose a chat</h2></div>
+      <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+      <form id="compose" hidden>
+        <input id="body" aria-label="Message" autocomplete="off" required placeholder="Message">
+        <button class="primary">Send</button>
+      </form>
+    </article>
+  </section>
+  <section id="contacts" class="page" hidden>
+    <h2>Contacts</h2>
+    <div id="people"></div>
+  </section>
+  <section id="channels" class="page" hidden>
+    <div class="bar"><h2>Channels</h2><button id="newChannel" class="primary">Add channel</button></div>
+    <form id="editor" hidden autocomplete="off">
+      <h3 id="slot"></h3>
+      <label>Name<input id="channelName" required maxlength="31" autocapitalize="none"></label>
+      <label>Secret key (32 hex characters)<input id="secret" type="password" autocomplete="new-password"></label>
+      <small>Leave the key blank for a public #hashtag channel. Anyone who knows the name can join.</small>
+      <div class="actions"><button class="primary">Save channel</button><button type="button" id="cancel">Cancel</button></div>
+    </form>
+    <div id="groups"></div>
+  </section>
+  <section id="device" class="page" hidden>
+    <h2>Device</h2>
+    <p id="stats"></p>
+    <div class="actions"><button id="refresh">Refresh stats</button><button id="sync">Sync time</button></div>
+    <h3>Send advert</h3>
+    <div class="actions"><button id="local">Zero-hop</button><button id="flood">Flood</button></div>
+    <form id="identity">
+      <h3>Node</h3>
+      <label>Name<input id="name" required maxlength="31"></label>
+      <div class="pair">
+        <label>Latitude<input id="lat" required type="number" min="-90" max="90" step="0.000001"></label>
+        <label>Longitude<input id="lon" required type="number" min="-180" max="180" step="0.000001"></label>
+      </div>
+      <label class="check"><input id="manual" type="checkbox"> Add contacts manually</label>
+      <small>Any configured auto-add exceptions still apply.</small>
+      <button class="primary">Save node</button>
+    </form>
+    <form id="radio">
+      <h3>Radio</h3>
+      <div class="pair">
+        <label>Frequency (MHz)<input id="freq" required type="number" min="150" max="2500" step="0.001"></label>
+        <label>Bandwidth (kHz)<input id="bw" required type="number" min="7" max="500" step="0.001"></label>
+        <label>Spreading factor<input id="sf" required type="number" min="5" max="12"></label>
+        <label>Coding rate (4/x)<input id="cr" required type="number" min="5" max="8"></label>
+        <label>TX power (dBm)<input id="power" required type="number" min="-9"></label>
+      </div>
+      <button class="primary">Save radio</button>
+    </form>
+  </section>
+</main>
+<script src="protocol.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
