@@ -21,7 +21,28 @@ const Companion = (() => {
     return data;
   }
 
-  const hashtag = name => hash(text(name, 31));
+  // examples/companion_radio/MyMesh.cpp, PUBLIC_GROUP_PSK (decoded).
+  const publicChannelKey = "8b3387e9c5cdea6ac9e5edbaa115cd72";
+  const byteLength = value => encoder.encode(value).length;
+  function hashtag(name) {
+    if (!/^#\S/.test(name)) throw Error("Enter a name after #.");
+    return hash(text(name, 31));
+  }
+
+  function channelAccess({name, secret}) {
+    if (secret === publicChannelKey) return "Public";
+    // Compare even legacy names that the current editor wouldn't accept.
+    if (name.startsWith("#") && hash(encoder.encode(name)) === secret) return "Hashtag";
+    return "Shared key";
+  }
+
+  function telemetryAccess(policy, flags) {
+    const allowed = [0,1,2].map(i => {
+      const mode = (policy >> (2*i)) & 3;
+      return mode === 2 || (mode === 1 && !!(flags & (2 << i)));
+    });
+    return allowed.map(value => allowed[0] && value);
+  }
 
   // Plain HTTP on the LAN lacks SubtleCrypto. Channel IDs use the first 16
   // bytes of SHA-256, but HMAC needs the full digest and multiple blocks.
@@ -539,7 +560,7 @@ const Companion = (() => {
     }
     return rows;
   }
-  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl, ownerInfo,
+  return {cmd, parse, hashtag, publicChannelKey, byteLength, channelAccess, telemetryAccess, contactPath, matchRx, remoteStatus, neighbors, acl, ownerInfo,
     aesDecrypt, hmac, cipherLength, repeatWindow, recordRepeat};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

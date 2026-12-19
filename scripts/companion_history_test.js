@@ -83,6 +83,34 @@ async function test() {
   assert.equal(history.chat(0).messages[0].time, 499);
   assert.equal(history.chat(0).unread, 499);
 
+  const third = "03".repeat(32);
+  const channels = await load(third);
+  await channels.append({id:0,channel:"old",time:20,body:"Original"});
+  channels.chat(0).draft = "do not send to the replacement";
+  await channels.archiveChannel(0,"#ridge");
+  assert.equal(channels.chats.has(0),false);
+  const [archived] = channels.chats.keys();
+  assert.equal(channels.chat(archived).draft,"do not send to the replacement");
+  assert.equal(channels.chat(archived).unread,0);
+  assert.equal(channels.chat(0).draft,"");
+  await channels.append({id:0,channel:"new",time:20,body:"Original"});
+  await channels.append({...direct});
+  await channels.labelThread(peer,"River (removed)");
+  const restored = await load(third);
+  assert.equal(restored.chat(archived).archived,true);
+  assert.equal(restored.chat(archived).label,"#ridge");
+  assert.equal(restored.chat(archived).draft,"");
+  assert.equal(restored.chat(archived).messages[0].channel,"old");
+  assert.equal(restored.chat(archived).messages[0].unread,false);
+  assert.equal(restored.chat(0).messages[0].channel,"new");
+  assert.equal(restored.chat(peer).label,"River (removed)");
+  restored.chat(1).draft = "draft only";
+  await restored.archiveChannel(1,"Crew");
+  assert.equal(restored.chats.size,4);
+  await restored.clear();
+  assert.equal(restored.chats.size,0);
+  assert.equal((await load(third)).chats.size,0);
+
   let failures = 0;
   const temporary = new MessageHistory("private", () => failures++);
   await temporary.load(() => { throw Error("blocked"); });

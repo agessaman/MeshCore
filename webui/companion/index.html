@@ -115,31 +115,51 @@ try {
       </form>
     </article>
   </section>
-  <section id="contacts" class="page" hidden>
-    <div class="bar">
-      <h2 data-icon="people" class="grow">Contacts</h2>
-      <select id="type" aria-label="Filter contacts">
-        <option value="">All types</option><option value="fav">Favorites</option>
-        <option value="1">Companion</option><option value="2">Repeater</option>
-        <option value="3">Room Server</option><option value="4">Sensor</option>
-      </select>
+  <section id="contacts" class="directory" hidden>
+    <div class="listing">
+      <div class="tools">
+        <div class="bar">
+          <h2 class="grow" data-icon="people">Contacts</h2>
+          <select id="type" aria-label="Filter contacts">
+            <option value="">All types</option><option value="fav">Favorites</option>
+            <option value="1">Companion</option><option value="2">Repeater</option>
+            <option value="3">Room Server</option><option value="4">Sensor</option>
+          </select>
+        </div>
+        <div class="search" data-icon="search">
+          <input type="search" id="contactSearch" aria-label="Find a contact by name or key prefix" placeholder="Find by name or key prefix" autocomplete="off">
+          <button id="clearContact" class="clear" data-icon="close" aria-label="Clear contact search" hidden></button>
+        </div>
+        <div class="actions">
+          <button id="newContact" class="primary" data-icon="plus" aria-haspopup="dialog">Add by public key</button>
+          <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
+        </div>
+      </div>
+      <small role="status" id="resultCount"></small>
+      <ul id="people" aria-label="Saved contacts"></ul>
+      <h3 id="heardHeading" hidden></h3>
+      <ul id="heard" aria-labelledby="heardHeading"></ul>
+      <div id="noContacts" class="hint" hidden>
+        <p></p><button id="showAll">Show all contacts</button>
+      </div>
     </div>
-    <div class="actions">
-      <button id="newContact" class="primary" data-icon="plus" aria-haspopup="dialog">Add contact by public key</button>
-      <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
-    </div>
-    <div id="people"></div>
+    <div class="record" id="contactInfo"></div>
   </section>
-  <section id="channels" class="page" hidden>
-    <div class="bar"><h2 data-icon="hash">Channels</h2><button id="newChannel" class="primary" data-icon="plus">Add channel</button></div>
-    <form id="editor" hidden autocomplete="off">
-      <h3 id="slot"></h3>
-      <label>Name<input id="channelName" required maxlength="31" autocapitalize="none"></label>
-      <label>Secret key (32 hex characters)<input id="secret" type="password" autocomplete="new-password"></label>
-      <small>Leave the key blank for a public #hashtag channel. Anyone who knows the name can join.</small>
-      <div class="actions"><button class="primary">Save channel</button><button type="button" id="cancel">Cancel</button></div>
-    </form>
-    <div id="groups"></div>
+  <section id="channels" class="directory" hidden>
+    <div class="listing">
+      <div class="tools">
+        <div class="bar">
+          <h2 class="grow" data-icon="hash">Channels</h2>
+          <button id="newChannel" class="primary" data-icon="plus" aria-haspopup="dialog">Join a channel</button>
+        </div>
+        <small id="capacity" role="status"></small>
+      </div>
+      <ul id="groups" aria-label="Channels"></ul>
+      <button id="restorePublic" data-icon="refresh" aria-haspopup="dialog" hidden>Restore Public channel</button>
+      <h3 id="archivedHeading" hidden>Archived threads</h3>
+      <ul id="archived" aria-labelledby="archivedHeading"></ul>
+    </div>
+    <div class="record" id="channelInfo"></div>
   </section>
   <section id="device" hidden>
     <div id="settingsIndex">
@@ -305,6 +325,51 @@ try {
     </form>
   </dialog>
 </template>
+<dialog id="channelEditor" aria-labelledby="slot">
+  <form id="editor" autocomplete="off" novalidate>
+    <h2 id="slot"></h2>
+    <fieldset id="channelFields">
+      <div class="methods" role="group" aria-label="Join method">
+        <button type="button" id="byTag">Join by hashtag</button>
+        <button type="button" id="byKey">Use a shared key</button>
+      </div>
+      <p id="methodHelp"></p>
+      <label for="channelName" id="nameLabel">Name</label>
+      <input id="channelName" aria-describedby="methodHelp byteCount nameError" required autocomplete="off" autocapitalize="none" spellcheck="false">
+      <small id="byteCount"></small>
+      <small id="nameError" class="error" role="alert"></small>
+      <div id="keyField">
+        <label for="secret">Shared key (32 hex characters)</label>
+        <input id="secret" type="password" aria-describedby="keyHelp keyError" autocomplete="new-password">
+        <small id="keyHelp"></small>
+        <small id="keyError" class="error" role="alert"></small>
+      </div>
+      <p id="collision" role="status"></p>
+      <p id="identityChange" role="status"></p>
+      <output id="channelError" class="error" role="alert"></output>
+      <div class="actions">
+        <button class="primary" id="saveChannel"></button>
+        <button id="replaceChannel" type="button" hidden>Replace</button>
+        <button id="cancel" type="button">Cancel</button>
+      </div>
+    </fieldset>
+  </form>
+</dialog>
+<dialog id="removeChannel" aria-labelledby="removeTitle">
+  <h2 id="removeTitle"></h2>
+  <p id="removeHint"></p>
+  <label class="check"><input type="checkbox" id="keepThread">Keep history and draft</label>
+  <form method="dialog" class="actions">
+    <button autofocus value="cancel">Cancel</button>
+    <button class="danger" value="remove">Remove channel</button>
+  </form>
+</dialog>
+<dialog id="sharing" aria-labelledby="sharingTitle">
+  <h2 id="sharingTitle"></h2>
+  <p id="shareHelp"></p>
+  <input id="shareValue" class="mono" readonly hidden>
+  <div class="actions"><button id="closeSharing" autofocus>Cancel</button><button id="copyValue" class="primary">Copy key</button></div>
+</dialog>
 <dialog id="contactEditor" aria-labelledby="contactHeading">
   <form id="contactForm" autocomplete="off">
     <h2 id="contactHeading"></h2>
@@ -341,13 +406,14 @@ try {
     <h2 id="nearbyTitle" class="grow">Discover nearby</h2>
     <button id="closeNearby">Close</button>
   </div>
-  <p>Send one zero-hop request and listen for 5 seconds.</p>
+  <p>Find devices in direct radio range. Each scan takes 5 seconds.</p>
   <div class="actions" id="discoverTypes" role="group" aria-label="Discover nearby">
     <button data-mask="4" data-icon="tower" autofocus>Repeaters</button>
     <button data-mask="16" data-icon="sensor">Sensors</button>
     <button data-mask="20">Both</button>
   </div>
-  <p id="scanStatus" role="status"></p>
+  <div class="bar"><p class="grow" id="scanStatus" role="status"></p><button id="rescan" data-icon="refresh" hidden>Rescan</button></div>
+  <small id="signalHelp" hidden>Signal-to-noise ratio (SNR) at each radio. Higher values mean a clearer signal.</small>
   <div id="found"></div>
 </dialog>
 <script src="protocol.js"></script>
