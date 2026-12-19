@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comment/indentation stripping for webui/index.html.
+"""Comment/indentation stripping for pages embedded in firmware (webconfig, companion UI).
 
 Shared by the build-time generator (which embeds the stripped page in flash)
 and the mock backend's --minify flag (which serves it), so what you test in a

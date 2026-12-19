@@ -41,11 +41,11 @@ SOURCE = os.path.join("webui", "index.html")
 OUTPUT = os.path.join("src", "helpers", "esp32", "WebConfigHtml.h")
 # __file__ is not defined inside PIO/SCons-executed extra_scripts
 SCRIPT = os.path.join("scripts", "generate_webconfig_html.py")
-MINIFIER = os.path.join("scripts", "webconfig_minify.py")
+MINIFIER = os.path.join("scripts", "web_asset_strip.py")
 HASH_MARKER = "// build-inputs-sha256: "
 
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
-from webconfig_minify import check_stripped, strip_source  # noqa: E402
+from web_asset_strip import check_stripped, strip_source  # noqa: E402
 
 
 def status(msg):
