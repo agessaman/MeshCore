@@ -34,47 +34,106 @@ All JSON responses use `Content-Type: application/json` and `Cache-Control: no-s
 - `POST /api/ws-ticket` with a valid cookie: 200 `{"ok":true,"ticket":"<32 hex>","ttl_s":30}`; else 401.
   A ticket is single-use and expires after 30 s. At most 4 outstanding tickets.
 
-Sessions are kept in RAM (up to 4, 24 h idle expiry, monotonic `millis()`
-arithmetic that survives wraparound). A reboot logs everyone out.
+Sessions are kept in RAM (up to 4, 24 h idle expiry refreshed on authenticated
+requests, monotonic `millis()` arithmetic that survives wraparound). Expired
+entries are reclaimed first; a full table returns 429. A reboot logs everyone out.
+Session IDs and tickets are 128-bit values from `esp_random()`. Logout, expiry and
+a password change revoke the session's tickets and close its WebSocket.
+
+Request checks (every route):
+
+- `Host` must be one of the device's current IP, its mDNS name (`<name>.local`)
+  or a configured hostname, with the listener port (port 80 omitted). Otherwise 421.
+  This blocks DNS rebinding.
+- Every `POST`, including login, needs an `Origin` that is the UI's own origin
+  (`http://<host>` with port 80 omitted, else `http://<host>:<port>`) or
+  `COMPANION_WS_ALLOWED_ORIGIN`. Missing or `null` Origin: 403. No CORS headers.
+- `COMPANION_WS_ALLOW_ANY_ORIGIN` relaxes only the Origin check, never Host or auth.
+- Login throttling: after 5 consecutive failures a 5 s lockout, doubling per
+  further failure up to 300 s; requests during a lockout do not extend it.
+  Password comparison is constant-time.
+- When the WS listener is not running, `/api/session` and `/api/ws-ticket`
+  return 503 `{"ok":false,"error":"ws_unavailable"}`. Without the UI, `/` is 404.
+- Logs never contain URLs with tickets, cookies or passwords.
+
+The browser client uses relative URLs for the HTTP API and
+`ws://<location.hostname>:<ws_port>`, so IP and `.local` spellings are preserved.
+Serving the UI over HTTPS is not supported (mixed content).
 
 ## WebSocket (`COMPANION_WS_PORT`)
 
 - URL: `ws://<host>:<ws_port>/companion?t=<ticket>`; subprotocol `meshcore-companion-v1`.
-- The handshake is rejected (HTTP 401/403) unless the ticket is valid and unused and
-  `Origin` equals `http://<host>` or `http://<host>:<COMPANION_HTTP_PORT>` (or the
-  configured extra origin). A ticket is a separate step because cookies on a
-  cross-port WebSocket handshake are not reliable across browsers.
+- The handshake is rejected with HTTP 401 (the library's only rejection status)
+  unless: the client offers exactly the subprotocol `meshcore-companion-v1`,
+  `Origin` is the UI's origin (see request checks) or the configured extra origin,
+  and the ticket is valid and unused. The ticket is consumed atomically only after
+  the other checks pass, and the socket is bound to the ticket's session.
+  Browsers hide the status, so the client retries a failed upgrade once with a
+  fresh ticket before showing an error.
 - Each binary message is exactly one companion frame (1..176 bytes), the same bytes
   as a BLE write or notification. There is no `<`/`>` length header.
-- Text messages, empty messages and frames over 176 bytes close the socket with 1003 / 1009.
+- TCP chunks and continuation frames are reassembled into one bounded message.
+  Text or empty messages close the socket with 1003, messages over 176 bytes with
+  1009, a full receive queue with 1013.
 - Only one WebSocket client at a time. A second connection is closed with code
-  4001 (`busy`); the first is not displaced.
+  4001 (`busy`); the first is not displaced, and the rejected client's later data
+  and disconnect events are ignored.
+- No request or client pointer is kept across callbacks; client operations are
+  synchronized with disconnect cleanup. Receive and send queues hold 8 frames
+  each; `isWriteBusy()` reports a full send queue.
+- Losing Wi-Fi invalidates the WebSocket peer (new connection generation).
+  Listeners are restored on link-up without registering handlers twice.
 - When the exclusive session is held by another transport (USB, BLE, TCP), the
   WebSocket is closed with 4001 as well.
 
 ## Exclusive session
 
 With `COMPANION_EXCLUSIVE_SESSION`, `MultiSerialInterface` routes the session to
-one owner. The first valid inbound frame on a connected interface claims
-ownership. While owned, frames from other interfaces are dropped before they
-reach the companion, and replies and pushes go only to the owner. Ownership is
-released when the owner disconnects (or its connection generation changes) and,
-for USB serial, which always reports connected, after
-`COMPANION_USB_IDLE_RELEASE_MS` (default 120000) without inbound frames.
+one owner. The first complete, correctly framed, non-empty inbound frame on a
+connected interface claims ownership (ties go to polling order). While owned,
+other interfaces' input is drained and dropped before it reaches the companion
+(each gets `onSessionBusy()` once per connection generation), and replies and
+pushes go only to the owner. Ownership is released when the owner disconnects,
+its connection generation changes, or, for USB and hardware serial (which always
+report connected), after `COMPANION_USB_IDLE_RELEASE_MS` (default 120000)
+without inbound frames. Entering the USB rescue console releases ownership.
+
+Peer changes: BLE, TCP and WS bump their connection generation on every peer
+transition and discard the previous peer's receive, send and partial frames
+before serving the new one, so a new peer never sees frames meant for the old one.
+
+Session reset: `MultiSerialInterface` exposes a session generation that changes
+whenever ownership is released or moves. Before dispatching the next owner's
+first frame, `MyMesh` cancels contact iteration, drops unfinished signing and
+other per-session request state, and resets the negotiated protocol version
+(`app_target_ver`) and scope to defaults.
+
+With no owner, `isConnected()` is false and transient pushes are dropped. The
+offline message queue is device-wide and survives ownership changes; the next
+owner drains it.
+
 Without the flag the existing broadcast behavior is unchanged.
 
 ## Web password
 
 On first boot with `ENABLE_COMPANION_WS` a random 12-character password is
 generated and stored in `/web_auth`. It stays until the owner changes or resets
-it; firmware updates and preference resets do not touch it. It is printed on the
-USB console at boot until the first successful login, and can always be read
-from a local console.
+it: firmware updates, preference resets and the rescue `rebuild` command keep
+it. Only actions that wipe the filesystem on purpose (factory reset, `erase`,
+removing the file) or a filesystem that has to be reformatted at mount regenerate
+it. Writes are verified before the new password takes effect; if `/web_auth`
+cannot be read or written, web login stays disabled (fail closed).
 
-CLI (USB console or the app's CLI command):
+A generated password is printed on the USB console at boot until the first
+successful login is recorded in `/web_auth`. A password the user set is never
+printed automatically. It can always be read from a local console.
+
+CLI (USB rescue console or the app's CLI command; never accepted from the mesh,
+i.e. remote admin):
 
 - `get web.password` prints it.
-- `set web.password <8-64 chars>` sets it and logs out all sessions.
+- `set web.password <8-64 chars>` sets it and logs out all sessions. The command
+  buffer must hold the full line; a truncated line is rejected, not applied.
 - `web.password reset` generates a new one and logs out all sessions.
 
 ## Security
@@ -82,4 +141,11 @@ CLI (USB console or the app's CLI command):
 LAN use only. Traffic is unencrypted HTTP/WS. A logged-in user has full control
 of the companion, including the CLI (which can show the stored Wi-Fi password),
 channel secrets and factory reset. Web environments build without private key
-import/export.
+import/export; the build fails if `ENABLE_COMPANION_WS` is combined with either.
+
+## Fork integration
+
+Companion observer builds keep MQTT's ownership of Wi-Fi and port 80 (webconfig,
+OTA). They set `COMPANION_HTTP_PORT=8080`, and the companion web server must never
+listen on the observer's setup AP. Listener ports must be distinct; startup checks
+that each listener actually bound.
