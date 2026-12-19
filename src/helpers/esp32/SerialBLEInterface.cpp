@@ -178,11 +178,7 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
 
   if (deviceConnected && len > 0) {
 #ifdef COMPANION_EXCLUSIVE_SESSION
-    const uint32_t generation = connectionGeneration();
-    if (_sendGeneration != generation) {
-      send_queue_len = 0;
-      _sendGeneration = generation;
-    }
+    if (_sendGeneration != connectionGeneration()) return 0;
 #endif
     if (send_queue_len >= FRAME_QUEUE_SIZE) {
       BLE_DEBUG_PRINTLN("writeFrame(), send_queue is full!");
@@ -206,7 +202,8 @@ bool SerialBLEInterface::isWriteBusy() const {
 
 size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 #ifdef COMPANION_EXCLUSIVE_SESSION
-  if (_sendGeneration != connectionGeneration()) send_queue_len = 0;
+  const uint32_t generation = connectionGeneration();
+  if (_sendGeneration != generation) send_queue_len = 0;
 #endif
   if (send_queue_len > 0   // first, check send queue
     && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
@@ -225,6 +222,9 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
 
   Frame frame;
   if (xQueueReceive(recv_queue, &frame, 0) == pdTRUE) {
+#ifdef COMPANION_EXCLUSIVE_SESSION
+    _sendGeneration = generation;
+#endif
     memcpy(dest, frame.buf, frame.len);
     BLE_DEBUG_PRINTLN("readBytes: sz=%d, hdr=%d", (uint32_t) frame.len, (uint32_t) dest[0]);
     return frame.len;
