@@ -24,6 +24,7 @@ ASSETS = {
     '<link rel="stylesheet" href="style.css">': ("style.css", "style"),
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
     '<script src="history.js"></script>': ("history.js", "script"),
+    '<script src="settings.js"></script>': ("settings.js", "script"),
     '<script src="app.js"></script>': ("app.js", "script"),
 }
 
@@ -43,7 +44,7 @@ def enabled(env):
 
 def inputs_hash():
     digest = hashlib.sha256()
-    for file in [ROOT / "scripts" / "generate_companion_web.py", ROOT / "scripts" / "webconfig_minify.py",
+    for file in [ROOT / "scripts" / "generate_companion_web.py", ROOT / "scripts" / "web_asset_strip.py",
                  SOURCE / "index.html", *(SOURCE / name for name, tag in ASSETS.values())]:
         digest.update(file.read_bytes() + b"\0")
     return digest.hexdigest()
@@ -52,7 +53,7 @@ def inputs_hash():
 def shipped_page():
     sys.path.insert(0, str(ROOT / "scripts"))
     try:
-        from webconfig_minify import check_stripped, strip_source
+        from web_asset_strip import check_stripped, strip_source
     finally:
         sys.path.pop(0)
     page = (SOURCE / "index.html").read_text(encoding="utf8")

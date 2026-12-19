@@ -58,6 +58,55 @@ const Companion = (() => {
     return hex(new Uint8Array(block.buffer, 0, 16));
   }
 
+  function pathHashes(path, data) {
+    const width = 1 + (path >> 6), size = (path & 63) * width;
+    if (size > data.length || size > 64) throw Error("Invalid companion frame length.");
+    const hashes = [];
+    for (let i = 0; i < size; i += width) hashes.push(hex(data.slice(i,i+width)));
+    return hashes;
+  }
+
+  function scopeKey(key) {
+    const value = unhex(key, 16);
+    if (!value.some(Boolean)) throw Error("A scope key cannot be all zeros.");
+    return value;
+  }
+
+  // Cayenne LPP records use big-endian measurements and have no length field.
+  function telemetry(data) {
+    const formats = {
+      0:[1,"Input"], 1:[1,"Output"], 2:[-2,"Analog in",100], 3:[-2,"Analog out",100],
+      100:[4,"Sensor"], 101:[2,"Light",1,"lx"], 102:[1,"Presence"], 103:[-2,"Temperature",10,"°C"],
+      104:[1,"Humidity",2,"%"], 113:[-2,"Acceleration",1000,"g",3], 115:[2,"Pressure",10,"hPa"],
+      116:[2,"Voltage",100,"V"], 117:[2,"Current",1000,"A"], 118:[4,"Frequency",1,"Hz"],
+      120:[1,"Level",1,"%"], 121:[-2,"Altitude",1,"m"], 125:[2,"Concentration",1,"ppm"],
+      128:[2,"Power",1,"W"], 130:[4,"Distance",1000,"m"], 131:[4,"Energy",1000,"kWh"],
+      132:[2,"Direction",1,"°"], 133:[4,"Unix time"], 134:[-2,"Rotation",100,"°/s",3],
+      135:[1,"RGB",1,"",3], 136:[-3,"GPS",10000,"",3], 142:[1,"Switch"]
+    };
+    const readings = [];
+    for (let i = 0; i < data.length;) {
+      const channel = data[i], type = data[i+1];
+      const [width, name, scale = 1, unit = "", count = 1] = formats[type] || [];
+      const size = Math.abs(width);
+      if (!width || i + 2 + size * count > data.length) {
+        readings.push(["Raw LPP", hex(data.slice(i))]);
+        break;
+      }
+      i += 2;
+      const values = [];
+      for (let n = 0; n < count; n++) {
+        let value = width < 0 && data[i] >= 128 ? -1 : 0;
+        for (let j = 0; j < size; j++) value = value * 256 + data[i++];
+        values.push(type === 136 && n === 2 ? value / 100 + " m" : value / scale);
+      }
+      readings.push([name + " · " + channel, (values.join(", ") + " " + unit).trim()]);
+    }
+    return readings;
+  }
+
+  const optionalByte = value => value === undefined ? [] : [Number(value)];
+
   const cmd = {
     query: () => bytes(22, 3),
     start: () => bytes(1, new Uint8Array(7), encoder.encode("Web")),
@@ -77,16 +126,48 @@ const Companion = (() => {
     advert: flood => bytes(7, Number(flood)),
     name: value => bytes(8, text(value, 31)),
     position: (lat, lon) => bytes(14, word(Math.round(lat * 1e6)), word(Math.round(lon * 1e6))),
-    radio: (freq, bw, sf, cr, repeat) => bytes(11, word(Math.round(freq * 1000)), word(Math.round(bw * 1000)), sf, cr, Number(repeat)),
+    radio: (freq, bw, sf, cr, repeat) => bytes(11, word(Math.round(freq * 1000)), word(Math.round(bw * 1000)), sf, cr, optionalByte(repeat)),
     power: dbm => bytes(12, dbm),
-    manual: flags => bytes(38, flags),
+    other: (manual, telemetry, policy, multi) => bytes(38, manual, optionalByte(telemetry), optionalByte(policy), optionalByte(multi)),
+    tuning: () => bytes(43),
+    setTuning: (rx, airtime) => bytes(21, word(Math.round(rx * 1000)), word(Math.round(airtime * 1000))),
+    autoAdd: () => bytes(59),
+    setAutoAdd: (flags, limit) => bytes(58, flags, optionalByte(limit)),
+    repeatRanges: () => bytes(60),
+    pathMode: mode => bytes(61, 0, mode),
+    clock: () => bytes(5),
+    stats: type => bytes(56, type),
+    telemetry: () => bytes(39, 0, 0, 0),
+    pin: value => bytes(37, word(value)),
+    variables: () => bytes(40),
+    setVariable(name, value) {
+      if (/[:,]/.test(name) || value.includes(",")) throw Error("Invalid variable format.");
+      return bytes(41, text(name + ":" + value, 175));
+    },
+    advertPath: key => bytes(42, 0, unhex(key, 32)),
+    scope: () => bytes(64),
+    setScope(name, key) {
+      if (!name && !key) return bytes(63);
+      const field = new Uint8Array(31);
+      field.set(text(name, 30));
+      return bytes(63, field, scopeKey(key));
+    },
+    sessionScope: key => key === null ? bytes(54, 1) : bytes(54, 0, key ? scopeKey(key) : []),
+    reboot: () => bytes(19, encoder.encode("reboot")),
+    factoryReset: () => bytes(51, encoder.encode("reset")),
     battery: () => bytes(20),
     time: seconds => bytes(6, word(seconds)),
     lookup: key => bytes(30, unhex(key, 32)),
     reset: key => bytes(13, unhex(key, 32)),
     remove: key => bytes(15, unhex(key, 32)),
     share: key => bytes(16, unhex(key, 32)),
-    add: contact => bytes(9, contact.raw.slice(1))
+    add: contact => bytes(9, contact.raw.slice(1)),
+    flags(contact, mask, value) {
+      // Leave lastmod to the radio clock so incremental sync sees the change.
+      const data = bytes(9, contact.raw.slice(1, 144));
+      data[34] = (contact.flags & ~mask) | (value & mask);
+      return data;
+    }
   };
 
   function parse(data) {
@@ -101,7 +182,16 @@ const Companion = (() => {
     need(1);
     switch (code) {
       case 1: return {code, error: b[1]};
-      case 13: return {code, version: b[1], repeat: !!b[80]};
+      case 13: {
+        need(2);
+        const version = b[1], info = {code, version};
+        if (version >= 3 && b.length >= 80) Object.assign(info, {
+          maxContacts:b[2]*2, maxChannels:b[3], pin:u32(4), build:string(8,20), model:string(20,60), firmware:string(60,80)
+        });
+        if (version >= 9 && b.length >= 81) info.repeat = !!b[80];
+        if (version >= 10 && b[81] < 3) info.pathMode = b[81];
+        return info;
+      }
       case 5:
         need(58);
         return {code, type:b[1], power:view.getInt8(2), maxPower:b[3], key:hex(b.slice(4,36)),
@@ -131,11 +221,64 @@ const Companion = (() => {
       }
       case 6: return {code, flood:!!b[1], ack:u32(2), timeout:u32(6)};
       case 0x82: return {code, ack:u32(1), trip:u32(5)};
-      case 12: return {code, mv:view.getUint16(1,true), used:u32(3), total:u32(7)};
+      case 9: need(5); return {code, time:u32(1)};
+      case 12:
+        need(3);
+        return {code, mv:view.getUint16(1,true), ...(b.length >= 11 ? {used:u32(3), total:u32(7)} : {})};
+      case 21: {
+        const variables = new Map();
+        for (const pair of string(1).split(",")) {
+          const i = pair.indexOf(":");
+          if (i > 0) variables.set(pair.slice(0,i), pair.slice(i+1));
+        }
+        return {code, variables};
+      }
+      case 22: {
+        need(6);
+        return {code, time:u32(1), path:b[5], hashes:pathHashes(b[5], b.subarray(6))};
+      }
+      case 23: need(9); return {code, rx:u32(1)/1000, airtime:u32(5)/1000};
+      case 24:
+        need(2);
+        if (b[1] === 0) {
+          need(11);
+          return {code, type:0, mv:view.getUint16(2,true), uptime:u32(4), errors:view.getUint16(8,true), queue:b[10]};
+        }
+        if (b[1] === 1) {
+          need(14);
+          return {code, type:1, noise:view.getInt16(2,true), rssi:view.getInt8(4), snr:view.getInt8(5)/4,
+            txAir:u32(6), rxAir:u32(10)};
+        }
+        if (b[1] === 2) {
+          need(30);
+          return {code, type:2, received:u32(2), sent:u32(6), txFlood:u32(10), txDirect:u32(14),
+            rxFlood:u32(18), rxDirect:u32(22), errors:u32(26)};
+        }
+        return {code, type:b[1]};
+      case 25: need(2); return {code, flags:b[1], limit:b[2]};
+      case 26: {
+        const ranges = [];
+        for (let i = 1; i < b.length; i += 8) {
+          need(i + 8);
+          ranges.push([u32(i)/1000, u32(i+4)/1000]);
+        }
+        return {code, ranges};
+      }
+      case 28:
+        if (b.length === 1) return {code, name:"", key:""};
+        need(48);
+        return {code, name:string(1,32), key:hex(b.slice(32,48))};
+      case 0x8b:
+        need(8);
+        return {code, prefix:hex(b.slice(2,8)), readings:telemetry(b.slice(8))};
       default: return {code};
     }
   }
 
-  return {cmd, parse, hashtag};
+  function contactPath(contact) {
+    if ((contact.path & 63) * (1 + (contact.path >> 6)) > 64) return [];
+    return pathHashes(contact.path, contact.raw.subarray(36,100));
+  }
+  return {cmd, parse, hashtag, contactPath};
 })();
 if (typeof module !== "undefined") module.exports = Companion;
