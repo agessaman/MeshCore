@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light dark;
+  --bg:#f4f6f8; --paper:#fff; --ink:#1a2330; --muted:#526277; --line:#d8dfe8;
+  --accent:#195fbb; --on:#fff; --tint:#e6f0ff; --error:#ab2626; --border:#8492a5;
+  font: 16px/1.45 system-ui, sans-serif;
+  color:var(--ink); background:var(--bg); accent-color:var(--accent);
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --bg:#10151c; --paper:#1a212b; --ink:#e6ebf2; --muted:#adbacd; --line:#394655;
+    --accent:#89bcff; --on:#0b1622; --tint:#223956; --error:#ff9f97; --border:#728299;
+  }
+}
+* { box-sizing:border-box; min-width:0; margin:0 }
+[hidden], #notice:empty, #loginError:empty { display:none !important }
+body { overflow-wrap:anywhere }
+h1, h2 { font-size:1.25rem; line-height:1.25 }
+h3 { margin:1.25rem 0 .5rem; font-size:1.08rem }
+small { display:block; color:var(--muted); font-size:.875rem }
+button, input { font:inherit; color:inherit; background:var(--paper); border:1px solid var(--border); border-radius:6px; min-height:44px; padding:8px 12px }
+input { width:100%; margin-top:4px }
+label { display:block; font-size:.9rem; font-weight:550 }
+label input { font-size:1rem; font-weight:400 }
+button { font-size:.94rem; font-weight:600; cursor:pointer }
+button:hover { background:var(--tint); border-color:var(--accent) }
+button:disabled { opacity:.55; cursor:default }
+.primary, .count { background:var(--accent); color:var(--on); border-color:transparent }
+.primary:hover { background:var(--accent); text-decoration:underline }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+#threads :focus-visible, nav :focus-visible, #log:focus-visible { outline-offset:-3px }
+.danger, #loginError, #notice.error { color:var(--error) }
+#login { margin:10vh auto 0; width:min(92%, 25rem); background:var(--paper); padding:24px; border-top:4px solid var(--accent) }
+#login h1 { font-size:1.5rem }
+#login button { width:100% }
+#login > * + *, .page form > * + * { margin-top:16px }
+main { margin:auto; background:var(--paper); max-width:68rem; height:100vh; height:100dvh; display:flex; flex-direction:column }
+header, .bar, .actions, #compose, nav { display:flex; align-items:center; gap:10px }
+header, .bar, #compose { padding:12px 18px }
+header > div, .bar h2, #body { flex:1 }
+header button { padding:6px 9px }
+#notice { padding:8px 18px; background:var(--bg); color:var(--accent) }
+nav { border-bottom:1px solid var(--line); gap:0; padding:0 8px }
+nav button { border:none; border-radius:0; border-bottom:3px solid transparent; color:var(--muted); padding:8px 16px }
+nav [aria-current] { color:var(--accent); border-color:var(--accent) }
+section, article, aside, #log { min-height:0; flex:1 }
+.page { overflow:auto; padding:20px max(16px, (100% - 39rem)/2) 48px }
+.page > .bar { padding:0 }
+.page p { margin:12px 0 }
+.page form, .entry { margin-top:16px; padding-top:16px; border-top:1px solid var(--line) }
+.page form h3 { margin:0 }
+.actions { flex-wrap:wrap; margin-top:10px }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+.check { display:flex; align-items:center; gap:8px; min-height:44px }
+.check input { margin:0; width:20px; height:20px; min-height:0 }
+.check + small { margin-top:0 }
+#chats { display:grid; grid-template-columns: minmax(16rem,32%) 1fr; grid-template-rows:100% }
+article, aside { display:flex; flex-direction:column }
+aside { border-right:1px solid var(--line) }
+.search { padding:10px 14px }
+#threads, #log { overflow:auto }
+#threads button { display:flex; align-items:center; gap:8px; text-align:left; width:100%; border:none; padding:12px 16px; border-radius:0 }
+#threads button > div { flex:1 }
+#threads small, #threads strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; display:block }
+#threads small { font-weight:400 }
+#threads [aria-current] { background:var(--tint); color:var(--accent) }
+#threads p { padding:16px }
+.count { padding:2px 7px; border-radius:6px; font-size:.85rem }
+#log { background:var(--bg); padding:16px }
+#log p { color:var(--muted); text-align:center; padding:20px }
+.message { width:fit-content; max-width:86%; margin-bottom:10px; padding:10px 14px; background:var(--paper); white-space:pre-wrap; border-radius:10px 10px 10px 0 }
+.message small { margin-top:4px; font-size:.8rem }
+.mine { margin-left:auto; background:var(--tint); border-radius:10px 10px 0 10px }
+#body { margin:0 }
+#back { display:none }
+@media (max-width:42rem) {
+  nav { padding:0 }
+  nav button { flex:auto; padding:8px 2px; font-size:.875rem }
+  header, .bar, #compose { padding:8px 12px }
+  #chats { display:flex }
+  #chats:not(.open) article, #chats.open aside { display:none }
+  #back { display:block }
+  aside { border:none }
+  .actions button { font-size:.875rem; padding:7px 10px }
+}
