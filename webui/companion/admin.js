@@ -1,12 +1,56 @@
 "use strict";
 
-function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
+function remoteCommands(room) {
+  const table = [
+    ["ver","Firmware version"], ["board","Board and hardware"], ["clock","Device time in UTC"],
+    ["clock sync","Sync to the companion clock"], ["time ","Set time in epoch seconds"],
+    ["memory","Free memory"], ["power","Power status"], ["region","Configured region"],
+    ["advert","Send a flood advert"], ["advert.zerohop","Send a local advert"],
+    ["neighbors","Recently heard nodes"], ["neighbor.remove ","Remove a neighbor by public key"],
+    ["discover.neighbors","Ask nearby repeaters to respond"], ["discover.scopes","Collect neighbor scopes"],
+    ["setperm ","Public key and permissions"], ["password ","Change admin password"],
+    ["set guest.password ","Change guest password"], ["set ro.password ","Change read-only password"],
+    ["tempradio ","Temporary radio settings (MHz,kHz,SF,CR,minutes)"], ["clear stats","Reset counters"],
+    ["sensor list","List sensor settings"], ["sensor get ","Read a sensor setting by key"],
+    ["sensor set ","Sensor key and value"], ["gps on","Enable GPS"], ["gps off","Disable GPS"],
+    ["gps sync","Sync time and location"], ["gps setloc","Save GPS location"],
+    ["powersaving","Power saving mode"], ["powersaving on","Enable power saving"], ["powersaving off","Disable power saving"],
+    ["log start","Start packet logging"], ["log stop","Stop packet logging"], ["log erase","Erase packet logs"],
+    ["get public.key","Node public key"], ["get role","Node role"], ["get freq","Frequency in MHz"],
+    ["get mqtt.status","Broker connections"], ["ping","Ping the gateway"], ["ota check","Check for updates"],
+    ["ota branch","Release channel"], ["ota update","Install update and restart"],
+    ["reboot","Restart the node"], ["clkreboot","Reset clock and restart"],
+    ["poweroff","Power off"], ["shutdown","Power off"]
+  ];
+  if (room) table.push(["room.post ","Post a system message"]);
+  const keys = [
+    ["name","Node name"], ["lat","Latitude"], ["lon","Longitude"], ["owner.info","Owner information"],
+    ["radio","MHz,kHz,SF,CR"], ["tx","TX power in dBm"], ["af","Airtime factor"],
+    ["dutycycle","Duty cycle percent"], ["cad","Listen before transmit","on off"],
+    ["radio.rxgain","Boost RX gain","on off"], ["rxdelay","RX delay base"],
+    ["txdelay","Flood TX delay"], ["direct.txdelay","Direct TX delay"], ["int.thresh","Interference threshold"],
+    ["agc.reset.interval","AGC reset interval in seconds"], ["multi.acks","Extra acknowledgments"],
+    ["path.hash.mode","Path hash mode","0 1 2"], ["advert.interval","Local advert interval in minutes"],
+    ["flood.advert.interval","Flood advert interval in hours"], ["advert.loc","Advert location","none prefs share"],
+    ["allow.read.only","Read-only access","on off"], ["adc.multiplier","Battery calibration"]
+  ];
+  if (!room) keys.push(["repeat","Repeat traffic","on off"], ["flood.max","Flood hop limit"],
+    ["flood.max.advert","Advert hop limit"], ["flood.max.unscoped","Unscoped hop limit"],
+    ["loop.detect","Loop detection","off minimal moderate strict"]);
+  for (const [key,note,values] of keys) {
+    table.push(["get " + key,note]);
+    for (const value of (values || "").split(" ")) table.push(["set " + key + " " + value,note]);
+  }
+  return table;
+}
+
+function setupAdmin({link, $, element, contacts, resolveHash, stamp, confirmAction}) {
   const {cmd} = Companion;
   const sessions = new Map();
   const role = bits => ["Guest", "Read only", "Read/write", "Admin"][bits & 3];
   const titles = {status:"Status", telemetry:"Telemetry", neighbors:"Neighbors", acl:"Access list"};
   const actions = [
-    ["Custom command", "", "Command", "For example, get name or ver"],
+    ["Quick actions", "", "Command", "Tab to complete · ↑ ↓ for history · Esc to dismiss"],
     ["Change name", "set name ", "Node name", "Up to 31 UTF-8 bytes"],
     ["Change radio", "set radio ", "MHz, kHz, SF, CR", "For example, 915.125,62.5,8,5. Reboot to apply."],
     ["Set TX power", "set tx ", "Power (dBm)", "Use a value supported by the remote radio."],
@@ -20,39 +64,64 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
   ];
   const quick = $("quick"), command = $("command"), result = $("remoteResult");
   const panels = [...$("remotePanels").children];
+  const log = $("transcript"), suggestions = $("suggestions"), status = $("cliStatus");
+  const nearEnd = () => log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
+  const privateLine = line => /password|passwd|prv\.key|\.pwd|\.pass|\.secret|\.token|\.psk|snmp\.community/i.test(line);
+  let table, matches = [], selected = -1, position = -1, draft = "";
   let current, pending, closed = false;
   let sequence = crypto.getRandomValues(new Uint16Array(1))[0];
   quick.replaceChildren(...actions.map(([label],i) => new Option(label,i)));
 
   function choose() {
+    const pinned = nearEnd();
     const [,start,label,hint] = actions[quick.value];
-    $("argument").hidden = command.disabled = !label;
-    $("commandLabel").textContent = label || "";
-    $("commandHint").textContent = hint || "";
-    command.value = "";
+    $("commandPrefix").textContent = start;
+    command.disabled = !!pending || !label;
+    command.setAttribute("aria-label",label || "Command");
+    command.placeholder = start ? label || "" : "type a command";
+    $("commandHint").textContent = hint || "Press run to send this command.";
+    command.value = draft = "";
     command.type = start === "password " ? "password" : "text";
-    command.maxLength = 157;
+    if (start) {
+      for (const attr of ["role","aria-controls","aria-autocomplete","aria-expanded"]) command.removeAttribute(attr);
+    } else {
+      command.setAttribute("role","combobox");
+      command.setAttribute("aria-controls","suggestions");
+      command.setAttribute("aria-autocomplete","list");
+    }
+    position = -1;
+    hideSuggestions();
+    if (pinned) log.scrollTop = log.scrollHeight;
   }
-  quick.onchange = choose;
+  quick.onchange = () => {
+    choose();
+    (command.disabled ? $("cliRun") : command).focus();
+  };
 
   function select(contact) {
     $("admin").hidden = !contact;
     if (contact?.key === current?.key) return;
     current = null;
+    log.replaceChildren();
+    status.textContent = "";
     $("remotePassword").value = "";
     quick.value = "0";
     choose();
     if (!contact) return;
-    if (!sessions.has(contact.key)) sessions.set(contact.key, {key:contact.key, panel:"status", reports:{}, lines:[]});
+    const room = contact.type === 3;
+    table = remoteCommands(room);
+    for (const option of quick.options) option.hidden = room && /^set (repeat|flood)/.test(actions[option.value][1]);
+    if (!sessions.has(contact.key)) sessions.set(contact.key, {key:contact.key, panel:"status", reports:{}, lines:[], history:[]});
     current = sessions.get(contact.key);
     $("remoteTarget").textContent = (contact.name || "Remote node") + " · " + contact.key.slice(0,12);
     draw();
+    if (current.panel === "cli") showConsole();
     $("admin").scrollTop = 0;
   }
 
   function draw() {
     if (!current || closed) return;
-    const {key,login,panel,lines,reports,error,notice} = current;
+    const {key,login,panel,reports,error,notice} = current;
     const room = contacts.get(key)?.type === 3;
     result.className = !pending && error ? "error" : "";
     result.textContent = pending ? pending.label : error || notice || "";
@@ -60,6 +129,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     $("remoteLogin").hidden = !!login;
     $("remoteTools").hidden = !login;
     if (!login) {
+      $("consoleForm").hidden = true;
       $("transcript").replaceChildren();
       $("reportRows").replaceChildren();
       return;
@@ -73,9 +143,9 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     $("report").hidden = panel === "cli";
     $("consoleForm").hidden = panel !== "cli";
     if (panel === "cli") {
-      const log = $("transcript");
-      log.replaceChildren(...lines.map(([text,style]) => element("div",text,style)));
-      log.scrollTop = log.scrollHeight;
+      quick.disabled = !!pending;
+      command.disabled = !!pending || !actions[quick.value][2];
+      consoleStatus(pending?.label || "");
       return;
     }
     const report = reports[panel];
@@ -102,6 +172,10 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     current.panel = button.dataset.panel;
     current.error = current.notice = "";
     draw();
+    if (current.panel === "cli") {
+      showConsole();
+      if (matchMedia("(pointer:fine)").matches) (command.disabled ? quick : command).focus();
+    }
   };
 
   // Reserve one remote transaction across contacts without blocking local commands or message drains.
@@ -144,13 +218,15 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
       } else apply(session);
     } catch (error) {
       session.error = error.message;
+      if (token) echo(session,error.message,"error");
     } finally {
       clearTimeout(pending?.timer);
       pending = null;
       draw();
       if (current === session && !closed && document.activeElement === document.body) {
         const next = session.login ? panels.find(button => button.dataset.panel === session.panel) : $("remotePassword");
-        (focus?.offsetWidth ? focus : next).focus({preventScroll:true});
+        if (token && !command.disabled && matchMedia("(pointer:fine)").matches) command.focus({preventScroll:true});
+        else (focus?.offsetWidth ? focus : next).focus({preventScroll:true});
       }
     }
   }
@@ -170,6 +246,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     session.login = null;
     session.reports = {};
     session.lines = [];
+    session.history = [];
     session.notice = "Login forgotten here. The node’s access list is unchanged.";
     if (current === session) choose();
   });
@@ -214,14 +291,193 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
   $("refreshRemote").onclick = () => refresh(false);
   $("moreNeighbors").onclick = () => refresh(true);
 
-  $("consoleForm").onsubmit = event => {
+  function consoleStatus(text) {
+    const pinned = nearEnd();
+    status.textContent = text;
+    if (pinned) log.scrollTop = log.scrollHeight;
+  }
+
+  function echo(session, text, style) {
+    session.lines.push([text,style]);
+    if (session.lines.length > 400) session.lines.shift();
+    if (session !== current || session.panel !== "cli") return;
+    const atEnd = nearEnd();
+    log.append(element("div",text,style));
+    if (log.childElementCount > 400) log.firstChild.remove();
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  function showConsole() {
+    log.replaceChildren(...current.lines.map(([text,style]) => element("div",text,style)));
+    if (!current.lines.length) {
+      echo(current,"MeshCore · " + (contacts.get(current.key).type === 3 ? "Room Server" : "Repeater") +
+        " · " + $("remoteTarget").textContent,"sys");
+      echo(current,"Type help for a summary, or a prefix and Tab to complete.","sys");
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function help() {
+    echo(current,"help","prompt");
+    echo(current,[
+      "ver / board / clock    Firmware, hardware and time",
+      "get <key>              Read a setting",
+      "set <key> <value>      Change a setting",
+      "advert                 Send a flood advert",
+      contacts.get(current.key).type === 3 ? "room.post <text>       Post a system message" :
+        "neighbors              Show nearby nodes",
+      "clear                  Clear this console"
+    ].join("\n"),"reply");
+    echo(current,table.length + " completions. Available commands depend on the remote firmware.","sys");
+    log.scrollTop = log.scrollHeight;
+    command.focus();
+  }
+  function clear() {
+    current.lines = [];
+    status.textContent = "";
+    hideSuggestions();
+    showConsole();
+    command.focus();
+  }
+  $("cliHelp").onclick = help;
+  $("cliClear").onclick = clear;
+  $("cliCopy").onclick = async () => {
+    const session = current;
+    const text = session.lines.map(([line,style]) => (style === "prompt" ? "> " : "") + line).join("\n");
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      else {
+        // Radios serve plain HTTP, where the async clipboard API may be unavailable.
+        const field = element("textarea",text,"sr");
+        document.body.append(field);
+        try {
+          field.select();
+          if (!document.execCommand("copy")) throw Error();
+        } finally {
+          field.remove();
+          $("cliCopy").focus();
+        }
+      }
+      if (session === current && !pending) consoleStatus("Console copied.");
+    } catch {
+      if (session === current && !pending) consoleStatus("Copy unavailable. Select the output to copy it.");
+    }
+  };
+
+  function hideSuggestions() {
+    matches = [];
+    selected = -1;
+    suggestions.hidden = true;
+    suggestions.replaceChildren();
+    if (quick.value === "0") command.setAttribute("aria-expanded","false");
+    command.removeAttribute("aria-activedescendant");
+  }
+
+  function suggest() {
+    hideSuggestions();
+    position = -1;
+    const query = command.value.trimStart().toLowerCase();
+    if (!query || quick.value !== "0") return;
+    matches = table.filter(([line]) => line.startsWith(query));
+    const count = matches.length ? query.length : 0;
+    if (!count && !/^set\s+\S+\s/.test(query)) {
+      const parts = query.trim().split(/\s+/);
+      matches = table.filter(([line]) => parts.every(part => line.includes(part)));
+    }
+    if (!matches.length || (matches.length === 1 && matches[0][0] === query)) return hideSuggestions();
+    for (const [i,[line,note]] of matches.entries()) {
+      const row = element("div",""), label = element("b","");
+      row.id = "suggest-" + i;
+      row.setAttribute("role","option");
+      row.setAttribute("aria-selected","false");
+      label.append(element("strong",line.slice(0,count)),line.slice(count));
+      row.append(label,element("small",note));
+      row.onclick = () => accept(line);
+      suggestions.append(row);
+    }
+    suggestions.hidden = false;
+    suggestions.scrollTop = 0;
+    command.setAttribute("aria-expanded","true");
+  }
+
+  function accept(line) {
+    command.value = line;
+    command.focus();
+    suggest();
+  }
+  suggestions.onmousedown = event => event.preventDefault();
+  command.onblur = hideSuggestions;
+  command.onpaste = event => {
+    if (/[\r\n]/.test(event.clipboardData?.getData("text").trim())) {
+      event.preventDefault();
+      consoleStatus("Paste one command at a time.");
+    }
+  };
+  command.oninput = () => {
+    status.textContent = "";
+    suggest();
+  };
+  command.onkeydown = event => {
+    if (event.isComposing) return;
+    const key = event.key;
+    if (key === "Escape") {
+      if (suggestions.hidden) {
+        command.value = "";
+        position = -1;
+      }
+      hideSuggestions();
+    } else if (key === "Tab" && matches.length && !event.shiftKey) {
+      let common = matches[0][0];
+      for (const [line] of matches) while (!line.startsWith(common)) common = common.slice(0,-1);
+      const next = selected >= 0 ? matches[selected][0] :
+        common.length > command.value.length ? common : matches[0][0];
+      accept(next);
+    } else if (key === "Enter" && selected >= 0) {
+      accept(matches[selected][0]);
+    } else if ((key === "ArrowUp" || key === "ArrowDown") && quick.value === "0") {
+      const step = key === "ArrowDown" ? 1 : -1;
+      if (matches.length) {
+        const rows = suggestions.children;
+        rows[selected]?.setAttribute("aria-selected","false");
+        selected = selected < 0 ? (step > 0 ? 0 : rows.length - 1) : (selected + step + rows.length) % rows.length;
+        rows[selected].setAttribute("aria-selected","true");
+        command.setAttribute("aria-activedescendant",rows[selected].id);
+        rows[selected].scrollIntoView({block:"nearest"});
+      } else if (current.history.length) {
+        if (position < 0) {
+          if (step > 0 || privateLine(command.value)) return;
+          draft = command.value;
+          position = current.history.length;
+        }
+        position = Math.max(0,position + step);
+        if (position === current.history.length) position = -1;
+        command.value = position < 0 ? draft : current.history[position];
+        command.setSelectionRange(command.value.length,command.value.length);
+      }
+    } else if (key.toLowerCase() === "l" && event.ctrlKey) clear();
+    else return;
+    event.preventDefault();
+  };
+
+  $("consoleForm").onsubmit = async event => {
     event.preventDefault();
     if (!current?.login?.admin || pending) return;
+    hideSuggestions();
     const [,start] = actions[quick.value];
     const value = command.disabled ? "" : command.value.trim();
     const line = start + value;
-    const secret = /password|passwd|prv\.key/i.test(line);
-    const restart = /^reboot\b/.test(line);
+    const secret = privateLine(line);
+    const restart = /^(reboot|clkreboot|poweroff|shutdown)/.test(line);
+    if (["help","?","clear","cls"].includes(line)) {
+      command.value = "";
+      position = -1;
+      return line === "help" || line === "?" ? help() : clear();
+    }
+    if (restart || secret || /^(set (radio |repeat off|freq |wifi\.ssid )|tempradio |ota update|log erase|setperm )/.test(line)) {
+      const session = current;
+      const question = "Send " + (secret ? "this private command" : line) + " to " + $("remoteTarget").textContent + "?";
+      if (!await confirmAction(question,"Send command") || closed || session !== current || pending) return;
+    }
     const token = (++sequence % 1296).toString(36).padStart(2,"0") + "|";
     send(key => {
       if (line.length < 2 || line.endsWith(" ")) throw Error("Enter a command or value.");
@@ -241,20 +497,22 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
           throw Error("Check the value and try again.");
         }
       }
-      if ((restart || secret || /^set (radio |repeat off)/.test(line)) &&
-        !confirm("Send " + (secret ? "this private command" : line) + " to " + $("remoteTarget").textContent + "?")) return;
       const data = cmd.cli(key.slice(0,12),Math.floor(Date.now()/1000),token + line);
-      command.value = "";
-      current.lines.push([secret ? "Private command" : line,"prompt"]);
-      current.lines = current.lines.slice(-99);
+      command.value = draft = "";
+      position = -1;
+      if (!secret && current.history.at(-1) !== line) {
+        current.history.push(line);
+        if (current.history.length > 60) current.history.shift();
+      }
+      echo(current,secret ? "Private command" : line,"prompt");
       return data;
     }, restart ? null : "cli",(session,frame) => {
-      const reply = frame?.body.slice(3).replace(/^> /,"");
-      const error = /^(err|unknown|invalid|fail)/i.test(reply);
-      const text = restart ? "Reboot sent. The node won’t confirm it." :
+      const reply = frame?.body.slice(3).replace(/^>\s?/,"");
+      const error = /^\s*(err|unknown|invalid|fail)/i.test(reply);
+      const text = restart ? (/^(poweroff|shutdown)/.test(line) ? "Shutdown" : "Reboot") + " sent. The node won’t confirm it." :
         /^password now: /i.test(reply) ? "Password changed." :
-        secret ? (error ? "Private command failed." : "Private reply hidden.") : reply;
-      session.lines.push([text,error ? "error" : ""]);
+        secret ? (error ? "Private command failed." : "Private reply hidden.") : reply || "No output.";
+      echo(session,text,error ? "error" : "reply");
     },token);
   };
 

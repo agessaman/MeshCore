@@ -160,6 +160,15 @@ dialog {
   background:var(--card); border:1px solid var(--rule); border-radius:.75rem; box-shadow:0 .5rem 2rem var(--shadow);
 }
 dialog::backdrop { background:rgba(0,0,0,.55) }
+#confirmation .actions { justify-content:flex-end; margin-top:1.25rem }
+#nearby { width:min(94%,34rem); margin-top:clamp(1rem, 12dvh, 10rem) }
+#nearby p:not(:empty) { margin-top:.875rem; font-size:.9375rem }
+#nearby p:not(.error) { color:var(--muted) }
+#discoverTypes button { flex:auto }
+.nearbyRow { display:flex; align-items:center; gap:.75rem; padding:.875rem 0; border-bottom:1px solid var(--rule) }
+.nearbyRow:last-child { padding-bottom:0; border:0 }
+.nearbyRow button { min-width:6.75rem }
+.nearbyRow .mono { font-weight:600 }
 #pathInfo p, #pathInfo h3 { margin-top:1rem }
 #pathInfo h3 { color:var(--blue) }
 #pathInfo ol { padding-left:1.5rem; margin:.5rem 0 }
@@ -172,7 +181,7 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #remoteLogin h3 { font-size:1.25rem }
 #remoteLogin svg { color:var(--blue); width:1.5rem; height:1.5rem }
 #admin p, #commandHint, #reportTime { color:var(--muted); font-size:.875rem }
-#remoteLogin > * + *, #consoleForm > * + *, #reportRows { margin-top:.875rem }
+#remoteLogin > * + *, #reportRows { margin-top:.875rem }
 #remotePanels { display:flex; gap:.25rem; flex-wrap:wrap; margin:.875rem 0 1.25rem; border-bottom:1px solid var(--rule) }
 #remotePanels button { color:var(--muted); border:0; border-radius:0 }
 #remotePanels [aria-pressed=true] { color:var(--blue); background:var(--tint); box-shadow:inset 0 -3px var(--blue) }
@@ -180,24 +189,58 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #reportRows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1.5rem 2.5rem }
 #reportRows h4 { font-size:.9375rem; color:var(--blue); padding-bottom:.5rem }
 #reportRows dt { padding-right:.5rem }
-#consoleForm { display:grid; grid-template-columns:minmax(12rem,1fr) 2fr; gap:0 1rem }
-#consoleForm > :not(label) { grid-column:1 / -1 }
-#consoleForm button { justify-self:start }
+#remoteTools, #consoleForm { display:flex; flex-direction:column }
+#remoteTools:has(#consoleForm:not([hidden])) { height:100% }
+#remoteTools > :not(#consoleForm) { flex:none }
+#consoleForm { flex:1; min-height:18rem; gap:.5rem }
+#remoteTools:has(#consoleForm:not([hidden])) + #remoteResult { display:none }
 #moreNeighbors { margin-top:1rem }
 #remoteResult:not(:empty) {
   position:sticky; bottom:0; margin-top:1rem; background:var(--card);
   padding:.75rem; border:1px solid var(--rule); border-radius:.375rem;
 }
-#transcript {
-  padding:1rem; min-height:6rem; max-height:26vh; overflow:auto; background:var(--console);
-  color:#e9ecef; white-space:pre-wrap; border-radius:.375rem;
+/* The webconfig terminal keeps the same reply colors in both themes. */
+.term {
+  --dim:#a1afc0; --green:#57c26e; --focus:#58a6ff; color-scheme:dark;
+  flex:1; min-height:15rem; display:flex; flex-direction:column; overflow:hidden;
+  background:#0b0e12; color:#d7e0ea; border:1px solid #202832; border-radius:12px; font:.875rem/1.5 var(--mono);
 }
-#transcript:empty:before { content:"Replies appear here."; color:#adb5bd }
-#transcript .prompt { color:#9ec5fe }
-#transcript .prompt:before { content:"> " }
-#transcript .error { color:#f1aeb5 }
-#transcript div + .prompt { margin-top:.5rem }
-#command { font-family:var(--mono) }
+.term-hd, .term-line { display:flex; align-items:center; gap:.5rem; padding:.5rem .75rem }
+.term-hd { background:#11161d; border-bottom:1px solid #202832 }
+.term button, #quick { background:transparent; color:var(--dim); border-color:#566474; font:inherit; padding:.125rem .5rem }
+.term button { flex:none }
+.term button:hover, #quick:hover { color:white; border-color:var(--dim) }
+#quick { width:16rem; margin-right:auto; text-overflow:ellipsis }
+#quick option { background:#11161d }
+.term-buffer { flex:1; min-height:0; position:relative }
+#transcript { height:100%; padding:.75rem; white-space:pre-wrap; overflow:auto; outline-offset:-3px }
+#transcript .prompt { color:white; margin-top:.6em }
+#transcript .prompt:before { content:"> "; color:var(--green) }
+#transcript .reply { color:#7ee787 }
+#transcript .error { color:#ff7b72 }
+#transcript .sys { color:var(--dim) }
+#suggestions {
+  position:absolute; inset:auto 0 0; max-height:100%; overflow:auto; background:#0e131a;
+  border-top:1px solid #202832; box-shadow:0 -10px 24px rgba(0,0,0,.55);
+}
+#suggestions [role=option] { display:flex; align-items:baseline; gap:.75rem; padding:.45rem .75rem; cursor:pointer }
+#suggestions b { font-weight:500; color:#cfe3ff; white-space:pre-wrap }
+#suggestions strong { color:var(--focus) }
+#suggestions small { color:var(--dim); font-size:.9em }
+#suggestions [aria-selected=true], #suggestions [role=option]:hover { background:#1e2b3a; box-shadow:inset 3px 0 var(--focus) }
+#cliStatus:not(:empty) { padding:.375rem .75rem; color:#e3b341 }
+.term-line { color:var(--green); background:#0e131a; border-top:1px solid #202832; border-radius:0 0 11px 11px }
+#commandPrefix { color:white }
+#commandPrefix:empty { display:none }
+#command {
+  flex:1; margin:0; padding:0; border:0; border-radius:0; background:none; font:inherit; color:white; caret-color:var(--green);
+}
+#command:disabled { display:none }
+#command:focus-visible { outline:none }
+.term-line:has(#command:focus-visible) { box-shadow:inset 0 0 0 2px var(--focus) }
+#command::placeholder { color:var(--dim) }
+#cliRun { margin-left:auto }
+#cliRun:hover { color:var(--green) }
 #compose { border-top:1px solid var(--rule); border-bottom:none }
 #body { margin:0; flex:1 }
 #compose button, #body { min-height:2.75rem }
@@ -244,7 +287,6 @@ output { display:block; font-size:.9375rem; color:var(--good) }
 @media (max-width:56rem) {
   #admin { padding:1rem }
   #remotePanels button { padding:.375rem .25rem; font-size:.8125rem }
-  #consoleForm { display:block }
   header { flex-wrap:wrap; gap:.25rem; padding:.375rem .75rem 0 }
   header h1 { max-width:40%; font-size:1.125rem }
   nav { order:5; flex:1 0 100%; justify-content:center }
@@ -290,6 +332,20 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   #login h1 { font-size:1.25rem }
   .page select, #jump { font-size:1rem; padding:.375rem }
   #type { max-width:46% }
+  #contacts > .bar { flex-wrap:wrap }
+  #discover { order:3; width:100% }
+  #nearby { padding:1rem }
+  #nearby button, #discover, #confirmation button { min-height:44px }
+  #discoverTypes button { padding:.375rem }
+  .nearbyRow { align-items:start; display:grid; grid-template-columns:1fr auto; gap:.25rem }
+  .nearbyRow .badge { display:none }
+  .nearbyRow small { font-size:.8125rem }
+  .term-hd, .term-line { padding:.375rem .5rem; gap:.375rem }
+  .term button, #quick { padding-inline:.375rem; min-height:44px }
+  .term-line { font-size:1rem }
+  #suggestions [role=option] { min-height:44px; flex-wrap:wrap; gap:0 .75rem }
+  #admin { padding:.75rem }
+  #remotePanels { margin:.5rem 0 .75rem }
   .page h2 { font-size:1.125rem }
 }
 @media (max-width:23rem) {
@@ -298,8 +354,15 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   nav button { font-size:.8125rem }
   .pair { grid-template-columns:1fr }
   #chatActions { flex-direction:column }
+  .term-hd { flex-wrap:wrap }
+  #quick { width:100% }
+  .term-hd button { flex:auto }
+  .nearbyRow { grid-template-columns:1fr }
+  #discoverTypes svg { display:none }
 }
 @media (pointer:coarse) {
+  .term-line { font-size:1rem }
+  #suggestions [role=option] { min-height:44px }
   button, input, select, summary, .check { min-height:44px }
   .check input { height:24px; width:24px }
   .plain, #logout { min-width:44px }

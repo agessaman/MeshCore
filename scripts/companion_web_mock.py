@@ -129,6 +129,11 @@ class Radio:
                   contact(3, "Camp", 3, 1, 1), contact(5, "Weather Station", 4, 0, prefix=b"\x03\x03")]
         self.people = {row[:32]: row for row in people}
         self.remotes = {row[:32]: Remote(row[32] == 3) for row in people if row[32] in (2, 3)}
+        ridge = bytes.fromhex("a5719eec38106b43") * 4
+        self.remotes[ridge] = Remote(False)
+        self.remotes[ridge].values["name"] = "Ridge"
+        self.nearby = [(people[1][:32], 2, -11, 7), (people[3][:32], 4, 22, 15),
+                       (ridge, 2, -32, -25), (bytes.fromhex("6ba141d37c84ac02") * 4, 4, 5, -3)]
         self.new = contact(4, "Lookout", 1, 0)
         self.messages = deque([message(people[0], "Are you at the trailhead?", True),
                                message(0, "River: Radio check, @[Trailhead] and @[Camp].", True), message(people[2], "Camp is open."),
@@ -148,6 +153,15 @@ class Radio:
                     struct.pack("<BI", 4, now())]
         if code == 10:
             return [self.messages.popleft() if self.messages else bytes([10])]
+        if code == 55 and len(arg) in (6, 10) and arg[0] in (0x80, 0x81):
+            flags, mask, tag = struct.unpack_from("<BBI", arg)
+            since = int.from_bytes(arg[6:], "little")
+            for i, (key, kind, inbound, outbound) in enumerate(self.nearby):
+                if mask & (1 << kind) and now() - 300 >= since:
+                    header = struct.pack("<BbbBBbI", 0x8e, inbound, -92-i, 0, 0x90 | kind, outbound, tag)
+                    response = header + (key[:8] if flags & 1 else key)
+                    asyncio.get_running_loop().call_later(0.25 + i * 0.35, send_frame, writer, response)
+            return [OK]
         if code in (26, 27, 29, 50) or (code == 39 and len(arg) == 35):
             key = arg[3:] if code == 39 else arg[:32]
             remote = self.remotes.get(key)

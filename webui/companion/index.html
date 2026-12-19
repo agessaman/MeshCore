@@ -83,14 +83,26 @@ try {
             <button id="moreNeighbors" hidden>Load more</button>
           </div>
           <form id="consoleForm" autocomplete="off" hidden>
-            <h3>Remote CLI</h3>
-            <div id="transcript" class="mono" role="log" aria-label="CLI replies" tabindex="0"></div>
-            <label>Quick action<select id="quick"></select></label>
-            <label id="argument"><span id="commandLabel">Command</span>
-              <input id="command" autocapitalize="off" autocomplete="off" spellcheck="false" required>
-            </label>
+            <div class="term">
+              <div class="term-hd">
+                <select id="quick" aria-label="Quick action"></select>
+                <button type="button" id="cliHelp">help</button>
+                <button type="button" id="cliCopy">copy</button>
+                <button type="button" id="cliClear">clear</button>
+              </div>
+              <div class="term-buffer">
+                <div id="transcript" role="log" aria-label="Console output" tabindex="0"></div>
+                <div id="suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
+              </div>
+              <div id="cliStatus" role="status"></div>
+              <div class="term-line">
+                <span aria-hidden="true">&gt;</span><span id="commandPrefix"></span>
+                <input id="command" aria-describedby="commandHint" maxlength="157"
+                       autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="go">
+                <button id="cliRun" aria-label="Run command">run</button>
+              </div>
+            </div>
             <small id="commandHint"></small>
-            <button class="primary" data-icon="send">Send command</button>
           </form>
         </div>
         <output id="remoteResult" aria-live="polite"></output>
@@ -104,7 +116,8 @@ try {
   </section>
   <section id="contacts" class="page" hidden>
     <div class="bar">
-      <h2 data-icon="people">Contacts</h2>
+      <h2 data-icon="people" class="grow">Contacts</h2>
+      <button id="discover" data-icon="tower" aria-haspopup="dialog" hidden>Discover nearby</button>
       <select id="type" aria-label="Filter contacts">
         <option value="">All types</option><option value="fav">Favorites</option>
         <option value="1">Companion</option><option value="2">Repeater</option>
@@ -278,6 +291,29 @@ try {
 <dialog id="pathView" aria-labelledby="pathTitle">
   <div class="bar"><h2 id="pathTitle" class="grow">Message path</h2><button id="closePath" autofocus>Close</button></div>
   <div id="pathInfo"></div>
+</dialog>
+<template id="confirmTemplate">
+  <dialog id="confirmation" aria-labelledby="question">
+    <h2 id="question"></h2>
+    <form class="actions" method="dialog">
+      <button autofocus value="cancel">Cancel</button>
+      <button id="approve" class="danger" value="yes"></button>
+    </form>
+  </dialog>
+</template>
+<dialog id="nearby" aria-labelledby="nearbyTitle">
+  <div class="bar">
+    <h2 id="nearbyTitle" class="grow">Discover nearby</h2>
+    <button id="closeNearby">Close</button>
+  </div>
+  <p>Send one zero-hop request and listen for 5 seconds.</p>
+  <div class="actions" id="discoverTypes" role="group" aria-label="Discover nearby">
+    <button data-mask="4" data-icon="tower" autofocus>Repeaters</button>
+    <button data-mask="16" data-icon="sensor">Sensors</button>
+    <button data-mask="20">Both</button>
+  </div>
+  <p id="scanStatus" role="status"></p>
+  <div id="found"></div>
 </dialog>
 <script src="protocol.js"></script>
 <script src="history.js"></script>
