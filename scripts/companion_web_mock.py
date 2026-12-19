@@ -91,13 +91,18 @@ class Remote:
             return bytes([0x8b, 0]) + prefix + bytes.fromhex("00 74 0198 01 67 00d7 01 68 5a")
         header = struct.pack("<BBI", 0x8c, 0, tag)
         if arg[:3] == bytes([5, 0, 0]) and self.role == 3:
-            return header + bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7)
+            return header + pad(bytes([99])*6 + bytes([3]) + (b"" if self.room else bytes([1])*7))
         if not self.room and arg[:2] == bytes([6, 0]) and len(arg) == 11 and arg[5:7] == bytes([0, 6]):
             offset = int.from_bytes(arg[3:5], "little")
             entries = [struct.pack("<6sIb", bytes([i])*6, 30*i, 8-i*3) for i in range(1, 13)]
             rows = entries[offset:offset+arg[2]]
-            return header + struct.pack("<HH", len(entries), len(rows)) + b"".join(rows)
+            return header + pad(struct.pack("<HH", len(entries), len(rows)) + b"".join(rows))
         return None
+
+
+def pad(body):
+    # firmware decrypts AES-ECB replies without unpadding: 4 skipped tag bytes + body fill whole blocks
+    return body + bytes(-(len(body) + 4) % 16)
 
 
 class Radio:

@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
-const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbours, acl} = require("../webui/companion/protocol.js");
+const {parse, cmd, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl} = require("../webui/companion/protocol.js");
 const frame = hex => Uint8Array.from(Buffer.from(hex.replace(/ /g, ""), "hex"));
 const key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const prefix = "000102030405";
@@ -166,15 +166,16 @@ assert.throws(() => remoteStatus(frame("01")));
 
 // simple_repeater/MyMesh.cpp::handleRequest, six-byte prefixes and little-endian offsets.
 const random = frame("11223344");
-assert.deepEqual(cmd.neighbours(key,258,random),frame("32 " + key + " 06 00 0a 0201 00 06 11223344"));
+assert.deepEqual(cmd.neighbors(key,258,random),frame("32 " + key + " 06 00 0a 0201 00 06 11223344"));
 assert.deepEqual(cmd.acl(key,random),frame("32 " + key + " 05 0000 11223344"));
 const binary = parse(frame("8c 00 78563412 0500 0100 " + prefix + " 01010000 f3"));
 assert.equal(binary.tag,time);
-assert.deepEqual(neighbours(binary.data),{total:5,rows:[{prefix,age:257,snr:-3.25}]});
-assert.deepEqual(neighbours(frame("00000000")),{total:0,rows:[]});
+assert.deepEqual(neighbors(binary.data),{total:5,rows:[{prefix,age:257,snr:-3.25}]});
+assert.deepEqual(neighbors(frame("00000000")),{total:0,rows:[]});
 assert.deepEqual(acl(parse(frame("8c 00 78563412 " + prefix + " 83")).data),[{prefix,permissions:131}]);
-assert.throws(() => acl(frame(prefix)));
-assert.throws(() => neighbours(binary.data.slice(0,-1)));
+assert.deepEqual(acl(frame(prefix + " 83 000000000000")),[{prefix,permissions:131}]);
+assert.deepEqual(neighbors(Uint8Array.from([...binary.data,0,0,0,0,0])),{total:5,rows:[{prefix,age:257,snr:-3.25}]});
+assert.throws(() => neighbors(binary.data.slice(0,-1)));
 for (const bad of ["06","85 00","86","87 00","8c 00"]) assert.throws(() => parse(frame(bad)),/length/);
 
 // logRxRaw sends an outer SNR/RSSI, then a radio packet with optional transport codes.

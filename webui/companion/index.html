@@ -69,7 +69,7 @@ try {
           <div id="remotePanels" role="group" aria-label="Remote tools">
             <button data-panel="status">Status</button>
             <button data-panel="telemetry">Telemetry</button>
-            <button data-panel="neighbours">Neighbours</button>
+            <button data-panel="neighbors">Neighbors</button>
             <button data-panel="acl">ACL</button>
             <button data-panel="cli">Console</button>
           </div>
@@ -80,7 +80,7 @@ try {
             </div>
             <small id="reportTime"></small>
             <div id="reportRows"></div>
-            <button id="moreNeighbours" hidden>Load more</button>
+            <button id="moreNeighbors" hidden>Load more</button>
           </div>
           <form id="consoleForm" autocomplete="off" hidden>
             <h3>Remote CLI</h3>
@@ -106,7 +106,7 @@ try {
     <div class="bar">
       <h2 data-icon="people">Contacts</h2>
       <select id="type" aria-label="Filter contacts">
-        <option value="">All types</option><option value="fav">Favourites</option>
+        <option value="">All types</option><option value="fav">Favorites</option>
         <option value="1">Companion</option><option value="2">Repeater</option>
         <option value="3">Room Server</option><option value="4">Sensor</option>
       </select>
@@ -186,7 +186,7 @@ try {
           <label>RX Delay Base<input id="rx" required type="number" min="0" max="20" step="0.001"></label>
           <label>Airtime Factor<input id="airtime" required type="number" min="0" max="9" step="0.001"></label>
         </div>
-        <small>RX delay prioritises stronger signals. Airtime factor sets the pause after each transmission as a multiple of its duration.</small>
+        <small>RX delay prioritizes stronger signals. Airtime factor sets the pause after each transmission as a multiple of its duration.</small>
         <button class="primary">Save tuning</button>
         <output></output>
       </form>
@@ -205,7 +205,7 @@ try {
           </fieldset>
           <label>Maximum hops to auto-add<input type="number" id="hops" min="0" max="63" placeholder="No limit"></label>
           <small id="hopHint">Leave blank for no limit. Set to 0 for direct contacts only.</small>
-          <label class="check"><input type="checkbox" id="auto0">Replace oldest non-favourite when full</label>
+          <label class="check"><input type="checkbox" id="auto0">Replace oldest non-favorite when full</label>
         </div>
         <button class="primary">Save contact settings</button>
         <output></output>

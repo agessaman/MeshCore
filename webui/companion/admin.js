@@ -4,7 +4,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
   const {cmd} = Companion;
   const sessions = new Map();
   const role = bits => ["Guest", "Read only", "Read/write", "Admin"][bits & 3];
-  const titles = {status:"Status", telemetry:"Telemetry", neighbours:"Neighbours", acl:"Access list"};
+  const titles = {status:"Status", telemetry:"Telemetry", neighbors:"Neighbors", acl:"Access list"};
   const actions = [
     ["Custom command", "", "Command", "For example, get name or ver"],
     ["Change name", "set name ", "Node name", "Up to 31 UTF-8 bytes"],
@@ -67,7 +67,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     $("access").textContent = (login.admin ? "Admin" : role(login.permissions)) + " · " + key.slice(0,12);
     for (const button of panels) {
       const name = button.dataset.panel;
-      button.hidden = (room && name === "neighbours") || (!login.admin && (name === "acl" || name === "cli"));
+      button.hidden = (room && name === "neighbors") || (!login.admin && (name === "acl" || name === "cli"));
       button.setAttribute("aria-pressed", name === panel);
     }
     $("report").hidden = panel === "cli";
@@ -82,7 +82,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     $("reportName").textContent = titles[panel];
     $("refreshRemote").setAttribute("aria-label","Refresh " + titles[panel].toLowerCase());
     $("reportRows").replaceChildren();
-    $("moreNeighbours").hidden = !report?.more;
+    $("moreNeighbors").hidden = !report?.more;
     $("reportTime").textContent = report ? "Updated " + stamp(report.time) +
       (report.total !== undefined ? " · " + report.rows.length + " of " + report.total : "") +
       (report.columns || report.rows.length ? "" : " · No entries") :
@@ -191,10 +191,10 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
 
   function refresh(more) {
     const {panel,reports} = current;
-    const previous = more ? reports.neighbours.rows : [];
+    const previous = more ? reports.neighbors.rows : [];
     const [make,code] = {
       status:[cmd.status,0x87], telemetry:[cmd.remoteTelemetry,0x8b],
-      neighbours:[key => cmd.neighbours(key,previous.length),0x8c], acl:[cmd.acl,0x8c]
+      neighbors:[key => cmd.neighbors(key,previous.length),0x8c], acl:[cmd.acl,0x8c]
     }[panel];
     send(make,code,(session,frame,contact) => {
       const report = {time:Math.floor(Date.now()/1000)};
@@ -202,8 +202,8 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
       if (panel === "telemetry") report.rows = frame.readings;
       if (panel === "acl") report.rows = Companion.acl(frame.data).map(row =>
         [resolveHash(row.prefix),role(row.permissions) + " (" + row.permissions + ")"]);
-      if (panel === "neighbours") {
-        const {rows,total} = Companion.neighbours(frame.data);
+      if (panel === "neighbors") {
+        const {rows,total} = Companion.neighbors(frame.data);
         report.total = total;
         report.rows = previous.concat(rows.map(row => [resolveHash(row.prefix),row.snr + " dB · " + row.age + " s ago"]));
         report.more = rows.length > 0 && report.rows.length < total;
@@ -212,7 +212,7 @@ function setupAdmin({link, $, element, contacts, resolveHash, stamp}) {
     });
   }
   $("refreshRemote").onclick = () => refresh(false);
-  $("moreNeighbours").onclick = () => refresh(true);
+  $("moreNeighbors").onclick = () => refresh(true);
 
   $("consoleForm").onsubmit = event => {
     event.preventDefault();

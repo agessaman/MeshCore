@@ -204,14 +204,14 @@ async function passTwo(page) {
   await click("[data-panel=telemetry]");
   await click("#refreshRemote");
   await page.locator("#reportRows").getByText("21.5 °C").waitFor();
-  await click("[data-panel=neighbours]");
+  await click("[data-panel=neighbors]");
   await click("#refreshRemote");
   await page.evaluate(() => {
     const unrelated = Uint8Array.of(0x8c,0,255,255,255,255,0,0,0,0);
     window.mockSocket.dispatchEvent(new MessageEvent("message",{data:unrelated.buffer}));
   });
   await page.locator("#reportTime").filter({hasText:"10 of 12"}).waitFor();
-  await click("#moreNeighbours");
+  await click("#moreNeighbors");
   await page.locator("#reportTime").filter({hasText:"12 of 12"}).waitFor();
   await click("[data-panel=acl]");
   await click("#refreshRemote");
@@ -289,7 +289,7 @@ async function passTwo(page) {
   await click("#back");
   await click("#threads strong:text-is('Camp')");
   await loginRemote("admin");
-  assert(await page.isHidden("[data-panel=neighbours]"));
+  assert(await page.isHidden("[data-panel=neighbors]"));
   await click("#refreshRemote");
   await page.locator("#reportRows").getByText("123 / 420").waitFor();
   await shot("mobile-room");
@@ -423,9 +423,9 @@ async function test(browser) {
   assert.equal(await page.locator("#people .entry").count(), 1);
   await see("Weather Station");
   await page.selectOption("#type", "");
-  await river.locator(".favourite").click();
+  await river.locator(".favorite").click();
   await page.waitForSelector("#people .entry:first-child strong:text-is('River')");
-  assert.equal(await river.locator(".favourite").getAttribute("aria-pressed"), "true");
+  assert.equal(await river.locator(".favorite").getAttribute("aria-pressed"), "true");
   await river.locator("summary").click();
   assert.equal(await river.locator("input").first().isChecked(), true);
   await river.getByText("Advert Path").click();

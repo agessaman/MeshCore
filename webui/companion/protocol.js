@@ -143,7 +143,7 @@ const Companion = (() => {
     logout: key => bytes(29, unhex(key,32)),
     status: key => bytes(27, unhex(key,32)),
     remoteTelemetry: key => bytes(39, 0, 0, 0, unhex(key,32)),
-    neighbours: (key, offset = 0, random = nonce()) =>
+    neighbors: (key, offset = 0, random = nonce()) =>
       bytes(50, unhex(key,32), 6, 0, 10, offset, offset >> 8, 0, 6, random),
     acl: (key, random = nonce()) => bytes(50, unhex(key,32), 5, 0, 0, random),
     cli: (prefix, time, command) => bytes(2, 1, 0, word(time), unhex(prefix,6), text(command,160)),
@@ -340,23 +340,26 @@ const Companion = (() => {
     return stats;
   }
 
-  function neighbours(data) {
+  function neighbors(data) {
     const view = new DataView(data.buffer,data.byteOffset,data.length);
-    if (data.length < 4) throw Error("Incomplete neighbours response.");
+    if (data.length < 4) throw Error("Incomplete neighbors response.");
     const total = view.getUint16(0,true), count = view.getUint16(2,true), rows = [];
-    if (count > total || data.length !== 4 + count*11) throw Error("Invalid neighbour count.");
-    for (let i = 4; i < data.length; i += 11) {
+    // replies arrive AES-block padded, so ignore bytes past the counted entries
+    if (count > total || data.length < 4 + count*11) throw Error("Invalid neighbor count.");
+    for (let i = 4; i < 4 + count*11; i += 11) {
       rows.push({prefix:hex(data.slice(i,i+6)), age:view.getUint32(i+6,true), snr:view.getInt8(i+10)/4});
     }
     return {total, rows};
   }
 
   function acl(data) {
-    if (data.length % 7) throw Error("Incomplete access list.");
     const rows = [];
-    for (let i = 0; i < data.length; i += 7) rows.push({prefix:hex(data.slice(i,i+6)), permissions:data[i+6]});
+    // drop AES block padding: partial or all-zero trailing entries
+    for (let i = 0; i + 7 <= data.length; i += 7) {
+      if (data.subarray(i,i+7).some(b => b)) rows.push({prefix:hex(data.slice(i,i+6)), permissions:data[i+6]});
+    }
     return rows;
   }
-  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbours, acl};
+  return {cmd, parse, hashtag, contactPath, matchRx, remoteStatus, neighbors, acl};
 })();
 if (typeof module !== "undefined") module.exports = Companion;

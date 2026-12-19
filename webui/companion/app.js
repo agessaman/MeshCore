@@ -476,7 +476,7 @@
   function targets() {
     const entries = new Map();
     for (const slot of slots.filter(channelUsed)) entries.set(slot.index, slot.name || "Channel " + slot.index);
-    for (const contact of [...contacts.values()].sort(byFavourite)) entries.set(prefix(contact), contact.name || prefix(contact));
+    for (const contact of [...contacts.values()].sort(byFavorite)) entries.set(prefix(contact), contact.name || prefix(contact));
     return entries;
   }
 
@@ -490,8 +490,8 @@
   }
 
   const types = ["Unknown", "Companion", "Repeater", "Room Server", "Sensor"];
-  const favourite = contact => !!(contact.flags & 1);
-  const byFavourite = (a,b) => Number(favourite(b)) - Number(favourite(a));
+  const favorite = contact => !!(contact.flags & 1);
+  const byFavorite = (a,b) => Number(favorite(b)) - Number(favorite(a));
   const timeFormat = new Intl.DateTimeFormat([], {hour:"numeric", minute:"2-digit"});
   const dateFormat = new Intl.DateTimeFormat([], {month:"short", day:"numeric", year:"numeric"});
   const timeOnly = time => timeFormat.format(time*1000);
@@ -539,10 +539,10 @@
         const top = element("span", "", "line");
         const title = element("strong", name);
         top.append(title);
-        if (contact && favourite(contact)) {
+        if (contact && favorite(contact)) {
           const star = icon("star");
           star.classList.add("star");
-          top.append(star, element("span", "Favourite", "sr"));
+          top.append(star, element("span", "Favorite", "sr"));
         }
         const preview = last ? (last.mine ? "You · " : "") + last.body :
           contact ? types[type] + " · " + route(contact) : "No messages yet";
@@ -813,9 +813,9 @@
   }
 
   function starButton(contact) {
-    const on = favourite(contact);
-    const label = (on ? "Remove from favourites" : "Add to favourites") + " · " + (contact.name || prefix(contact));
-    const button = action("", () => updateFlags(contact.key, 1, on ? 0 : 1), "plain favourite");
+    const on = favorite(contact);
+    const label = (on ? "Remove from favorites" : "Add to favorites") + " · " + (contact.name || prefix(contact));
+    const button = action("", () => updateFlags(contact.key, 1, on ? 0 : 1), "plain favorite");
     button.title = label;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", on);
@@ -864,10 +864,10 @@
     const parent = focused.closest("#people .entry");
     const old = new Map([...list.children].map(row => [row.id, row]));
     list.replaceChildren();
-    const saved = [...contacts.values()].sort(byFavourite);
+    const saved = [...contacts.values()].sort(byFavorite);
     for (const contact of [...saved, ...discovered.values()]) {
       const key = contact.key;
-      if (filter === "fav" ? !favourite(contact) : filter && Number(filter) !== contact.type) continue;
+      if (filter === "fav" ? !favorite(contact) : filter && Number(filter) !== contact.type) continue;
       const name = contact.name || prefix(contact);
       const last = contact.advert ? stamp(contact.advert) : "unknown";
       const row = element("div", "", "entry");
@@ -916,7 +916,7 @@
       }
       list.append(row);
       if (parent?.id === row.id) {
-        const target = focused.isConnected ? focused : focused.classList.contains("favourite") ? row.querySelector(".favourite") : row;
+        const target = focused.isConnected ? focused : focused.classList.contains("favorite") ? row.querySelector(".favorite") : row;
         target.focus({preventScroll:true});
       }
     }

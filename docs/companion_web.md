@@ -134,7 +134,7 @@ browser** and confirm.
 ## Chats and settings
 
 Channels stay in slot order. Star a contact in Chats or Contacts to move it
-above other contacts. The star updates the radio’s favourite flag. Reset Path
+above other contacts. The star updates the radio’s favorite flag. Reset Path
 and Share Contact are in Contacts, alongside the last advert and per-contact
 telemetry permissions.
 
@@ -158,8 +158,8 @@ For rooms, **Chat** switches back to room messages. Enter the node’s admin
 or guest password (up to 15 UTF-8 bytes). A blank password tries existing
 access or an open guest login. A node may ignore an incorrect password.
 
-Choose **Refresh** in Status, Telemetry, Neighbours (repeaters only) or
-ACL (admins only). **Load more** requests another page of neighbours.
+Choose **Refresh** in Status, Telemetry, Neighbors (repeaters only) or
+ACL (admins only). **Load more** requests another page of neighbors.
 Requests run one at a time across all nodes. Admins can send individual
 commands and quick actions in Console. Reboot has no remote confirmation.
 Changing the radio settings can make the node unreachable after a reboot.

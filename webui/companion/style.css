@@ -124,9 +124,9 @@ aside, #settingsIndex { background:var(--card); border-right:1px solid var(--rul
 .role-2, .role-channel { color:var(--blue) }
 .role-3 { color:var(--direct) }
 .role-4 { color:var(--violet) }
-.star, .favourite[aria-pressed=true] svg { color:var(--star); fill:currentColor }
+.star, .favorite[aria-pressed=true] svg { color:var(--star); fill:currentColor }
 .star { width:1rem; height:1rem }
-.favourite svg { width:1.35rem; height:1.35rem }
+.favorite svg { width:1.35rem; height:1.35rem }
 #chatBar, #compose { padding:.875rem 1.5rem; background:var(--card); border-bottom:1px solid var(--rule) }
 #title { font-size:1.125rem }
 #log { padding:0 1.5rem 1.5rem }
@@ -183,7 +183,7 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #consoleForm { display:grid; grid-template-columns:minmax(12rem,1fr) 2fr; gap:0 1rem }
 #consoleForm > :not(label) { grid-column:1 / -1 }
 #consoleForm button { justify-self:start }
-#moreNeighbours { margin-top:1rem }
+#moreNeighbors { margin-top:1rem }
 #remoteResult:not(:empty) {
   position:sticky; bottom:0; margin-top:1rem; background:var(--card);
   padding:.75rem; border:1px solid var(--rule); border-radius:.375rem;
