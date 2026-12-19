@@ -20,6 +20,49 @@ async function login(page, wrong = false) {
   await page.press("#password", "Enter");
 }
 
+async function failedUpgrade(browser, failures) {
+  const page = await browser.newPage();
+  await page.addInitScript(failures => {
+    const Original = WebSocket;
+    window.attempts = [];
+    window.WebSocket = class extends Original {
+      constructor(url, protocol) {
+        window.attempts.push({url, protocol});
+        super(url, window.attempts.length <= failures ? "wrong-protocol" : protocol);
+      }
+    };
+  }, failures);
+  const endpoints = [];
+  page.on("request", request => {
+    if (request.resourceType() === "fetch") endpoints.push(new URL(request.url()));
+  });
+  await login(page);
+  const status = failures === 1 ? "Connected" : "Could not open a WebSocket to the radio.";
+  await page.getByText(status, {exact:true}).waitFor();
+  if (failures === 2) {
+    await page.waitForSelector("#retry");
+    await page.waitForTimeout(2200);
+  }
+  const attempts = await page.evaluate(() => window.attempts);
+  assert.equal(attempts.length, 2);
+  assert.equal(endpoints.filter(endpoint => endpoint.pathname === "/api/ws-ticket").length, 2);
+  assert(endpoints.every(endpoint => endpoint.origin === new URL(url).origin));
+  const tickets = new Set();
+  for (const attempt of attempts) {
+    const socket = new URL(attempt.url);
+    assert.equal(socket.hostname, new URL(url).hostname);
+    assert.equal(socket.protocol, "ws:");
+    assert.equal(socket.pathname, "/companion");
+    assert.equal(attempt.protocol, "meshcore-companion-v1");
+    assert(/^[0-9a-f]{32}$/.test(socket.searchParams.get("t")));
+    tickets.add(socket.searchParams.get("t"));
+  }
+  assert.equal(tickets.size, 2);
+  await page.click("#logout");
+  await page.waitForSelector("#login");
+  await page.close();
+}
+
 async function test(browser) {
   const page = await browser.newPage({viewport:{width:375,height:812}, colorScheme:"dark"});
   const click = selector => page.click(selector);
@@ -106,7 +149,7 @@ async function test(browser) {
   await see("Disconnected");
   await page.getByText("Connected", {exact:true}).waitFor();
   assert.equal(tickets.length, 2);
-  assert.notEqual(tickets[0], tickets[1]);
+  assert(tickets[0] !== tickets[1]);
   await fits();
   await button("Device");
   assert.equal(await page.inputValue("#power"), "-3");
@@ -126,6 +169,8 @@ async function test(browser) {
   await second.getByText("Connected", {exact:true}).waitFor();
   await second.click("#logout");
   await second.waitForSelector("#login");
+  await failedUpgrade(browser, 1);
+  await failedUpgrade(browser, 2);
   assert.deepEqual(errors, []);
   console.log("Companion browser smoke test passed");
 }
