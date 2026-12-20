@@ -89,7 +89,7 @@ async function reducedDevice(browser) {
   await page.click("[data-view=device]");
   assert(await page.locator("#discover").evaluate(el => el.hidden));
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
-  for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger","localConsole"]) {
+  for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger","observer","localConsole"]) {
     assert(await page.isHidden("#" + id), id);
   }
   await page.selectOption("#base","0");
@@ -337,6 +337,9 @@ async function nonObserver(browser) {
   });
   await login(page);
   await page.click("[data-view=device]");
+  assert(await page.isHidden("#observer"));
+  assert.doesNotMatch(await page.textContent("#sections"),/Observer/);
+  assert.doesNotMatch(await page.textContent("#jump"),/Observer/);
   await page.fill("#localCommand","get mqtt");
   assert(await page.isHidden("#localSuggestions"));
   assert.doesNotMatch(await page.textContent("#localQuick"),/Broker/);
@@ -375,7 +378,10 @@ async function localConsole(page, shot, viewport) {
   await viewport(1440,900);
   await page.click("[data-view=device]");
   await page.click("#sections button:text-is('Local Console')");
-  assert.deepEqual(await page.evaluate(() => window.localFrames),["get mqtt.packets"]);
+  await page.locator("#observerInfo").waitFor();
+  const initial = await page.evaluate(() => window.localFrames);
+  assert.equal(initial[0],"get mqtt.packets");
+  assert(initial.every(line => line.startsWith("get ")));
   await input.fill("get na");
   await input.press("Tab");
   assert.equal(await input.inputValue(),"get name");
@@ -390,7 +396,7 @@ async function localConsole(page, shot, viewport) {
   await input.fill("get mqtt.st");
   await suggestions.getByText("get mqtt.status",{exact:true}).click();
   await input.press("Enter");
-  await log.getByText("1/1 connected").waitFor();
+  await log.getByText("msgs: on, 1: analyzer-us (ok), 2: custom (disc), 3: meshrank (wait), q:2").waitFor();
   await shot("settings-console");
   await page.click("header .theme");
   await shot("settings-console-light");
@@ -411,6 +417,8 @@ async function localConsole(page, shot, viewport) {
   await page.keyboard.press("Escape");
   await run("set web.password private-example");
   await page.locator("#question").filter({hasText:"disconnect all sessions"}).waitFor();
+  assert.equal(await page.locator("#confirmation").count(),1);
+  assert.match(await page.textContent("#question"),/Change the web password/);
   assert.doesNotMatch(await page.textContent("#question"),/private-example/);
   await page.keyboard.press("Escape");
   await run("web.password reset");
@@ -434,9 +442,97 @@ async function localConsole(page, shot, viewport) {
   await page.click("#approve");
   await log.getByText("OK - crash dump cleared").waitFor();
   assert.deepEqual(await page.evaluate(() => window.localFrames),
-    ["get mqtt.packets","get name","get radio","get mqtt.status","get link.status","get wifi.pwd","set tx invalid","clear crash"]);
+    [...initial,"get name","get radio","get mqtt.status","get link.status","get wifi.pwd","set tx invalid","clear crash"]);
   await viewport(320,700);
   assert(await page.locator("#localConsole .term").evaluate(el => el.scrollWidth === el.clientWidth));
+}
+
+async function observerPanel(page, shot, viewport) {
+  const panel = page.locator("#observer"), editor = page.locator("#observerEditor");
+  const field = name => editor.locator('[name="' + name + '"]');
+  const edit = async label => {
+    await panel.getByRole("button",{name:label,exact:true}).click();
+    await editor.locator("#saveObserver:enabled").waitFor();
+  };
+  const save = async () => {
+    await page.click("#saveObserver");
+    await editor.waitFor({state:"hidden"});
+  };
+  const fits = async locator => assert(await locator.evaluate(el => el.scrollWidth === el.clientWidth));
+  const before = await page.evaluate(() => window.localFrames.length);
+  await viewport(1440,900);
+  await page.click("#sections button:text-is('Observer')");
+  await panel.getByText("analyzer-us",{exact:true}).waitFor();
+  assert.equal(await panel.locator("#brokers button").count(),6);
+  assert.match(await panel.innerText(),/Connected · 412 sent/);
+  assert.match(await panel.innerText(),/Disconnected · 37 sent/);
+  assert.match(await panel.innerText(),/Needs configuration/);
+  assert.match(await panel.innerText(),/ethernet: connected/);
+  assert.match(await page.innerText("#observerStats"),/Queue\s+2\/32/);
+  await shot("observer-desktop");
+  await edit("Edit broker 1");
+  assert.equal(await field("preset").inputValue(),"analyzer-us");
+  // meshsonar is on the second page of the mock's preset list.
+  await field("preset").selectOption("meshsonar");
+  await shot("observer-preset");
+  await save();
+  await panel.getByText("meshsonar").waitFor();
+  await edit("Edit broker 1");
+  await field("preset").selectOption("none");
+  await save();
+  await edit("Enable broker 1");
+  assert.equal(await field("preset").inputValue(),"none");
+  await field("preset").selectOption("analyzer-us");
+  await save();
+
+  await viewport(390,844);
+  await page.selectOption("#jump","observer");
+  await fits(panel);
+  await shot("observer-390");
+  await edit("Edit publishing");
+  assert(await field("packets").isChecked());
+  await field("packets").uncheck();
+  await field("iata").fill("pdx");
+  await shot("observer-publishing-390");
+  await save();
+  await panel.getByText(/PDX · Packets off/).waitFor();
+  await edit("Edit broker 2");
+  await fits(editor);
+  assert.equal(await field("server").inputValue(),"mqtts://broker.example");
+  assert.equal(await field("port").inputValue(),"8883");
+  assert.equal(await field("username").inputValue(),"observer");
+  assert.equal(await field("password").getAttribute("type"),"password");
+  assert.equal(await field("password").inputValue(),"");
+  await shot("observer-custom-390");
+  const transcript = await page.textContent("#localTranscript");
+  await field("password").fill("private-broker-example");
+  await field("topic").fill("test/{iata}/{device}/{type}");
+  await page.click("#saveObserver");
+  await editor.getByText(/Restarting bridge/).waitFor();
+  assert(await page.isDisabled("#saveObserver"));
+  assert.equal(await field("password").inputValue(),"");
+  await shot("observer-saving-390");
+  await editor.waitFor({state:"hidden"});
+  await edit("Edit broker 2");
+  assert.equal(await field("password").inputValue(),"");
+  assert.equal(await field("topic").inputValue(),"test/{iata}/{device}/{type}");
+  await page.click("#saveObserver");
+  await editor.getByText("No changes.").waitFor();
+  await page.click("#cancelObserver");
+  assert.equal(await page.textContent("#localTranscript"),transcript);
+  assert.doesNotMatch(await page.content(),/mock-broker-secret|private-broker-example/);
+  const frames = await page.evaluate(start => window.localFrames.slice(start),before);
+  assert(frames.some(line => /^get mqtt\.presets \d+$/.test(line)));
+  assert(!frames.some(line => /^get mqtt\d\.(password|token)/.test(line)));
+  assert.deepEqual(frames.filter(line => line.startsWith("set ")),[
+    "set mqtt1.preset meshsonar","set mqtt1.preset none","set mqtt1.preset analyzer-us",
+    "set mqtt.iata PDX","set mqtt.packets off","set mqtt2.password [private]","set mqtt2.topic test/{iata}/{device}/{type}"
+  ]);
+  await page.selectOption("#jump","localConsole");
+  await page.click("#localCliCopy");
+  assert.doesNotMatch(await page.evaluate(() => window.copied),/mock-broker-secret|private-broker-example/);
+  await page.press("#localCommand","ArrowUp");
+  assert.equal(await page.inputValue("#localCommand"),"clear crash");
 }
 
 async function passTwo(page) {
@@ -1036,6 +1132,7 @@ async function passTwo(page) {
   await sensor.waitFor({state:"detached"});
   await click("header .theme");
   await localConsole(page, shot, viewport);
+  await observerPanel(page, shot, viewport);
   await click("[data-view=chats]");
   await viewport(390,844);
 }
@@ -1084,7 +1181,12 @@ async function test(browser) {
         });
       }
       send(data) {
-        if (data[0] === 66) window.localFrames.push(new TextDecoder().decode(data.slice(1)));
+        if (data[0] === 66) {
+          const line = new TextDecoder().decode(data.slice(1));
+          window.localFrames.push(line.replace(/^(set mqtt\d+\.(?:password|token) ).*/,"$1[private]"));
+          // Hold a slot write for a typical synchronous bridge restart.
+          if (line.startsWith("set mqtt2.password ")) return setTimeout(() => super.send(data),5200);
+        }
         if (data[0] === 55) window.scans.push([...data]);
         if (data[0] === 57 || data[0] === 50 && data[33] === 7) window.ownerRequests.push([...data]);
         if (data[0] === 9) window.contactWrites.push([...data]);

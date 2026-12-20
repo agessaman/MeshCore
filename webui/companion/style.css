@@ -352,6 +352,19 @@ dialog:not(#pathView) :is(button, select, .check, input:not([type=checkbox])) { 
   margin:-1rem -1rem 0; border-radius:.5rem .5rem 0 0;
 }
 .panel h3:focus { outline-offset:-3px }
+#observerInfo > h4 { margin-top:1rem }
+#brokers .bar { border-bottom:1px solid var(--rule); padding:.375rem 0; font-size:.9375rem }
+#brokers .bar > :first-child { width:1.5rem; color:var(--muted) }
+#brokers .up { color:var(--good) }
+#observer button { min-height:44px }
+#observerEditor { width:min(94%,32rem); max-height:93dvh; padding:1rem }
+#observerForm > * + *, #observerFields > * + * { margin-top:.75rem }
+#observerFields small { margin-top:.25rem; font-weight:400 }
+#observerFields > .check + .check { margin-top:0 }
+#observerForm .actions { justify-content:flex-end }
+#observerForm output { position:sticky; bottom:0; background:var(--card); padding-block:.375rem }
+#observerStats { grid-template-columns:3fr 2fr }
+#brokerDiag:empty { display:none }
 .pair, dl { display:grid; grid-template-columns:1fr 1fr; gap:.75rem }
 dl { gap:0; font-size:.9375rem }
 dt, dd { padding:.375rem 0; border-bottom:1px solid var(--rule) }

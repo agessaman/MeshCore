@@ -259,6 +259,24 @@ try {
         <button class="primary">Save variables</button>
         <output></output>
       </form>
+      <div class="panel" id="observer" hidden>
+        <h3>Observer</h3>
+        <div class="bar">
+          <div class="grow"><h4>Network</h4><small id="observerNetwork"></small></div>
+          <button id="refreshObserver" data-icon="refresh">Refresh</button>
+        </div>
+        <output></output>
+        <div id="observerInfo" hidden>
+          <div class="bar">
+            <div class="grow"><h4>Publishing</h4><small id="observerSummary"></small></div>
+            <button id="editPublishing" aria-label="Edit publishing">Edit</button>
+          </div>
+          <h4>MQTT brokers</h4>
+          <div id="brokers"></div>
+          <h4>MQTT statistics</h4>
+          <dl id="observerStats"></dl>
+        </div>
+      </div>
       <div class="panel" id="statistics">
         <h3>Stats</h3>
         <dl id="stats"></dl>
@@ -318,6 +336,18 @@ try {
 <dialog id="pathView" aria-labelledby="pathTitle">
   <div class="bar"><h2 id="pathTitle" class="grow">Message path</h2><button id="closePath" class="close" autofocus>Close</button></div>
   <div id="pathInfo"></div>
+</dialog>
+<dialog id="observerEditor" aria-labelledby="observerTitle">
+  <form id="observerForm" autocomplete="off">
+    <h2 id="observerTitle"></h2>
+    <small id="brokerDiag"></small>
+    <fieldset id="observerFields"></fieldset>
+    <output tabindex="0"></output>
+    <div class="actions">
+      <button class="primary" id="saveObserver">Save</button>
+      <button type="button" id="cancelObserver" class="close">Cancel</button>
+    </div>
+  </form>
 </dialog>
 <template id="confirmTemplate">
   <dialog id="confirmation" aria-labelledby="question">
