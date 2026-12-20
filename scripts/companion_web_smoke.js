@@ -1194,6 +1194,12 @@ async function test(browser) {
   await button("All chats");
   await click("#threads strong:text-is('Public')");
   await see("On my way");
+  // On a phone, tapping Chats inside a thread returns to the thread list.
+  await click("[data-view=chats]");
+  await page.locator("#chats aside").waitFor({state:"visible"});
+  assert.equal(await page.isVisible("#log"),false);
+  await click("#threads strong:text-is('Public')");
+  await see("On my way");
   await click("[data-view=channels]");
   await click("#archived .summary");
   await see("Clear above the pass.");

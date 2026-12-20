@@ -610,6 +610,9 @@
     button.onclick = () => {
       notice();
       const page = button.dataset.view;
+      // Narrow layouts show one pane, so tapping Chats again leaves the open thread.
+      if (page === "chats" && button.getAttribute("aria-current") === "page" &&
+          matchMedia("(max-width:46rem)").matches) return openChat(undefined);
       if (page === "contacts" || page === "channels") {
         $(page).classList.remove("showing");
         if (page === "contacts") contactOrder = [];
