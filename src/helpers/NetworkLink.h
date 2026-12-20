@@ -32,6 +32,7 @@ class NetworkLink {
   // Configure the DHCP hostname before begin()/bootstrap(). Implementations
   // retain it for any later fallback interface start.
   virtual void setHostname(const char* hostname) = 0;
+  virtual const char* hostname() const { return nullptr; }
   virtual bool begin(const char* wifi_ssid, const char* wifi_password) = 0;
   // Latest stored credentials; the next reconnect attempt uses them without a reboot.
   virtual void updateWifiCredentials(const char* wifi_ssid, const char* wifi_password) {
@@ -84,6 +85,15 @@ class NetworkLink {
   // Live lwIP resolver list, gateway, and the DNS each medium's lease installed.
   virtual void formatDns(char* reply, size_t reply_size) const = 0;
 
+  // Take a coherent snapshot without pinning a route for the lifetime of a
+  // client. In particular the CH390 netif cannot be rebuilt mid-read.
+  NetworkPolicy::Endpoint endpoint() {
+    lockSwitching();
+    const auto result = currentEndpoint();
+    unlockSwitching();
+    return result;
+  }
+
   virtual unsigned long connectedAtMillis() const = 0;
   virtual uint8_t lastDisconnectReason() const = 0;
   virtual unsigned long lastDisconnectTime() const = 0;
@@ -96,6 +106,11 @@ class NetworkLink {
   virtual NetworkMedium alertMedium() const { return medium(); }
   virtual AlertFaultPolicy::OutageSnapshot alertOutageSnapshot() const {
     return outageSnapshot();
+  }
+
+ protected:
+  NetworkPolicy::Endpoint currentEndpoint() const {
+    return {medium(), isConnected() ? (uint32_t)localIP() : 0u, (uint32_t)lastDisconnectTime()};
   }
 };
 

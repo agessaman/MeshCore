@@ -1,8 +1,10 @@
 # Companion web client and WebSocket transport
 
 ESP32 companion builds can serve a browser client from flash and carry the
-companion protocol over a WebSocket. Both are opt-in build features and are
-independent of every other network feature in the firmware.
+companion protocol over a WebSocket. Both features are opt-in. The
+[Waveshare](#waveshare-companion-with-mqtt-observer) and
+[ThinkNode M7](#thinknode-m7-ethernet-companion-with-mqtt-observer)
+observer builds also publish heard packets to MQTT.
 
 ## Build flags
 
@@ -10,7 +12,7 @@ independent of every other network feature in the firmware.
 |---|---|---|
 | `ENABLE_COMPANION_WS` | off | Enable the HTTP server, login and the WebSocket transport. Requires `ENABLE_WIFI_INTERFACE`. |
 | `ENABLE_COMPANION_WEB_UI` | off | Embed and serve the browser client at `/` (gzipped, at most 64 KiB of flash). Requires `ENABLE_COMPANION_WS`. |
-| `COMPANION_HTTP_PORT` | 80 | HTTP listener: UI, login, session API. |
+| `COMPANION_HTTP_PORT` | 80, or 8080 with `WITH_MQTT_BRIDGE` | Serves the UI, login and session API. |
 | `COMPANION_WS_PORT` | 8765 | WebSocket listener for companion frames. Deliberately not the TCP app port (5000). |
 | `COMPANION_WS_ALLOWED_ORIGIN` | unset | Extra allowed `Origin` (exact string). The UI's own origin is always allowed. |
 | `COMPANION_WS_ALLOW_ANY_ORIGIN` | 0 | Skip the Origin check (development only). |
@@ -37,8 +39,11 @@ All JSON responses use `Content-Type: application/json` and `Cache-Control: no-s
 Sessions are kept in RAM (up to 4, 24 h idle expiry refreshed on authenticated
 requests, monotonic `millis()` arithmetic that survives wraparound). Expired
 entries are reclaimed first; a full table returns 429. A reboot logs everyone out.
-Session IDs and tickets are 128-bit values from `esp_random()`. Logout, expiry and
-a password change revoke the session's tickets and close its WebSocket.
+Session IDs and tickets are 128-bit random values. Wi-Fi builds use
+`esp_random()` with the radio on. The Ethernet-first M7 seeds an mbedTLS
+HMAC-DRBG from the hardware RNG with the early-boot entropy source enabled.
+Logout, expiry and a password change revoke the session's tickets and close
+its WebSocket.
 
 Request checks (every route):
 
@@ -81,7 +86,7 @@ Serving the UI over HTTPS is not supported (mixed content).
 - No request or client pointer is kept across callbacks; client operations are
   synchronized with disconnect cleanup. Receive and send queues hold 8 frames
   each; `isWriteBusy()` reports a full send queue.
-- Losing Wi-Fi invalidates the WebSocket peer (new connection generation).
+- Losing the selected network link invalidates the WebSocket peer.
   Listeners are restored on link-up without registering handlers twice.
 - When the exclusive session is held by another transport (USB, BLE, TCP), the
   WebSocket is closed with 4001 as well.
@@ -236,10 +241,11 @@ active PIN until reboot. A session flood scope overrides the default for
 messages only. Adverts use the saved default.
 
 The theme defaults to dark. The light/dark button stores the choice in this
-browser for the current address. Change the web password from the USB console.
+browser for the current address. Change the web password from the USB console
+or **Settings → Local Console**.
 Reboot ends active sessions. Factory reset requires typing `RESET` and
 confirming. It erases the radio’s filesystem, including its identity, contacts,
-Wi-Fi settings and web password. Browser history is separate.
+network settings and web password. Browser history is separate.
 
 ## Web password
 
@@ -269,18 +275,112 @@ On the Waveshare S3 LR1121 web build, connect the Tiny-Adapter to USB and open
 the USB-CDC serial port at 115200 baud. Send `get web.password` followed by
 Enter (CR or LF). This build leaves the binary USB interface disabled, so the
 text console works immediately, even before Wi-Fi is configured. Input is not
-echoed. If you missed the generated password at boot, the command still works.
+echoed. On the Waveshare observer build, automatic generation waits for the
+observer to turn on Wi-Fi. You can set a password over USB before then. The
+M7 can generate and reset its password without Wi-Fi.
 
 ## Security
 
 LAN use only. Traffic is unencrypted HTTP/WS. A logged-in user has full control
-of the companion, including the CLI (which can show the stored Wi-Fi password),
-channel secrets and factory reset. Web environments build without private key
-import/export; the build fails if `ENABLE_COMPANION_WS` is combined with either.
+of the companion, including channel secrets and factory reset. The local CLI
+can reveal stored Wi-Fi credentials and, on observers, broker passwords and
+tokens. Web environments disable private key import and export. The build
+fails if `ENABLE_COMPANION_WS` is combined with either.
 
-## Fork integration
+## Waveshare companion with MQTT observer
 
-Companion observer builds keep MQTT's ownership of Wi-Fi and port 80 (webconfig,
-OTA). They set `COMPANION_HTTP_PORT=8080`, and the companion web server must never
-listen on the observer's setup AP. Listener ports must be distinct; startup checks
-that each listener actually bound.
+Build the experimental Waveshare ESP32-S3-LR1121 image with
+`pio run -e Waveshare_S3_LR1121_companion_observer_web`. Its `_observer_web`
+suffix keeps it out of stable and beta observer releases, which select
+`_observer_mqtt`. These workflows do not publish an OTA manifest for this
+target.
+
+### Connect
+
+1. Connect the Tiny-Adapter and open the USB text console at 115200 baud.
+   Check `get wifi.ssid`. The observer uses its existing `/mqtt.json`. If
+   that file has no SSID, it imports a saved companion SSID and password
+   from `/prefs.json` when they fit. A 32-byte SSID cannot be imported.
+2. To configure or replace the network, run `set wifi.ssid <network>`
+   (up to 31 bytes), then `set wifi.pwd <password>` (up to 63 bytes) and
+   `reboot`. The observer owns the station and reconnects it for both
+   services. It ignores the plain web build's `wifi.enabled` switch and
+   `WIFI_SSID` / `WIFI_PWD` build defaults. No broker is needed to log in.
+3. Once Wi-Fi starts, use `get web.password` over USB. This separate
+   password lives in `/web_auth`. Automatic generation and `web.password reset`
+   need the radio on. With no SSID, configure Wi-Fi first or use
+   `set web.password <password>` over USB.
+4. Run `get wifi.ip` and open `http://<station-ip>:8080/` on a trusted LAN.
+   The companion advertises HTTP on 8080 over mDNS. The browser obtains a
+   single-use ticket for port 8765. Only one WebSocket client can own the
+   companion at a time. TCP 5000 is disabled. Port 80 stays reserved for
+   other observer roles. This companion has no setup AP, webconfig panel
+   or OTA upload page.
+5. In **Settings → Local Console**, try `get mqtt.status` and
+   `get mqtt1.diag`. The browser checks `get mqtt.packets` using companion
+   command 66. Either `> on` or `> off` in reply 29 enables observer commands.
+   See [Companion Observer](../MQTT_IMPLEMENTATION.md#companion-observer)
+   for shared settings and role-switching precautions.
+
+### Resource limits and other boards
+
+The Waveshare keeps `min_spiffs.csv`, with two 1,966,080-byte app slots
+and 128 KiB of SPIFFS. The gzipped UI lives in the app. At 350 contacts,
+`/contacts3` uses 53,200 bytes before filesystem overhead. The advert cache
+keeps at most 20 blobs on this partition. Leave space for channels, identity,
+`/web_auth`, `/mqtt.json` and temporary files during settings updates.
+
+On PSRAM boards the companion constructs the mesh in `setup()` after PSRAM
+initialization. The observer prefers PSRAM for TLS buffers. The Waveshare
+allows five active brokers. Task stacks and Wi-Fi still need internal memory. Start with
+one broker and check `memory` and `get mqtt.stacks` during browser use and
+reconnects before adding more. The combined build limits boards without
+PSRAM to one active broker.
+
+For a local build on Heltec V4, Xiao S3 WIO or Heltec V3, copy the Waveshare
+`_companion_observer_web` section into `platformio.local.ini` and replace
+`Waveshare_S3_LR1121` throughout with `heltec_v4`, `Xiao_S3_WIO` or
+`Heltec_v3`. Each inherits its board's `_companion_observer_mqtt` settings
+and adds the shared `[esp32_observer_web]` flags and scripts. These three
+configurations have only been build-tested.
+
+## ThinkNode M7 Ethernet companion with MQTT observer
+
+Build with `pio run -e ThinkNode_M7_companion_observer_web`. This experimental
+target also stays outside the observer release workflows. It uses the M7's
+ESP32-S3, octal PSRAM and existing 8 MB flash layout (`default_8MB.csv`).
+Each application slot holds 3,342,336 bytes. SPIFFS has 1.5 MiB.
+
+1. Connect Ethernet and power the M7 over PoE. Open its USB serial console
+   at 115200 baud. A new web password prints until the first successful
+   login. Use `get web.password` to read it later. The password, login
+   sessions and tickets work with Wi-Fi off.
+2. Run `get link.status` for the selected interface and address. Open
+   `http://<address>:8080/` on a trusted LAN. The browser uses port 8765
+   for its exclusive WebSocket. Port 5000 and the legacy Ethernet companion
+   transport are disabled. In **Settings → Local Console**, choose
+   **Network status** or run `get link.diag` to inspect fallback selection.
+3. Ethernet needs no Wi-Fi settings. For optional fallback, use
+   `set wifi.ssid <network>`, `set wifi.pwd <password>` and `reboot`.
+   Both network options share the observer's existing configuration and
+   companion credential import rules.
+
+`NetworkLink` controls the CH390 for MQTT and both web listeners. At boot it
+allows up to eight seconds for a lease, or about 750 ms if the PHY reports
+no cable. It keeps checking for a cable even when no SSID is configured.
+After an Ethernet outage it gives the cable three seconds to recover
+before trying configured Wi-Fi. A working Wi-Fi fallback stays selected
+until Ethernet has been ready for ten seconds.
+
+A link loss, address change or switch of interface releases the WebSocket
+owner. The listeners follow the selected address and MQTT reconnects.
+If you opened a numeric IP that changed, use `get link.status` and open the
+new address. Browser history and login cookies are specific to the host.
+The firmware keeps the same web password.
+
+The M7 build caps MQTT at three active brokers to leave internal memory
+for Ethernet, the browser, and Wi-Fi during failover. Verify `memory`,
+`get mqtt.stacks` and `get mqtt.stats` under load. The pinned CH390 driver
+includes the PHY read fix. [Issue #103](https://github.com/agessaman/MeshCore/issues/103)
+reports USB-powered stalls and power-on resets. Test PoE and USB power
+separately and capture the boot log if the serial console stops responding.

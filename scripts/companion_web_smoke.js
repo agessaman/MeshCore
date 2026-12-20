@@ -340,6 +340,7 @@ async function nonObserver(browser) {
   await page.fill("#localCommand","get mqtt");
   assert(await page.isHidden("#localSuggestions"));
   assert.doesNotMatch(await page.textContent("#localQuick"),/Broker/);
+  assert.match(await page.textContent("#localQuick"),/Wi-Fi status/);
   await page.fill("#localCommand","set wifi.c");
   await page.press("#localCommand","Tab");
   assert.equal(await page.inputValue("#localCommand"),"set wifi.clear");
@@ -400,8 +401,10 @@ async function localConsole(page, shot, viewport) {
   await viewport(390,844);
   await page.selectOption("#jump","localConsole");
   await input.press("Escape");
-  await run("get wifi.status");
-  await log.getByText("connected",{exact:true}).waitFor();
+  await page.selectOption("#localQuick",{label:"Network status"});
+  await page.click("#localCliRun");
+  await log.getByText("ethernet: connected, IP: 127.0.0.1",{exact:true}).waitFor();
+  await page.selectOption("#localQuick","0");
   await shot("settings-console-mobile");
   await run("xx|reboot");
   await page.locator("#question").filter({hasText:"Reboot"}).waitFor();
@@ -421,17 +424,17 @@ async function localConsole(page, shot, viewport) {
   await page.waitForFunction(() => !document.querySelector("#privateReply code").textContent);
   await page.click("#localCliCopy");
   const copy = await page.evaluate(() => window.copied);
-  assert.match(copy,/> get wifi.status\nconnected/);
+  assert.match(copy,/> get link.status\nethernet: connected/);
   assert.doesNotMatch(copy,/mock-wifi-secret|private-example/);
   await input.press("ArrowUp");
-  assert.equal(await input.inputValue(),"get wifi.status");
+  assert.equal(await input.inputValue(),"get link.status");
   await run("set tx invalid");
   await log.locator(".error").filter({hasText:"Invalid setting"}).waitFor();
   await run("clear crash");
   await page.click("#approve");
   await log.getByText("OK - crash dump cleared").waitFor();
   assert.deepEqual(await page.evaluate(() => window.localFrames),
-    ["get mqtt.packets","get name","get radio","get mqtt.status","get wifi.status","get wifi.pwd","set tx invalid","clear crash"]);
+    ["get mqtt.packets","get name","get radio","get mqtt.status","get link.status","get wifi.pwd","set tx invalid","clear crash"]);
   await viewport(320,700);
   assert(await page.locator("#localConsole .term").evaluate(el => el.scrollWidth === el.clientWidth));
 }

@@ -2,6 +2,27 @@
 
 #include "helpers/NetworkPolicy.h"
 
+TEST(NetworkPolicy, MqttReconnectsOnDhcpReplacementOrMissedFlap) {
+  using NetworkPolicy::Endpoint;
+  const Endpoint wired{NetworkMedium::Ethernet, 123, 0};
+  const Endpoint newLease{NetworkMedium::Ethernet, 124, 0};
+  const Endpoint reconnected{NetworkMedium::Ethernet, 123, 42};
+  const Endpoint fallback{NetworkMedium::WiFi, 123, 0};
+  const Endpoint down{NetworkMedium::Ethernet, 0, 42};
+  EXPECT_EQ(NetworkTransition::None, wired.transitionFrom(wired, NetworkTransition::None));
+  for (auto next : {newLease, reconnected}) {
+    const auto transition = next.transitionFrom(wired, NetworkTransition::None);
+    EXPECT_EQ(NetworkTransition::Reconnected, transition);
+    const auto actions = NetworkPolicy::mqttActions(transition);
+    EXPECT_TRUE(actions.disconnect_started_slots);
+    EXPECT_TRUE(actions.retry_disconnected_slots_now);
+    EXPECT_FALSE(actions.reset_reconnect_backoff);
+  }
+  EXPECT_EQ(NetworkTransition::Switched, fallback.transitionFrom(wired, NetworkTransition::None));
+  EXPECT_EQ(NetworkTransition::Down, down.transitionFrom(wired, NetworkTransition::Down));
+  EXPECT_EQ(NetworkTransition::Up, reconnected.transitionFrom(down, NetworkTransition::Up));
+}
+
 TEST(NetworkPolicy, MqttDownDisconnectsSlotsWithoutRequestingImmediateRetry) {
   const auto actions = NetworkPolicy::mqttActions(NetworkTransition::Down);
   EXPECT_TRUE(actions.disconnect_started_slots);

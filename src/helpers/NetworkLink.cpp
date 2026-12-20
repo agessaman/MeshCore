@@ -402,6 +402,8 @@ class WiFiNetworkLink final : public NetworkLinkBase {
     return wifi_ssid && wifi_ssid[0] != '\0';
   }
 
+  const char* hostname() const override { return _hostname; }
+
   void setHostname(const char* hostname) override {
     strncpy(_hostname, hostname ? hostname : "", sizeof(_hostname) - 1);
     _hostname[sizeof(_hostname) - 1] = '\0';
@@ -639,6 +641,8 @@ class EthernetNetworkLink final : public NetworkLinkBase {
   int statusCode() const override { return isConnected() ? 1 : 0; }
   bool configValid(const char*) const override { return true; }
 
+  const char* hostname() const override { return _hostname; }
+
   void setHostname(const char* hostname) override {
     strncpy(_hostname, hostname ? hostname : "", sizeof(_hostname) - 1);
     _hostname[sizeof(_hostname) - 1] = '\0';
@@ -774,7 +778,11 @@ class EthernetNetworkLink final : public NetworkLinkBase {
   }
 #else
   bool isConnected() const override {
-    return _started.load(std::memory_order_acquire) && CH390.isConnected();
+    // The driver checks for a cached IP only. A disconnect can precede
+    // expiry of that lease, so honor the physical down event immediately.
+    const EventState state = eventState();
+    return _started.load(std::memory_order_acquire) &&
+           state != EventState::LinkDown && state != EventState::Stopped && CH390.isConnected();
   }
   IPAddress localIP() const override { return CH390.localIP(); }
   IPAddress gatewayIP() const override { return CH390.gatewayIP(); }
@@ -839,6 +847,7 @@ class EthernetNetworkLink final : public NetworkLinkBase {
 
 #if defined(NETWORK_PREFER_ETHERNET)
 class AutomaticNetworkLink final : public NetworkLink {
+  NetworkPolicy::Endpoint _previous_endpoint{};  // MQTT task only
   EthernetNetworkLink _ethernet;
   WiFiNetworkLink _wifi;
   std::atomic<NetworkMedium> _selected{NetworkMedium::None};
@@ -987,6 +996,8 @@ class AutomaticNetworkLink final : public NetworkLink {
     _wifi.updateWifiCredentials(_wifi_ssid, _wifi_password);
   }
 
+  const char* hostname() const override { return _ethernet.hostname(); }
+
   void setHostname(const char* hostname) override {
     // Whichever medium wins now or during a later failover presents the same
     // stable DHCP identity to the LAN.
@@ -1066,6 +1077,15 @@ class AutomaticNetworkLink final : public NetworkLink {
   }
 
   NetworkTransition maintain(uint32_t now_ms, uint8_t wifi_power_save) override {
+    const NetworkTransition reported = maintainLinks(now_ms, wifi_power_save);
+    const auto next = currentEndpoint();
+    const auto transition = next.transitionFrom(_previous_endpoint, reported);
+    _previous_endpoint = next;
+    return transition;
+  }
+
+ private:
+  NetworkTransition maintainLinks(uint32_t now_ms, uint8_t wifi_power_save) {
     bool ethernet_started = _ethernet_started.load(std::memory_order_acquire);
     const bool switching_locked =
         _switch_locks.load(std::memory_order_acquire) != 0;
@@ -1190,6 +1210,7 @@ class AutomaticNetworkLink final : public NetworkLink {
     return NetworkTransition::None;
   }
 
+ public:
   void lockSwitching() override {
     uint8_t value = _switch_locks.load(std::memory_order_relaxed);
     while (value != UINT8_MAX && !_switch_locks.compare_exchange_weak(

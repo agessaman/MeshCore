@@ -7,6 +7,7 @@ enum class NetworkTransition : uint8_t {
   Up,
   Down,
   Switched,
+  Reconnected,  // same medium, but sockets need a fresh local binding
 };
 
 enum class NetworkMedium : uint8_t {
@@ -28,6 +29,26 @@ enum class NetworkDiagnosticReason : uint8_t {
 
 namespace NetworkPolicy {
 
+// An address can change without carrier loss, and a brief flap can end
+// before the next poll with the same address. Either invalidates old sockets.
+struct Endpoint {
+  NetworkMedium medium;
+  uint32_t address;
+  uint32_t lastDisconnect;
+
+  bool operator!=(const Endpoint& other) const {
+    return medium != other.medium || address != other.address ||
+           lastDisconnect != other.lastDisconnect;
+  }
+
+  NetworkTransition transitionFrom(const Endpoint& previous, NetworkTransition reported) const {
+    if (reported == NetworkTransition::None && previous.address && address && *this != previous) {
+      return medium == previous.medium ? NetworkTransition::Reconnected : NetworkTransition::Switched;
+    }
+    return reported;
+  }
+};
+
 struct MQTTTransitionActions {
   bool disconnect_started_slots;
   bool retry_disconnected_slots_now;
@@ -36,8 +57,10 @@ struct MQTTTransitionActions {
 
 static constexpr MQTTTransitionActions mqttActions(NetworkTransition transition) {
   return {
-      transition == NetworkTransition::Down || transition == NetworkTransition::Switched,
-      transition == NetworkTransition::Up || transition == NetworkTransition::Switched,
+      transition == NetworkTransition::Down || transition == NetworkTransition::Switched ||
+          transition == NetworkTransition::Reconnected,
+      transition == NetworkTransition::Up || transition == NetworkTransition::Switched ||
+          transition == NetworkTransition::Reconnected,
       transition == NetworkTransition::Switched,
   };
 }

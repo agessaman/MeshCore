@@ -27,6 +27,9 @@ public:
   // The caller owns the server and starts the listener.
   void begin(AsyncWebServer& server, const char* path, Authorizer authorize, void* ctx);
 
+  // Discard peer and pending upgrades when the selected medium or its address changes.
+  void invalidateLink();
+
   // BaseSerialInterface
   void enable() override;
   void disable() override;
@@ -52,7 +55,6 @@ private:
   bool _assembling = false;
 
   void detach(uint16_t code = 0);
-  void invalidateLink();
   uint16_t receive(const void* arg, const uint8_t* data, size_t len);
 };
 

@@ -6,6 +6,14 @@
 #include <memory>
 #include <WiFi.h>
 #include <esp_random.h>
+#ifdef WITH_MQTT_BRIDGE
+#include <helpers/NetworkLink.h>
+#endif
+#ifdef NETWORK_PREFER_ETHERNET
+#include <bootloader_random.h>
+#include <mbedtls/hmac_drbg.h>
+#include <mbedtls/platform_util.h>
+#endif
 
 #if defined(ENABLE_COMPANION_WEB_UI) && __has_include("CompanionWebUiAsset.h")
 #include "CompanionWebUiAsset.h"
@@ -40,25 +48,54 @@ CompanionWebListener::CompanionWebListener(uint16_t port) : AsyncServer(port), r
   }, &routes);
 }
 
-void CompanionWebListener::listen(uint32_t station) {
-  if (_station != station) {
+void CompanionWebListener::listen(uint32_t address) {
+  if (_address != address) {
     _running = false;
     end();
-    _station = station;
+    _address = address;
     _reported = false;
   }
-  if (!station || status() == LISTEN) return;
-  ip_addr_set_ip4_u32_val(_addr, station);
+  if (!address || status() == LISTEN) return;
+  ip_addr_set_ip4_u32_val(_addr, address);
   begin();
   _running = status() == LISTEN;
   if (!_running && !_reported) Serial.printf("Companion listen failed on port %u\n", _port);
   _reported = !_running;
 }
 
+#ifdef NETWORK_PREFER_ETHERNET
+// Ethernet-only boots have no continuous RF entropy. Seed once before the
+// board initializes ADC or RF, then use the same DRBG for passwords, cookies
+// and tickets. No radio mode changes or network credentials are needed.
+static mbedtls_hmac_drbg_context webDrbg;
+
+void CompanionWebServer::seedRandom() {
+  uint8_t seed[48];
+  bootloader_random_enable();
+  esp_fill_random(seed, sizeof(seed));
+  bootloader_random_disable();
+  mbedtls_hmac_drbg_init(&webDrbg);
+  const int err = mbedtls_hmac_drbg_seed_buf(&webDrbg,
+      mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), seed, sizeof(seed));
+  mbedtls_platform_zeroize(seed, sizeof(seed));
+  if (err) abort();  // never issue a credential from an unseeded generator
+}
+
+// All calls after begin() are serialized by the web server mutex.
+static uint32_t webRandom() {
+  uint32_t value;
+  if (mbedtls_hmac_drbg_random(&webDrbg, (uint8_t*)&value, sizeof(value))) abort();
+  return value;
+}
+#else
+static constexpr auto webRandom = esp_random;
+#endif
+
 CompanionWebServer::CompanionWebServer()
-    : _http(COMPANION_HTTP_PORT), _wsServer(COMPANION_WS_PORT), _auth(esp_random) {}
+    : _http(COMPANION_HTTP_PORT), _wsServer(COMPANION_WS_PORT), _auth(webRandom) {}
 
 static bool generatePassword(char (&password)[13]) {
+#ifndef NETWORK_PREFER_ETHERNET
   // Enable RF entropy even when the station has no configured SSID.
   bool startRadio = WiFi.getMode() == WIFI_MODE_NULL;
 #ifdef WITH_MQTT_BRIDGE
@@ -66,17 +103,18 @@ static bool generatePassword(char (&password)[13]) {
 #else
   if (startRadio && !WiFi.mode(WIFI_MODE_STA)) return false;
 #endif
+#endif
   static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  for (size_t i = 0; i < 12; ++i) password[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
+  for (size_t i = 0; i < 12; ++i) password[i] = alphabet[webRandom() % (sizeof(alphabet) - 1)];
   password[12] = 0;
-#ifndef WITH_MQTT_BRIDGE
+#if !defined(WITH_MQTT_BRIDGE) && !defined(NETWORK_PREFER_ETHERNET)
   if (startRadio) WiFi.mode(WIFI_MODE_NULL);
 #endif
   return true;
 }
 
 void CompanionWebServer::provision() {
-#ifdef WITH_MQTT_BRIDGE
+#if defined(WITH_MQTT_BRIDGE) && !defined(NETWORK_PREFER_ETHERNET)
   if (WiFi.getMode() == WIFI_MODE_NULL) return;
 #endif
   _provision = false;
@@ -104,6 +142,7 @@ bool CompanionWebServer::handleCommand(const char* command, char* reply) {
   const char* password;
   bool reset = strcmp(command, "web.password reset") == 0;
   if (reset) {
+    Lock lock(_mutex);
     if (!generatePassword(generated)) {
       strcpy(reply, "Error: password generation failed");
       return true;
@@ -141,14 +180,26 @@ static void sendJson(AsyncWebServerRequest* request, int status, const String& j
   request->send(response);
 }
 
-static uint32_t stationAddress() {
-  return CompanionWebRequest::stationAddress(WiFi.getMode() == WIFI_MODE_STA, WiFi.status() == WL_CONNECTED,
-                                              (uint32_t)WiFi.localIP());
+static NetworkPolicy::Endpoint webEndpoint() {
+#ifdef WITH_MQTT_BRIDGE
+  auto link = activeNetworkLink().endpoint();
+#else
+  NetworkPolicy::Endpoint link{NetworkMedium::WiFi, (uint32_t)WiFi.localIP(), 0};
+  if (WiFi.status() != WL_CONNECTED) link.address = 0;
+#endif
+  const bool stationOnly = link.medium == NetworkMedium::WiFi && WiFi.getMode() == WIFI_MODE_STA;
+  link.address = CompanionWebRequest::listenerAddress(link, stationOnly);
+  return link;
 }
 
 void CompanionWebServer::checkRequest(AsyncWebServerRequest* request, ArMiddlewareNext next, bool ws) {
-  uint32_t station = stationAddress();
-  if (!station || (uint32_t)request->client()->localIP() != station) return request->send(421);
+  const uint32_t address = webEndpoint().address;
+  if (!address || (uint32_t)request->client()->localIP() != address) return request->send(421);
+#ifdef WITH_MQTT_BRIDGE
+  const char* hostname = activeNetworkLink().hostname();
+#else
+  const char* hostname = WiFi.getHostname();
+#endif
   const auto& headers = request->getHeaders();
   char mdns[70] = {};
 #ifdef ENABLE_ESP_MDNS
@@ -159,8 +210,8 @@ void CompanionWebServer::checkRequest(AsyncWebServerRequest* request, ArMiddlewa
   strcat(mdns, ".local");
 #endif
   bool upgrade = ws && request->isWebSocketUpgrade();
-  int status = CompanionWebRequest::check(uniqueHeader(headers, "Host"), IPAddress(station).toString().c_str(), mdns,
-      WiFi.getHostname(), ws ? COMPANION_WS_PORT : COMPANION_HTTP_PORT, COMPANION_HTTP_PORT,
+  int status = CompanionWebRequest::check(uniqueHeader(headers, "Host"), IPAddress(address).toString().c_str(), mdns,
+      hostname, ws ? COMPANION_WS_PORT : COMPANION_HTTP_PORT, COMPANION_HTTP_PORT,
       request->method() == HTTP_POST, upgrade, uniqueHeader(headers, "Origin"),
       uniqueHeader(headers, "Sec-WebSocket-Protocol"), COMPANION_WS_ALLOWED_ORIGIN, COMPANION_WS_ALLOW_ANY_ORIGIN);
   if (status) {
@@ -338,9 +389,11 @@ void CompanionWebServer::loop(const char* nodeName) {
     closeRevokedSocket();
     strlcpy(_node, nodeName, sizeof(_node));
   }
-  uint32_t station = stationAddress();
-  _wsServer.listen(station);
-  _http.listen(station);
+  const auto next = webEndpoint();
+  if (_endpoint.address && next != _endpoint) _ws.invalidateLink();
+  _endpoint = next;
+  _wsServer.listen(next.address);
+  _http.listen(next.address);
 }
 
 #endif

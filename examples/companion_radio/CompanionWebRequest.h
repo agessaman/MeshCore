@@ -1,5 +1,6 @@
 #pragma once
 
+#include <helpers/NetworkPolicy.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,8 +17,9 @@ inline void buildMdnsName(const char* nodeName, char mdnsName[64]) {
   mdnsName[pos] = 0;
 }
 
-inline uint32_t stationAddress(bool stationOnly, bool connected, uint32_t address) {
-  return stationOnly && connected ? address : 0;
+inline uint32_t listenerAddress(const NetworkPolicy::Endpoint& link, bool stationOnly) {
+  if (link.medium == NetworkMedium::Ethernet) return link.address;
+  return link.medium == NetworkMedium::WiFi && stationOnly ? link.address : 0;
 }
 
 constexpr char SessionPath[] = "/api/session";

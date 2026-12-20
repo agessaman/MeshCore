@@ -1,7 +1,8 @@
-// Lets a new port-80 listener bind while an old HTTP connection is still in TIME_WAIT.
+// Allow HTTP and observer web listeners to restart during TIME_WAIT.
 
 #ifdef ESP_PLATFORM
 
+#include "esp32/TcpListenerPorts.h"
 #include <lwip/opt.h>
 #include <lwip/ip.h>
 #include <lwip/tcp.h>
@@ -19,7 +20,7 @@ extern "C" err_t __real_tcp_bind(struct tcp_pcb* pcb, const ip_addr_t* ipaddr, u
 
 extern "C" err_t __wrap_tcp_bind(struct tcp_pcb* pcb, const ip_addr_t* ipaddr, u16_t port) {
 #if LWIP_SO_REUSE
-  if (pcb != NULL && port == 80) {
+  if (pcb != NULL && TcpListenerPorts::reuseAddress(port)) {
     ip_set_option(pcb, SOF_REUSEADDR);
   }
 #endif

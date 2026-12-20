@@ -484,7 +484,8 @@ function localCommand(line) {
 function setupLocalConsole({link, $, element, confirmAction, isCurrent, observer}) {
   const session = {lines:[], history:[]};
   const actions = [
-    ["Read name","get name"], ["Read radio","get radio"], ["Wi-Fi status","get wifi.status"],
+    ["Read name","get name"], ["Read radio","get radio"],
+    observer ? ["Network status","get link.status"] : ["Wi-Fi status","get wifi.status"],
     ["Set TX power","set tx ","Power (dBm)","Use a value supported by this radio."],
     ["Change web password","set web.password ","New password","8–64 UTF-8 bytes. Changing the password logs you out."],
     ["Reboot","reboot"]
@@ -545,7 +546,8 @@ function setupLocalConsole({link, $, element, confirmAction, isCurrent, observer
   cli.select(session,{
     title:() => "Local radio · " + $("node").textContent, table:localCommands(observer), firmware:"board and firmware",
     about:"ver / board            Firmware and hardware",
-    examples:["gps                    GPS status","get wifi.status        Wi-Fi connection"]
+    examples:["gps                    GPS status",
+      observer ? "get link.status        Active network and IP" : "get wifi.status        Wi-Fi connection"]
   });
   cli.show();
 }

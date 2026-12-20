@@ -2253,6 +2253,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
+#ifndef WITH_MQTT_BRIDGE   // ObserverCLI owns credentials in /mqtt.json, including reads.
   if (memcmp(command, "set wifi.ssid ", 14) == 0) {
     StrHelper::strncpy(_prefs.wifi_ssid, &command[14], sizeof(_prefs.wifi_ssid));
     savePrefs();
@@ -2269,7 +2270,6 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     sprintf(reply, "> %s", _prefs.wifi_pwd);
     return true;
   }
-#ifndef WITH_MQTT_BRIDGE   // observer builds keep WiFi in /mqtt.json; these edit unused prefs
   if (strcmp(command, "set wifi.clear") == 0) {
     _prefs.wifi_ssid[0] = 0;
     _prefs.wifi_pwd[0] = 0;

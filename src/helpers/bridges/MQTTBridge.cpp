@@ -4032,6 +4032,9 @@ bool MQTTBridge::handleNetworkConnection(unsigned long now) {
     MQTT_DEBUG_PRINTLN("Network: %s link up (%s, IP %s)",
                        NetworkPolicy::mediumName(selected_medium),
                        _network->statusName(), _network->localIP().toString().c_str());
+  } else if (transition == NetworkTransition::Reconnected) {
+    MQTT_DEBUG_PRINTLN("Network: %s reconnected (IP %s), reopening broker sessions",
+                       NetworkPolicy::mediumName(selected_medium), _network->localIP().toString().c_str());
   } else if (transition == NetworkTransition::Switched) {
     MQTT_DEBUG_PRINTLN("Network: switched %s -> %s (%s, IP %s)",
                        NetworkPolicy::mediumName(previous_medium),

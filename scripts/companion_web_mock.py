@@ -208,6 +208,7 @@ class Radio:
             "ver": "1.0 mock (Build: 3 Dec 2026)", "board": "ESP32 Mock",
             "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
             "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
+            "get link.status": "> ethernet: connected, IP: 127.0.0.1",
             "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1",
             "get wifi.pwd": "> mock-wifi-secret", "get web.password": "> " + self.password,
             "get mqtt.packets": "> on", "get mqtt.status": "> 1/1 connected",

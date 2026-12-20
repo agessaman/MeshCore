@@ -8,23 +8,9 @@
 #ifndef ENABLE_WIFI_INTERFACE
 #error "ENABLE_COMPANION_WS requires ENABLE_WIFI_INTERFACE"
 #endif
-#ifndef COMPANION_HTTP_PORT
-#ifdef WITH_MQTT_BRIDGE
-#define COMPANION_HTTP_PORT 8080
-#else
-#define COMPANION_HTTP_PORT 80
-#endif
-#endif
-#ifndef COMPANION_WS_PORT
-#define COMPANION_WS_PORT 8765
-#endif
-#if defined(WITH_MQTT_BRIDGE) && (COMPANION_HTTP_PORT == 80 || COMPANION_WS_PORT == 80)
-#error "Port 80 is reserved for observer configuration and OTA"
-#endif
-static_assert(COMPANION_HTTP_PORT > 0 && COMPANION_HTTP_PORT <= 65535 &&
-              COMPANION_WS_PORT > 0 && COMPANION_WS_PORT <= 65535 &&
-              COMPANION_HTTP_PORT != COMPANION_WS_PORT, "Invalid companion listener ports");
 
+#include <helpers/NetworkPolicy.h>
+#include <helpers/esp32/TcpListenerPorts.h>
 #include <ESPAsyncWebServer.h>
 #include <helpers/esp32/SerialWebSocketInterface.h>
 #include <atomic>
@@ -35,20 +21,24 @@ static_assert(COMPANION_HTTP_PORT > 0 && COMPANION_HTTP_PORT <= 65535 &&
 class CompanionWebListener : private AsyncServer {
 public:
   explicit CompanionWebListener(uint16_t port);
-  void listen(uint32_t station);
+  void listen(uint32_t address);
   bool running() const { return _running; }
   AsyncWebServer routes;
 
 private:
   std::atomic<bool> _running{false};
-  uint32_t _station = 0;
+  uint32_t _address = 0;
   bool _reported = false;
 };
 
 class CompanionWebServer {
 public:
   CompanionWebServer();
+#ifdef NETWORK_PREFER_ETHERNET
+  static void seedRandom();
+#endif
   void begin(const char* version);
+  bool linkUp() const { return _endpoint.address != 0; }
   void loop(const char* nodeName);
   bool handleCommand(const char* command, char* reply);
   SerialWebSocketInterface& interface() { return _ws; }
@@ -61,6 +51,7 @@ private:
   CompanionWebPassword _password{"/spiffs/web_auth", "/spiffs/web_auth.tmp", "/spiffs/web_auth.bak"};
   char _node[32] = {};
   const char* _version = nullptr;
+  NetworkPolicy::Endpoint _endpoint{};
   uint32_t _lastCheck = 0;
   bool _provision = false;
 

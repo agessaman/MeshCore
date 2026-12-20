@@ -149,12 +149,14 @@ void halt() {
 
 /* WIFI RECONNECT TRACKERS */
 #ifdef ENABLE_WIFI_INTERFACE
+  bool link_was_connected = false;
+#ifndef WITH_MQTT_BRIDGE
   bool wifi_needs_reconnect = false;
   unsigned long last_wifi_reconnect_attempt = 0;
   char wifi_ssid[33] = WIFI_SSID;   // replaced by stored prefs at boot, if set
   char wifi_pwd[64] = WIFI_PWD;
-  bool wifi_was_connected = false;
   bool wifi_enabled = false;   // set at boot from prefs; false also when the effective SSID is blank
+#endif
 #endif
 
 #if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
@@ -213,6 +215,9 @@ static void refreshMdnsName() {
 #endif
 
 void setup() {
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS) && defined(NETWORK_PREFER_ETHERNET)
+  CompanionWebServer::seedRandom();
+#endif
 #ifdef COMPANION_MESH_IN_PSRAM
   allocMesh();   // before anything touches the_mesh
 #endif
@@ -304,9 +309,8 @@ void setup() {
 
 // add wifi interface
 #if defined(ENABLE_WIFI_INTERFACE) && defined(WITH_MQTT_BRIDGE)
-  // The observer's network link owns WiFi (credentials in /mqtt.json, joined by
-  // the MQTT task). The app's TCP server is started from loop() once the link
-  // has an address, since sockets cannot be opened before the stack is up.
+  // NetworkLink owns the observer uplink, including optional Wi-Fi credentials
+  // from /mqtt.json. TCP or web listeners wait for an address in loop().
   board.setInhibitSleep(true);
 #ifndef COMPANION_DISABLE_TCP
   interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
@@ -449,9 +453,8 @@ void loop() {
 #if defined(ESP32) && defined(ENABLE_COMPANION_WS)
   companion_web.loop(the_mesh.getNodeName());
 #if defined(HAS_ESP_MDNS) && !defined(WITH_MQTT_BRIDGE)
-  bool wifi_up = WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP();
-  if (wifi_up && !wifi_was_connected && !mdns_started) startMdns();
-  wifi_was_connected = wifi_up;
+  if (companion_web.linkUp() && !link_was_connected && !mdns_started) startMdns();
+  link_was_connected = companion_web.linkUp();
 #endif
 #endif
 
@@ -462,28 +465,31 @@ void loop() {
 #if defined(ENABLE_WIFI_INTERFACE) && defined(WITH_MQTT_BRIDGE)
   {
     // (Re)open the listener whenever the link comes up; begin() is a no-op once listening.
-    bool wifi_up = WiFi.status() == WL_CONNECTED;
-    if (wifi_up && !wifi_was_connected) {
+#ifdef ENABLE_COMPANION_WS
+    const bool link_up = companion_web.linkUp();
+#else
+    const bool link_up = WiFi.status() == WL_CONNECTED;
+#endif
+    if (link_up && !link_was_connected) {
 #ifndef COMPANION_DISABLE_TCP
       wifi_interface.begin(TCP_PORT);
       WIFI_DEBUG_PRINTLN("connected, listening on %s:%d", WiFi.localIP().toString().c_str(), TCP_PORT);
 #endif
 #ifdef HAS_ESP_MDNS
-      // The network link brings WiFi up after setup(), so the responder starts on a link-up;
-      // a failed start is retried on the next one.
+      // Start on the selected link and retry a failed start on the next link-up.
       if (!mdns_started) startMdns();
 #endif
     }
-    wifi_was_connected = wifi_up;
+    link_was_connected = link_up;
   }
 #elif defined(ENABLE_WIFI_INTERFACE)
   if (wifi_enabled) {
     // RP2040 has no WiFi event callbacks, so poll the link state instead
   #if defined(RP2040_PLATFORM)
       wifi_needs_reconnect = (WiFi.status() != WL_CONNECTED);
-      if (wifi_was_connected == wifi_needs_reconnect) {   // link state changed
-        wifi_was_connected = !wifi_needs_reconnect;
-        if (wifi_was_connected) {
+      if (link_was_connected == wifi_needs_reconnect) {   // link state changed
+        link_was_connected = !wifi_needs_reconnect;
+        if (link_was_connected) {
           WIFI_DEBUG_PRINTLN("connected, listening on %s:%d", WiFi.localIP().toString().c_str(), TCP_PORT);
         } else {
           WIFI_DEBUG_PRINTLN("link lost");

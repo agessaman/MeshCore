@@ -40,8 +40,13 @@ struct WiFiServer {
   }
 };
 
-enum WiFiEvent_t { ARDUINO_EVENT_WIFI_STA_DISCONNECTED, ARDUINO_EVENT_WIFI_STA_LOST_IP, ARDUINO_EVENT_WIFI_STA_STOP };
-struct WiFiEventInfo_t {};
+enum WiFiEvent_t {
+  ARDUINO_EVENT_WIFI_STA_DISCONNECTED, ARDUINO_EVENT_WIFI_STA_LOST_IP, ARDUINO_EVENT_WIFI_STA_STOP,
+  ARDUINO_EVENT_WIFI_STA_GOT_IP, ARDUINO_EVENT_ETH_DISCONNECTED, ARDUINO_EVENT_ETH_STOP, ARDUINO_EVENT_ETH_GOT_IP
+};
+struct WiFiEventInfo_t {
+  struct { bool ip_changed; } got_ip;
+};
 struct MockWiFi {
   using Callback = std::function<void(WiFiEvent_t, WiFiEventInfo_t)>;
   Callback notify;

@@ -1,4 +1,7 @@
 #include <gtest/gtest.h>
+#define ENABLE_COMPANION_WS
+#define WITH_MQTT_BRIDGE
+#include <helpers/esp32/TcpListenerPorts.h>
 #include "../../examples/companion_radio/CompanionWebAuth.h"
 #include "../../examples/companion_radio/CompanionWebRequest.h"
 
@@ -179,7 +182,18 @@ TEST_F(WebAuth, ParsesOnlyWholeSessionCookies) {
 static int check(const char* host, const char* origin, unsigned port = 80, bool post = true,
                  const char* protocol = nullptr, bool any = false) {
   return CompanionWebRequest::check(host, "192.0.2.10", "meshcore_unit.local", "radio",
-      port, port == 8765 ? 8080 : port, post, port == 8765, origin, protocol, "http://extra", any);
+      port, port == COMPANION_WS_PORT ? COMPANION_HTTP_PORT : port, post,
+      port == COMPANION_WS_PORT, origin, protocol, "http://extra", any);
+}
+
+TEST(WebRequest, ObserverAllowsAddressReuseForBothListeners) {
+  EXPECT_EQ(8080, COMPANION_HTTP_PORT);
+  EXPECT_EQ(8765, COMPANION_WS_PORT);
+  EXPECT_TRUE(TcpListenerPorts::reuseAddress(COMPANION_HTTP_PORT));
+  EXPECT_TRUE(TcpListenerPorts::reuseAddress(COMPANION_WS_PORT));
+  EXPECT_TRUE(TcpListenerPorts::reuseAddress(80));
+  EXPECT_FALSE(TcpListenerPorts::reuseAddress(5000));
+  EXPECT_FALSE(TcpListenerPorts::reuseAddress(0));
 }
 
 TEST(WebRequest, RejectsDuplicateOrTruncatedHeaders) {
@@ -202,12 +216,15 @@ TEST(WebRequest, RejectsDuplicateOrTruncatedHeaders) {
   EXPECT_EQ(nullptr, uniqueHeader(headers, "Sec-WebSocket-Protocol"));
 }
 
-TEST(WebRequest, ListenerRequiresStationOnlyAndConnected) {
-  using CompanionWebRequest::stationAddress;
-  EXPECT_EQ(0u, stationAddress(false, true, 123));
-  EXPECT_EQ(0u, stationAddress(true, false, 123));
-  EXPECT_EQ(0u, stationAddress(true, true, 0));
-  EXPECT_EQ(123u, stationAddress(true, true, 123));
+TEST(WebRequest, UsesSelectedEthernetWithoutWifiAndRejectsSetupAp) {
+  using CompanionWebRequest::listenerAddress;
+  EXPECT_EQ(0u, listenerAddress({NetworkMedium::None, 123, 0}, true));
+  EXPECT_EQ(0u, listenerAddress({NetworkMedium::WiFi, 123, 0}, false));
+  EXPECT_EQ(0u, listenerAddress({NetworkMedium::WiFi, 0, 0}, true));
+  EXPECT_EQ(123u, listenerAddress({NetworkMedium::WiFi, 123, 0}, true));
+  EXPECT_EQ(0u, listenerAddress({NetworkMedium::Ethernet, 0, 0}, false));
+  EXPECT_EQ(123u, listenerAddress({NetworkMedium::Ethernet, 123, 0}, false));
+  EXPECT_EQ(123u, listenerAddress({NetworkMedium::Ethernet, 123, 0}, true));
 }
 
 TEST(WebRequest, MissingListenerAndUiHaveIndependentResponses) {

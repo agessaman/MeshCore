@@ -2,6 +2,17 @@
 #define ESP32
 #define ENABLE_COMPANION_WS
 #define COMPANION_EXCLUSIVE_SESSION
+#define NETWORK_PREFER_ETHERNET
+#include "helpers/NetworkPolicy.h"
+
+struct MockUplink {
+  NetworkMedium selected = NetworkMedium::WiFi;
+  NetworkMedium medium() const { return selected; }
+};
+static MockUplink& activeNetworkLink() {
+  static MockUplink uplink;
+  return uplink;
+}
 #include "helpers/esp32/SerialWebSocketInterface.cpp"
 #include "helpers/MultiSerialInterface.h"
 #include "FakeCompanionInterface.h"
@@ -17,6 +28,7 @@ protected:
   uint8_t buf[MAX_FRAME_SIZE] = {};
 
   void SetUp() override {
+    activeNetworkLink().selected = NetworkMedium::WiFi;
     ws.begin(server, "/companion", [](void* ctx, AsyncWebServerRequest*) {
       ++static_cast<CompanionSocket*>(ctx)->authorized;
       return true;
@@ -151,6 +163,32 @@ TEST_F(CompanionSocket, LinkLossReleasesOwnerAndInvalidatesInFlightHandshakes) {
   ASSERT_EQ(manager.checkRecvFrame(buf), 1u);
   manager.loop();
   EXPECT_TRUE(next.sent.empty());
+}
+
+TEST_F(CompanionSocket, EthernetIgnoresIdleWifiAndDropsPeersOnLeaseChangeOrCableLoss) {
+  activeNetworkLink().selected = NetworkMedium::Ethernet;
+  auto& first = connect();
+  data(first);
+  ASSERT_EQ(manager.checkRecvFrame(buf), 1u);
+  WiFi.notify(ARDUINO_EVENT_WIFI_STA_DISCONNECTED, {});
+  WiFi.notify(ARDUINO_EVENT_ETH_GOT_IP, {{false}});
+  EXPECT_TRUE(manager.isConnected());
+  WiFi.notify(ARDUINO_EVENT_ETH_GOT_IP, {{true}});
+  EXPECT_FALSE(manager.isConnected());
+  manager.loop();
+  EXPECT_EQ(first.code, 1001);
+
+  auto& second = connect(2);
+  WiFi.notify(ARDUINO_EVENT_ETH_DISCONNECTED, {});
+  manager.loop();
+  EXPECT_EQ(second.code, 1001);
+
+  activeNetworkLink().selected = NetworkMedium::WiFi;
+  connect(3);
+  WiFi.notify(ARDUINO_EVENT_ETH_STOP, {});
+  EXPECT_TRUE(ws.isConnected());
+  WiFi.notify(ARDUINO_EVENT_WIFI_STA_GOT_IP, {{true}});
+  EXPECT_FALSE(ws.isConnected());
 }
 
 TEST_F(CompanionSocket, AnotherTransportClosesSilentSocket) {

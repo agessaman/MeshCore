@@ -3,6 +3,9 @@
 #include "SerialWebSocketInterface.h"
 #include <ESPAsyncWebServer.h>
 #include <WiFi.h>
+#ifdef NETWORK_PREFER_ETHERNET
+#include <helpers/NetworkLink.h>
+#endif
 
 #if COMPANION_WS_DEBUG
   #define WS_LOG(F, ...) Serial.printf("WS: " F "\n", ##__VA_ARGS__)
@@ -31,7 +34,19 @@ SerialWebSocketInterface::SerialWebSocketInterface() = default;
 void SerialWebSocketInterface::begin(AsyncWebServer& server, const char* path, Authorizer authorize, void* ctx) {
   if (_socket) return;
   _socket = new AsyncWebSocket(path);
-  WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t) {
+  WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t info) {
+#ifdef NETWORK_PREFER_ETHERNET
+    // Arduino delivers Ethernet events here too. Ignore the idle/fallback
+    // interface, notably the STA disconnect when Ethernet takes over.
+    const auto selected = activeNetworkLink().medium();
+    if (selected == NetworkMedium::Ethernet) {
+      if (event == ARDUINO_EVENT_ETH_DISCONNECTED || event == ARDUINO_EVENT_ETH_STOP ||
+          (event == ARDUINO_EVENT_ETH_GOT_IP && info.got_ip.ip_changed)) invalidateLink();
+      return;
+    }
+    if (selected != NetworkMedium::WiFi) return;
+    if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP && info.got_ip.ip_changed) invalidateLink();
+#endif
     if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED || event == ARDUINO_EVENT_WIFI_STA_LOST_IP ||
         event == ARDUINO_EVENT_WIFI_STA_STOP) invalidateLink();
   });
