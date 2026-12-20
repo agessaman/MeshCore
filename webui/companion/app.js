@@ -119,11 +119,15 @@
     dialog.querySelector(".danger").textContent = label;
     document.body.append(dialog);
     return new Promise(resolve => {
-      dialog.onclose = () => {
+      // The native close event can arrive a frame after the next confirmation
+      // opens. Retire this clone and its IDs as soon as it loses [open].
+      const closed = new MutationObserver(() => {
+        closed.disconnect();
         dialog.remove();
         resolve(dialog.returnValue === "yes");
-      };
+      });
       dialog.showModal();
+      closed.observe(dialog,{attributes:true,attributeFilter:["open"]});
     });
   }
 
@@ -610,6 +614,7 @@
     if (id === "chats") renderChat();
     if (id === "contacts") renderContacts();
     if (id === "channels") renderChannels();
+    if (id === "device") link?.loadObserver?.();
   }
   for (const button of main.querySelectorAll("nav button")) {
     button.onclick = () => {

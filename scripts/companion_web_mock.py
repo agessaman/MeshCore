@@ -126,8 +126,129 @@ def pad(body):
     return body + bytes(-(len(body) + 4) % 16)
 
 
+class Observer:
+    # Two pages of real preset names, including both virtual presets.
+    presets = ("analyzer-us analyzer-eu nz-analyzer meshmapper meshrank waev meshomatic "
+               "cascadiamesh tennmesh nashmesh ctmesh chimesh meshat.se eastidahomesh "
+               "coloradomesh dutchmeshcore-1 dutchmeshcore-2 inwmesh mesh-chaun14 "
+               "westmichmesh meshsonar custom none").split()
+
+    def __init__(self):
+        self.settings = {"packets": "on", "origin": "Trailhead", "iata": "SEA", "status": "on",
+                         "raw": "off", "tx": "advert", "rx": "on", "advert.verify": "on", "interval": "5"}
+        self.slots = [dict(preset=name, server="", port="0", username="", password="", token="",
+                           topic="", iata="", audience="")
+                      for name in ("analyzer-us", "custom", "meshrank", "none", "none", "none")]
+        self.slots[1].update(server="mqtts://broker.example", port="8883", username="observer",
+                             password="mock-broker-secret")
+
+    def state(self, slot):
+        name = slot["preset"]
+        if name == "none":
+            return "not configured"
+        if ((name == "meshrank" and not slot["token"]) or
+                (name != "meshrank" and (slot["iata"] or self.settings["iata"]) in ("", "XXX")) or
+                (name == "inwmesh" and not slot["username"]) or
+                (name in ("inwmesh", "mesh-chaun14") and not slot["password"])):
+            return "wait"
+        if name == "custom":
+            return "disc" if slot["server"] else "not configured"
+        return "ok"
+
+    def summary(self, stats):
+        status, counts, down = "", "", 0
+        for i, slot in enumerate(self.slots, 1):
+            state = self.state(slot)
+            if state != "not configured":
+                status += f", {i}: {slot['preset']} ({state})"
+            if state == "ok":
+                counts += f" s{i}=412/0"
+            elif state == "disc":
+                down += 1
+                counts += f" s{i}=37/2!"
+        if stats:
+            outage = f" down={down}" if down else ""
+            return f"> Free=91816 Max=40960 q:2/32 Outbox=128 drops=0/1 filt=4{outage} |{counts}"[:159]
+        return f"> msgs: {self.settings['status']}{status}, q:2"[:159]
+
+    def command(self, line):
+        verb, target, arg = (line.split(" ", 2) + [""])[:3]
+        prefix, _, key = target.partition(".")
+        if prefix == "mqtt":
+            if verb == "get":
+                if key == "presets":
+                    start = int(arg) if arg.isdecimal() and len(arg) <= 3 else 0
+                    if start >= len(self.presets):
+                        return f"Error: preset list start must be 0-{len(self.presets) - 1}"
+                    page = ""
+                    for i in range(start, len(self.presets)):
+                        name = self.presets[i]
+                        if len(page) + 1 + len(name) >= 142:
+                            return page + f"... next:{i}"
+                        page += ("," if page else "") + name
+                    return page
+                if key in ("stats", "status"):
+                    return self.summary(key == "stats")
+                if key == "interval":
+                    return f"> {self.settings[key]} minutes ({int(self.settings[key]) * 60000} ms)"
+                if key == "origin" and not self.settings[key]:
+                    return "> Trailhead"
+                if key in self.settings:
+                    return "> " + self.settings[key]
+            elif key in self.settings:
+                if key == "interval" and (not arg.isdecimal() or not 1 <= int(arg) <= 60):
+                    return "Error: interval must be between 1-60 minutes"
+                if key == "iata" and arg and (len(arg) != 3 or not arg.isascii() or not arg.isalnum()):
+                    return "Error: IATA code must be exactly 3 letters/digits (e.g. DEN)"
+                self.settings[key] = arg.upper() if key == "iata" else arg
+                if key == "interval":
+                    return f"OK - interval set to {arg} minutes ({int(arg) * 60000} ms), bridge restarted"
+                return "OK - IATA cleared" if key == "iata" and not arg else "OK"
+            return "Unknown command"
+        if len(prefix) != 5 or prefix[-1] not in "123456":
+            return "Unknown command"
+        index = int(prefix[-1])
+        slot = self.slots[index - 1]
+        if verb == "get" and key == "diag":
+            state = self.state(slot)
+            extra = {"ok": ", no errors", "disc": ", dc:2, first_disc:83s"}.get(state, "")
+            return f"> mqtt{index}: {state}{extra}"
+        if key not in slot:
+            return "??: " + target
+        if verb == "get":
+            defaults = {"topic": "(default: meshcore/{iata}/{device}/{type})", "token": "(not set)",
+                        "iata": f"(not set - using mqtt.iata: {self.settings['iata'] or 'not set'})",
+                        "audience": "(not set - custom slots use username/password auth)"}
+            return "> " + (slot[key] or defaults.get(key, ""))
+        if key == "preset":
+            if arg not in self.presets:
+                return "Error: unknown preset. Use 'get mqtt.presets'"
+            for i, other in enumerate(self.slots, 1):
+                if i != index and arg not in ("none", "custom") and other["preset"] == arg:
+                    return f"Error: preset '{arg}' is already assigned to slot {i}"
+        if key == "port" and (not arg.isdecimal() or not 1 <= int(arg) <= 65535):
+            return "Error: port must be between 1 and 65535"
+        if key == "topic" and slot["preset"] != "custom":
+            return "Error: topic template only applies to custom preset slots"
+        if key == "iata":
+            if arg and (len(arg) != 3 or not arg.isascii() or not arg.isalnum()):
+                return "Error: IATA code must be exactly 3 letters/digits (e.g. DEN)"
+            arg = arg.upper()
+        slot[key] = arg
+        if key == "token":
+            return f"OK - slot {index} token set"
+        if key == "iata":
+            return f"OK - slot {index} IATA: {arg}" if arg else f"OK - slot {index} IATA cleared (using mqtt.iata)"
+        if key == "audience":
+            return f"OK - slot {index} JWT audience: {arg}" if arg else f"OK - slot {index} JWT audience cleared (using username/password auth)"
+        if key in ("preset", "topic"):
+            return f"OK - slot {index} {key}: {arg}"
+        return "OK"
+
+
 class Radio:
     def __init__(self, password="meshcore"):
+        self.observer = Observer()
         self.password = password
         self.revoked = False
         self.name = b"Trailhead"
@@ -209,16 +330,17 @@ class Radio:
             "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
             "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
             "get link.status": "> ethernet: connected, IP: 127.0.0.1",
-            "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1",
+            "get wifi.status": "> n/a (ethernet selected; use get link.status)", "get wifi.ip": "> 127.0.0.1",
             "get wifi.pwd": "> mock-wifi-secret", "get web.password": "> " + self.password,
-            "get mqtt.packets": "> on", "get mqtt.status": "> 1/1 connected",
-            "get mqtt.origin": "> Trailhead", "get mqtt.iata": "> SEA", "clear crash": "OK - crash dump cleared"
+            "clear crash": "OK - crash dump cleared"
         }
         reply = replies.get(line, "Unknown command")
         if line in ("reboot", "shutdown", "poweroff"):
             self.restarting = True
             return []
-        if line == "web.password reset" or line.startswith("set web.password "):
+        if line.startswith(("get mqtt", "set mqtt")):
+            reply = self.observer.command(line)
+        elif line == "web.password reset" or line.startswith("set web.password "):
             password = secrets.token_hex(6) if line == "web.password reset" else line[17:]
             if 8 <= len(password.encode()) <= 64:
                 self.password = password
