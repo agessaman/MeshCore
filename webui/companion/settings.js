@@ -37,6 +37,10 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const check = id => $(id).checked;
   const panels = $("panels");
   for (const panel of panels.children) {
+    if (panel.id === "localConsole") {
+      panel.hidden = version < 14;
+      continue;
+    }
     panel.hidden = false;
     const output = panel.querySelector("output");
     output.textContent = "";
@@ -120,6 +124,12 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   const scope = await read(cmd.scope(), 28);
   const repeat = device.repeat === undefined ? null : await read(cmd.repeatRanges(), 26);
   if (!isCurrent()) return;
+  if (version >= 14) {
+    // A fixed on/off response distinguishes observer builds without reading credentials.
+    const probe = await read(cmd.localCli("get mqtt.packets"),29);
+    if (!isCurrent()) return;
+    setupLocalConsole({link, $, element, confirmAction, isCurrent, observer:/^> (on|off)$/.test(probe?.body)});
+  }
   $("key").value = self.key;
   $("key").onclick = () => $("key").select();
   $("sensors").replaceChildren();
@@ -387,4 +397,155 @@ async function setupSettings({link, device, self, firmware, $, element, readings
   panels.onscroll = highlight;
   panels.scrollTop = 0;
   $("sections").firstChild?.setAttribute("aria-current", "location");
+}
+
+// MyMesh::handleCommand dispatches CommonRadioPrefs, CommonGpsPrefs, board
+// hooks and NodeDiagCLI. USB rescue commands have a separate entry point.
+function localCommands(observer) {
+  const table = [
+    ["ver","Firmware version"], ["board","Board and hardware"], ["memory","Free memory"],
+    ["stats-radio-diag","Radio diagnostics"], ["get freq","Frequency in MHz"],
+    ["get wifi.status","Wi-Fi connection"], ["get wifi.ip","Wi-Fi address"],
+    ["set wifi.pwd ","Change Wi-Fi password"], ["set pin ","Change Bluetooth PIN"],
+    ["get web.password","Show web password privately"], ["set web.password ","8–64 UTF-8 bytes · logs you out"],
+    ["web.password reset","Generate a password · requires USB to retrieve"],
+    ["gps","GPS status"], ["gps fix","Current fix"], ["gps once","Acquire one fix"],
+    ["gps once -s","Acquire one fix and sync time"], ["gps on","Enable GPS"], ["gps off","Disable GPS"],
+    ["gps period","Read or set the interval in seconds"], ["gps firstfix","Read or set the timeout in seconds"],
+    ["gps sync","Sync the clock"], ["gps fix_stats","Fix statistics"], ["gps diag","GPS diagnostics"],
+    ["gps guard","Clock protection"], ["gps guard on","Enable clock protection"],
+    ["gps guard off","Disable clock protection"], ["gps guard accept","Accept GPS time"],
+    ["gps fence","Read or set the radius in meters"], ["gps ref","Reference location"],
+    ["set fan.lo ","Fan off temperature in °C"], ["set fan.hi ","Fan on temperature in °C"],
+    ["reboot","Restart the radio"], ["poweroff","Power off"], ["shutdown","Power off"]
+  ];
+  const keys = [
+    ["name","Node name"], ...radioKeys, ["adc.multiplier","Battery calibration"],
+    ["ble.name","Bluetooth name"], ["buzzer","Buzzer","on off"], ["wifi.ssid","Wi-Fi network"],
+    ["tz.offset","UTC offset in hours"], ["radio.fem.rxgain","Front-end RX gain","on off"],
+    ["radio.fem.txgain","Front-end TX gain","on off"], ["fan","Cooling fan","auto on off"],
+    ["ui.show_clock","Show the clock","0 1"], ["ui.auto_off_delay","Screen timeout in seconds"],
+    ["ui.backlight_delay","Backlight timeout in seconds"], ["ui.backlight_on_keys","Light on keypress","0 1"],
+    ["ui.backlight_on_msgs","Light on messages","0 1"], ["ui.auto_off_blank","Blank the screen","0 1"],
+    ["ui.auto_off_keep_msgs","Keep messages visible","0 1"], ["ui.max_partial","Partial refresh limit"],
+    ["ui.nd_name","Show node names","0 1"], ["ui.gps_action","GPS button action","once toggle"]
+  ];
+  if (!observer) {
+    table.push(["set wifi.clear","Erase Wi-Fi settings"]);
+    keys.push(["wifi.enabled","Wi-Fi at startup","0 1"]);
+    return addSettings(table,keys);
+  }
+
+  // CompanionObserver delegates to ObserverCLI. Secret reads stay out of suggestions.
+  table.push(["get mqtt.presets","List broker presets"], ["get mqtt.stats","MQTT statistics"],
+    ["get mqtt.stacks","Task stack usage"], ["get mqtt.config.valid","Check observer settings"],
+    ["get mqtt.ntp.diag","Test time servers"], ["get crash","Last crash report"],
+    ["clear crash","Erase the crash report"], ["ping","Ping the gateway"],
+    ["get link.status","Network status"], ["get link.diag","Network diagnostics"],
+    ["get link.dns","DNS servers"], ["get link.ping","Ping results"],
+    ["ota check","Check for updates"], ["ota branch","Release channel"], ["ota update","Install update and restart"],
+    ["tls.bundletest ","Test a TLS host"], ["set snmp.community ","Change SNMP community"],
+    ["set alert.psk ","Saved alert channel key"]);
+  keys.push(["wifi.powersave","Wi-Fi power saving","none min max"], ["wifi.txpower","Wi-Fi TX power"],
+    ["timezone","Time zone"], ["timezone.offset","Observer UTC offset in hours"],
+    ["snmp","SNMP agent","on off"], ["radio.watchdog","Watchdog timeout in minutes"],
+    ["display.flip","Flip the display","on off"], ["display.timeout","Display timeout in seconds"],
+    ["mqtt.origin","Observer name"], ["mqtt.iata","Airport code"], ["mqtt.status","Broker status","on off"],
+    ["mqtt.packets","Publish packets","on off"], ["mqtt.raw","Publish raw packets","on off"],
+    ["mqtt.tx","Publish transmissions","on off advert"], ["mqtt.rx","Publish receptions","on off"],
+    ["mqtt.advert.verify","Verify adverts","on off"], ["mqtt.breaker.interval","Retry interval in minutes"],
+    ["mqtt.interval","Status interval in minutes"], ["mqtt.neighbors","Collect neighbors","auto on off"],
+    ["mqtt.neighbors.interval","Collection interval in hours"], ["mqtt.ntp","Time server"],
+    ["mqtt.analyzer.us","US analyzer","on off"], ["mqtt.analyzer.eu","EU analyzer","on off"],
+    ["mqtt.owner","Owner public key"], ["mqtt.email","Owner email"],
+    ["webconfig.autostart","Saved webconfig preference","on off"],
+    ["alert","Saved alert preference","on off"], ["alert.hashtag","Saved alert channel"],
+    ["alert.region","Saved alert region"], ["alert.wifi","Wi-Fi alert delay in minutes"],
+    ["alert.mqtt","Broker alert delay in minutes"], ["alert.interval","Minimum alert interval in minutes"]);
+  for (let i = 1; i <= 6; i++) {
+    const slot = "mqtt" + i;
+    table.push(["get " + slot + ".diag","Broker diagnostics"], [slot + " recover","Reconnect broker"],
+      ["set " + slot + ".password ","Change broker password"], ["set " + slot + ".token ","Change broker token"]);
+    for (const key of ["preset","server","port","username","topic","iata","audience","neighbors","filter"]) {
+      keys.push([slot + "." + key,"Broker " + i + " " + key]);
+    }
+  }
+  return addSettings(table,keys);
+}
+
+// The firmware recognizes a caller-supplied two-byte tag before dispatch.
+function localCommand(line) {
+  const command = line.replace(/^(?:[\x01-\x7f]{2}|[\u0080-\u07ff])\|/,"");
+  const disconnect = /^(set web\.password |web\.password reset$)/.test(command) ? "password" :
+    /^(poweroff|shutdown)$/.test(command) ? "poweroff" : command === "reboot" ? "reboot" : null;
+  return {command, disconnect, tag:line.slice(0,line.length - command.length)};
+}
+
+function setupLocalConsole({link, $, element, confirmAction, isCurrent, observer}) {
+  const session = {lines:[], history:[]};
+  const actions = [
+    ["Read name","get name"], ["Read radio","get radio"], ["Wi-Fi status","get wifi.status"],
+    ["Set TX power","set tx ","Power (dBm)","Use a value supported by this radio."],
+    ["Change web password","set web.password ","New password","8–64 UTF-8 bytes. Changing the password logs you out."],
+    ["Reboot","reboot"]
+  ];
+  if (observer) actions.push(["Broker status","get mqtt.status"]);
+  const cli = setupConsole({
+    form:$("localConsoleForm"), prefix:"local", limit:175, element, confirmAction, actions, active:isCurrent,
+    isPrivate:line => /set pin |alert\.hashtag/i.test(line),
+    question(line,secret,input) {
+      const {command,disconnect} = localCommand(line);
+      if (/^set web\.password( |$)/.test(command)) {
+        const size = Companion.byteLength(command.slice(17));
+        if (size < 8 || size > 64) throw Error("Use 8–64 UTF-8 bytes for the web password.");
+        if (input !== input.trim()) throw Error("Remove spaces at the start or end of the password.");
+      }
+      if (disconnect === "password") return command === "web.password reset" ?
+        "Reset the web password and disconnect all sessions? You’ll need USB access to read the new password." :
+        "Change the web password and disconnect all sessions? Log in again with the new password.";
+      if (disconnect === "poweroff") return "Power off this radio and disconnect all sessions?";
+      if (disconnect === "reboot") return "Reboot this radio and disconnect all sessions?";
+      if (secret) return command.startsWith("get ") ? "Show the private reply on this screen?" : "Send this private command to your radio?";
+      const clearsSetting = /^set (ble\.name|mqtt\.origin|mqtt\d\.(iata|audience|filter)|alert\.region)$/.test(command);
+      if (clearsSetting || /^(set (radio |wifi\.|mqtt\d\.preset |mqtt\.analyzer\.)|clear |erase|reset|format|rm |ota update|log erase|mqtt\d recover)/.test(command)) {
+        return "Run “" + command + "” on this radio?";
+      }
+    },
+    async send(line,secret,record) {
+      const {command,tag} = localCommand(line);
+      try {
+        const data = Companion.cmd.localCli(line);
+        record();
+        cli.busy("Sending to this radio…");
+        const frame = await link.request(data,29);
+        if (!isCurrent() || !frame) return;
+        const body = frame.body.startsWith(tag) ? frame.body.slice(tag.length) : frame.body;
+        const reply = body.replace(/^>\s?/,"");
+        if (secret && command.startsWith("get ") && body.startsWith("> ")) {
+          const dialog = $("privateReply"), value = dialog.querySelector("code");
+          value.textContent = reply;
+          dialog.onclose = () => {
+            value.textContent = "";
+            if (isCurrent()) cli.focus();
+          };
+          dialog.showModal();
+          return cli.reply(session,"Private reply shown separately.");
+        }
+        cli.reply(session,reply,secret);
+      } catch (error) {
+        if (isCurrent()) cli.echo(session,error.message,"error");
+      } finally {
+        if (isCurrent()) {
+          cli.busy("");
+          if (document.activeElement === document.body && matchMedia("(pointer:fine)").matches) cli.focus();
+        }
+      }
+    }
+  });
+  cli.select(session,{
+    title:() => "Local radio · " + $("node").textContent, table:localCommands(observer), firmware:"board and firmware",
+    about:"ver / board            Firmware and hardware",
+    examples:["gps                    GPS status","get wifi.status        Wi-Fi connection"]
+  });
+  cli.show();
 }

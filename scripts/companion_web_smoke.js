@@ -89,7 +89,7 @@ async function reducedDevice(browser) {
   await page.click("[data-view=device]");
   assert(await page.locator("#discover").evaluate(el => el.hidden));
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
-  for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger"]) {
+  for (const id of ["repeat","pathMode","multi","policy","tuning","scope","override","custom","autoConfig","danger","localConsole"]) {
     assert(await page.isHidden("#" + id), id);
   }
   await page.selectOption("#base","0");
@@ -100,7 +100,7 @@ async function reducedDevice(browser) {
   await page.locator("#radio output.error").waitFor();
   const commands = await page.evaluate(() => window.framesSent);
   assert.equal(commands.find(data => data[0] === 38).length, 3);
-  assert(!commands.some(data => [21,41,54,56,58,60,61,63].includes(data[0])));
+  assert(!commands.some(data => [21,41,54,56,58,60,61,63,66].includes(data[0])));
   await page.click("#logout");
   await page.waitForSelector("#login");
   await page.close();
@@ -320,6 +320,120 @@ async function directories(page, shot, viewport) {
   await see("#capacity","2 of 4 slots used");
   await click("[data-view=chats]");
   await click("#threads strong:text-is('Public')");
+}
+
+async function nonObserver(browser) {
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      send(data) {
+        // A non-observer returns "Unknown command" for the capability probe.
+        if (data[0] === 66 && new TextDecoder().decode(data.slice(1)) === "get mqtt.packets") {
+          return super.send(Uint8Array.of(66, ...new TextEncoder().encode("unknown")));
+        }
+        super.send(data);
+      }
+    };
+  });
+  await login(page);
+  await page.click("[data-view=device]");
+  await page.fill("#localCommand","get mqtt");
+  assert(await page.isHidden("#localSuggestions"));
+  assert.doesNotMatch(await page.textContent("#localQuick"),/Broker/);
+  await page.fill("#localCommand","set wifi.c");
+  await page.press("#localCommand","Tab");
+  assert.equal(await page.inputValue("#localCommand"),"set wifi.clear");
+  await page.press("#localCommand","Enter");
+  await page.locator("#question").filter({hasText:"set wifi.clear"}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.fill("#localCommand","é|shutdown");
+  await page.press("#localCommand","Enter");
+  await page.locator("#question").filter({hasText:"Power off"}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.selectOption("#localQuick",{label:"Change web password"});
+  assert.equal(await page.getAttribute("#localCommand","type"),"password");
+  await page.fill("#localCommand","short");
+  await page.press("#localCommand","Enter");
+  await page.locator("#localTranscript .error").filter({hasText:"8–64 UTF-8 bytes"}).waitFor();
+  // Reusing the mock password still revokes the socket and requires a fresh login.
+  await page.fill("#localCommand","meshcore");
+  await page.press("#localCommand","Enter");
+  await page.click("#approve");
+  await page.waitForSelector("#login");
+  await page.close();
+}
+
+async function localConsole(page, shot, viewport) {
+  const input = page.locator("#localCommand");
+  const log = page.locator("#localTranscript");
+  const suggestions = page.locator("#localSuggestions");
+  const run = async line => {
+    await input.fill(line);
+    await input.press("Enter");
+  };
+  await viewport(1440,900);
+  await page.click("[data-view=device]");
+  await page.click("#sections button:text-is('Local Console')");
+  assert.deepEqual(await page.evaluate(() => window.localFrames),["get mqtt.packets"]);
+  await input.fill("get na");
+  await input.press("Tab");
+  assert.equal(await input.inputValue(),"get name");
+  await input.press("Enter");
+  await log.getByText("Trailhead",{exact:true}).waitFor();
+  await input.press("ArrowUp");
+  assert.equal(await input.inputValue(),"get name");
+  await page.selectOption("#localQuick",{label:"Read radio"});
+  await page.click("#localCliRun");
+  await log.getByText("915.125,62.5,8,5").waitFor();
+  await page.selectOption("#localQuick","0");
+  await input.fill("get mqtt.st");
+  await suggestions.getByText("get mqtt.status",{exact:true}).click();
+  await input.press("Enter");
+  await log.getByText("1/1 connected").waitFor();
+  await shot("settings-console");
+  await page.click("header .theme");
+  await shot("settings-console-light");
+  await page.click("header .theme");
+  await input.fill("get wifi.");
+  assert.doesNotMatch(await suggestions.textContent(),/pwd/);
+  await shot("settings-console-suggestions");
+  await viewport(390,844);
+  await page.selectOption("#jump","localConsole");
+  await input.press("Escape");
+  await run("get wifi.status");
+  await log.getByText("connected",{exact:true}).waitFor();
+  await shot("settings-console-mobile");
+  await run("xx|reboot");
+  await page.locator("#question").filter({hasText:"Reboot"}).waitFor();
+  await page.keyboard.press("Escape");
+  await run("set web.password private-example");
+  await page.locator("#question").filter({hasText:"disconnect all sessions"}).waitFor();
+  assert.doesNotMatch(await page.textContent("#question"),/private-example/);
+  await page.keyboard.press("Escape");
+  await run("web.password reset");
+  await page.locator("#question").filter({hasText:"USB access"}).waitFor();
+  await shot("settings-console-confirm");
+  await page.keyboard.press("Escape");
+  await run("get wifi.pwd");
+  await page.click("#approve");
+  await page.locator("#privateReply code").filter({hasText:"mock-wifi-secret"}).waitFor();
+  await page.click("#privateReply .close");
+  await page.waitForFunction(() => !document.querySelector("#privateReply code").textContent);
+  await page.click("#localCliCopy");
+  const copy = await page.evaluate(() => window.copied);
+  assert.match(copy,/> get wifi.status\nconnected/);
+  assert.doesNotMatch(copy,/mock-wifi-secret|private-example/);
+  await input.press("ArrowUp");
+  assert.equal(await input.inputValue(),"get wifi.status");
+  await run("set tx invalid");
+  await log.locator(".error").filter({hasText:"Invalid setting"}).waitFor();
+  await run("clear crash");
+  await page.click("#approve");
+  await log.getByText("OK - crash dump cleared").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.localFrames),
+    ["get mqtt.packets","get name","get radio","get mqtt.status","get wifi.status","get wifi.pwd","set tx invalid","clear crash"]);
+  await viewport(320,700);
+  assert(await page.locator("#localConsole .term").evaluate(el => el.scrollWidth === el.clientWidth));
 }
 
 async function passTwo(page) {
@@ -576,7 +690,7 @@ async function passTwo(page) {
   await viewport(390,844);
   await shot("mobile-console");
   await viewport(320,700);
-  assert(await page.locator(".term").evaluate(el => el.scrollWidth === el.clientWidth));
+  assert(await page.locator("#consoleForm .term").evaluate(el => el.scrollWidth === el.clientWidth));
   await viewport(390,844);
   await click("#cliHelp");
   await page.locator("#transcript").getByText(/completions/).waitFor();
@@ -916,6 +1030,7 @@ async function passTwo(page) {
   await click("#approve");
   await sensor.waitFor({state:"detached"});
   await click("header .theme");
+  await localConsole(page, shot, viewport);
   await click("[data-view=chats]");
   await viewport(390,844);
 }
@@ -938,6 +1053,7 @@ async function test(browser) {
     window.scans = [];
     window.ownerRequests = [];
     window.contactWrites = [];
+    window.localFrames = [];
     let commits = 0;
     IDBObjectStore.prototype.put = function(...args) {
       this.transaction.addEventListener("complete", () => commits++);
@@ -963,6 +1079,7 @@ async function test(browser) {
         });
       }
       send(data) {
+        if (data[0] === 66) window.localFrames.push(new TextDecoder().decode(data.slice(1)));
         if (data[0] === 55) window.scans.push([...data]);
         if (data[0] === 57 || data[0] === 50 && data[33] === 7) window.ownerRequests.push([...data]);
         if (data[0] === 9) window.contactWrites.push([...data]);
@@ -1204,6 +1321,10 @@ async function test(browser) {
   assert.equal(await page.inputValue("#lat"), "42");
   assert.equal(await page.isChecked("#manual"), false);
   assert.equal(await page.textContent("#node"), "<b>Test</b>");
+  await page.fill("#localCommand","xx|get name");
+  await page.press("#localCommand","Enter");
+  await page.locator("#localTranscript").getByText("<b>Test</b>",{exact:true}).waitFor();
+  assert.equal(await page.locator("#localTranscript b").count(),0);
   await see("other apps won’t get them");
   await button("Clear message history on this browser");
   await page.keyboard.press("Escape");
@@ -1283,6 +1404,7 @@ async function test(browser) {
   await reducedDevice(browser);
   await failedUpgrade(browser, 1);
   await failedUpgrade(browser, 2);
+  await nonObserver(browser);
   assert.deepEqual(errors, []);
   console.log("Companion browser smoke test passed");
 }

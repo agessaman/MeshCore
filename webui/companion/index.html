@@ -83,28 +83,7 @@ try {
             <div id="reportRows"></div>
             <button id="moreNeighbors" hidden>Load more</button>
           </div>
-          <form id="consoleForm" autocomplete="off" hidden>
-            <div class="term">
-              <div class="term-hd">
-                <select id="quick" aria-label="Quick action"></select>
-                <button type="button" id="cliHelp">help</button>
-                <button type="button" id="cliCopy">copy</button>
-                <button type="button" id="cliClear">clear</button>
-              </div>
-              <div class="term-buffer">
-                <div id="transcript" role="log" aria-label="Console output" tabindex="0"></div>
-                <div id="suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
-              </div>
-              <div id="cliStatus" role="status"></div>
-              <div class="term-line">
-                <span aria-hidden="true">&gt;</span><span id="commandPrefix"></span>
-                <input id="command" aria-describedby="commandHint" maxlength="157"
-                       autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="go">
-                <button id="cliRun" aria-label="Run command">run</button>
-              </div>
-            </div>
-            <small id="commandHint"></small>
-          </form>
+          <form class="console" id="consoleForm" autocomplete="off" hidden></form>
         </div>
         <output id="remoteResult" aria-live="polite"></output>
       </div>
@@ -287,11 +266,16 @@ try {
         <div class="actions"><button id="refresh" data-icon="refresh">Refresh stats</button><button id="readSensors">Read sensors</button></div>
         <output></output>
       </div>
+      <div class="panel" id="localConsole" hidden>
+        <h3>Local Console</h3>
+        <form class="console" id="localConsoleForm" autocomplete="off"></form>
+        <small>Commands go directly to this radio. Reload the page to see changes in other settings.</small>
+      </div>
       <div class="panel" id="browser">
         <h3>Web Client</h3>
         <button class="theme"></button>
         <p>This browser receives and stores queued messages, so other apps won’t get them. Logging out keeps your history.</p>
-        <p>To change the web password, use the radio’s USB console.</p>
+        <p>If you forget the web password, use the radio’s USB console to retrieve it.</p>
         <div class="actions"><button id="endSession">Log out</button><button id="clear" class="danger">Clear message history on this browser</button></div>
         <output></output>
       </div>
@@ -305,6 +289,32 @@ try {
     </div>
   </section>
 </main>
+<template id="consoleTemplate">
+  <div class="term">
+    <div class="term-hd">
+      <select id="quick" aria-label="Quick action"></select>
+      <button type="button" id="cliHelp">help</button>
+      <button type="button" id="cliCopy">copy</button>
+      <button type="button" id="cliClear">clear</button>
+    </div>
+    <div class="term-buffer">
+      <div id="transcript" role="log" aria-label="Console output" tabindex="0"></div>
+      <div id="suggestions" role="listbox" aria-label="Command suggestions" hidden></div>
+    </div>
+    <div id="cliStatus" role="status"></div>
+    <div class="term-line">
+      <span aria-hidden="true">&gt;</span><span class="command-prefix" id="commandPrefix"></span>
+      <input id="command"
+             autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="go">
+      <button id="cliRun" aria-label="Run command">run</button>
+    </div>
+  </div>
+  <small id="commandHint"></small>
+</template>
+<dialog id="privateReply" aria-labelledby="privateTitle">
+  <div class="bar"><h2 class="grow" id="privateTitle">Private reply</h2><button class="close" autofocus>Close</button></div>
+  <code></code>
+</dialog>
 <dialog id="pathView" aria-labelledby="pathTitle">
   <div class="bar"><h2 id="pathTitle" class="grow">Message path</h2><button id="closePath" class="close" autofocus>Close</button></div>
   <div id="pathInfo"></div>
@@ -411,6 +421,7 @@ try {
 </dialog>
 <script src="protocol.js"></script>
 <!-- Keep admin and settings together for compression. App starts after all helpers load. -->
+<script src="console.js"></script>
 <script src="admin.js"></script>
 <script src="settings.js"></script>
 <script src="history.js"></script>

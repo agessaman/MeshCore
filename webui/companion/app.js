@@ -240,10 +240,12 @@
         };
         reset();
         this.socket.send(data);
-        // Reboot has no reply and factory reset disables the transport before replying.
-        if (data[0] === 19 || data[0] === 51) this.restart = () => {
+        // Only expect a disconnect once this request has actually left the queue.
+        const disconnect = data[0] === 66 ? localCommand(new TextDecoder().decode(data.subarray(1))).disconnect :
+          data[0] === 19 || data[0] === 51 ? data[0] : null;
+        if (disconnect) this.restart = () => {
           finish(null);
-          return data[0];
+          return disconnect;
         };
       }));
       this.tail = next.catch(() => {});
@@ -479,6 +481,8 @@
   function offline() {
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
     link?.admin?.close();
+    $("localConsoleForm").replaceChildren();
+    $("localConsoleForm").onsubmit = null;
     $("status").classList.remove("online");
     $("voltage").hidden = true;
     document.querySelector("nav").hidden = true;
@@ -545,6 +549,8 @@
         pending.clear();
         link = null;
         if (restart === 51) showError("Reset requested. Check the USB console before reconnecting.");
+        else if (restart === "password") location.reload();
+        else if (restart === "poweroff") showError("Power off requested. Turn the radio on before reconnecting.");
         else if (opened || event.code === 4001) retry(event.code);
         else upgradeFailed(retried);
       };
