@@ -81,6 +81,11 @@ installed. Set `CHROMIUM_PATH` to select a local browser executable.
 |---|---|---|
 | `ENABLE_COMPANION_WS` | off | Enable the HTTP server, login and the WebSocket transport. Requires `ENABLE_WIFI_INTERFACE`. |
 | `ENABLE_COMPANION_WEB_UI` | off | Embed the browser client at `/` (gzipped, at most 64 KiB of flash) and enable Wi-Fi setup. Requires `ENABLE_COMPANION_WS`. |
+
+The build compresses both pages with [zopfli](https://pypi.org/project/zopfli/) 0.4.x,
+which writes standard gzip about 5% smaller than zlib. PlatformIO builds install
+`zopfli==0.4.3` into their Python automatically when it is missing; running the
+generator by hand needs `pip install zopfli==0.4.3`.
 | `COMPANION_HTTP_PORT` | 80 | Serves the UI, login and session API. |
 | `COMPANION_WS_PORT` | 8765 | WebSocket listener for companion frames. Deliberately not the TCP app port (5000). |
 | `COMPANION_WS_ALLOWED_ORIGIN` | unset | Extra allowed `Origin` (exact string). The UI's own origin is always allowed. |

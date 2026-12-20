@@ -71,11 +71,34 @@ def shipped_page():
     return stripped.encode("utf8")
 
 
+# Zopfli writes standard gzip about 5% smaller than zlib level 9. Pin the
+# version: the header is regenerated on each build and must be reproducible.
+ZOPFLI = "0.4.3"
+ZOPFLI_ITERATIONS = 15
+
+
+def load_zopfli():
+    try:
+        import zopfli.gzip
+        return zopfli
+    except ImportError:
+        if "env" not in globals():
+            raise SystemExit(f"Install zopfli=={ZOPFLI} (pip install zopfli=={ZOPFLI})")
+    python = env.subst("$PYTHONEXE")
+    for command in (f'"{python}" -m pip install -q zopfli=={ZOPFLI}',
+                    f'uv pip install -q --python "{python}" zopfli=={ZOPFLI}'):
+        if env.Execute(command) == 0:
+            break
+    import zopfli.gzip
+    return zopfli
+
+
 def compress(page):
-    out = io.BytesIO()
-    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=9, mtime=0) as stream:
-        stream.write(page)
-    return out.getvalue()
+    zopfli = load_zopfli()
+    # 0.4.x releases bundle the same compressor and produce identical output.
+    if not getattr(zopfli, "__version__", "").startswith("0.4."):
+        raise SystemExit(f"Companion UI needs zopfli 0.4.x, found {getattr(zopfli, '__version__', '?')}")
+    return zopfli.gzip.compress(page, numiterations=ZOPFLI_ITERATIONS)
 
 
 def etag(gz):
