@@ -64,7 +64,8 @@ public:
   }
 
   uint32_t getEstAirtimeFor(int len_bytes) override {
-    auto airtime = RadioLibWrapper::getEstAirtimeFor(len_bytes);
+    // no SPI here: see CustomLR1110::getLoRaTimeOnAir()
+    uint32_t airtime = ((CustomLR1110 *)_radio)->getLoRaTimeOnAir(len_bytes) / 1000;
     return airtime < 200 ? 200 : airtime;   // at least 200 millis
   }
 

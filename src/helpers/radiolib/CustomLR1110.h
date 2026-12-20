@@ -55,6 +55,11 @@ class CustomLR1110 : public LR1110 {
     
     float getFreqMHz() const { return freqMHz; }
 
+    // LoRa time on air in microseconds, computed from the cached modem settings only.
+    // LR11x0::getTimeOnAir() first asks the chip for its packet type over SPI; while the RX duty
+    // cycle (RXPS) has the chip asleep that command waits for BUSY and may disturb the cycle.
+    RadioLibTime_t getLoRaTimeOnAir(size_t len) { return getToA(len, RADIOLIB_MODEM_LORA); }
+
     // PowerSaving variant
     // The sleep -> RX transition RadioLib subtracts from a duty-cycle sleep.
     // Protected in the RadioLib base, so the RXPS layer reads it through here.
