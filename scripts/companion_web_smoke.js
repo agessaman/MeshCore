@@ -519,6 +519,8 @@ async function passTwo(page) {
   await shot("desktop-dark-2560");
   await viewport(1440,900);
   const live = page.locator("#log .message").filter({hasText:"Signal check"}).first();
+  if (!/^(\d+ hops?|Direct) · \d+ paths$/.test(await live.locator(".path").textContent()))
+    throw Error("Path label should show hops and path count: " + await live.locator(".path").textContent());
   await live.locator(".path").click();
   await path.getByRole("heading",{name:"Message path"}).waitFor();
   await path.getByRole("heading",{name:"Heard via 3 paths"}).waitFor();
@@ -1149,6 +1151,8 @@ async function test(browser) {
   // The two waiting notifications share a drain. One more copy arrives
   // after the queue is empty and must update the open dialog and IndexedDB.
   const live = page.locator("#log .message").filter({hasText:"Signal check"}).first();
+  if (!/^(\d+ hops?|Direct) · \d+ paths$/.test(await live.locator(".path").textContent()))
+    throw Error("Path label should show hops and path count: " + await live.locator(".path").textContent());
   await live.locator(".path").click();
   await page.locator("#pathView").getByRole("heading",{name:"Heard via 3 paths"}).waitFor();
   const packetHash = await page.locator("#pathView .packetHash").textContent();

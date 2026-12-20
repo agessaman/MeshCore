@@ -799,8 +799,10 @@
 
   function pathLabel(message) {
     const count = message.receptions?.length;
-    if (count > 1) return count + " paths" + (typeof message.id === "string" ? " (inferred)" : "");
-    return message.path === 255 ? "Direct" : hops(message.path);
+    const route = message.path === undefined ? "" : message.path === 255 ? "Direct" : hops(message.path);
+    if (count < 2) return route;
+    // Hops are for the copy the radio delivered; the count covers every copy heard.
+    return (route ? route + " · " : "") + count + " paths" + (typeof message.id === "string" ? " (inferred)" : "");
   }
 
   function heardRoute({path,hop,direct}, mine) {
