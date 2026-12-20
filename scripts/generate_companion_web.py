@@ -66,7 +66,7 @@ def shipped_page():
         page = page.replace(marker, f"<{tag}>\n{content}\n</{tag}>")
     stripped = strip_source(page)
     problem = check_stripped(page, stripped)
-    if problem or re.search(r"<(?:script|link|img)\b[^>]*\b(?:src|href)=", stripped, re.I):
+    if problem or re.search(r"<(?:script|link|img)\b[^>]*\b(?:src|href)=(?![\"']?data:)", stripped, re.I):
         raise ValueError(problem or "External asset in companion UI")
     return stripped.encode("utf8")
 

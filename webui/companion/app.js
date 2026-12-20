@@ -61,6 +61,11 @@
     return svg;
   }
   for (const el of document.querySelectorAll("[data-icon]")) el.prepend(icon(el.dataset.icon));
+  // Name the tab after the radio so several companions are easy to tell apart.
+  new MutationObserver(() => {
+    const name = $("node").textContent.trim();
+    document.title = name ? "MeshCore: " + name : "MeshCore Companion";
+  }).observe($("node"),{childList:true,characterData:true,subtree:true});
   function setTheme(theme) {
     document.documentElement.dataset.theme = theme;
     const next = theme === "light" ? "dark" : "light";
