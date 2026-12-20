@@ -663,7 +663,10 @@ function setupObserver({link, $, element, readings, bind, confirmAction, isCurre
         const reply = await cli("set " + prefix + key + " " + value);
         if (!/^OK\b/.test(reply)) {
           const duplicate = key === "preset" && reply.match(/already assigned to slot (\d)/);
-          throw Error((duplicate ? "Preset already in slot " + duplicate[1] : "Could not save " + key) +
+          // Show the radio's reason, except for secrets whose errors could echo the value.
+          const reason = /not persisted/.test(reply) ? ". The radio’s storage is full" :
+            inputs[key].type !== "password" && /^Err/.test(reply) ? ": " + reply.replace(/^Err(or)?\s*[-:]?\s*/,"") : "";
+          throw Error((duplicate ? "Preset already in slot " + duplicate[1] : "Could not save " + key + reason) +
             (i ? ". Earlier changes were saved." : "."));
         }
         if (key === "preset" && reply.includes("(")) warning = reply.slice(reply.indexOf("("));
