@@ -101,6 +101,11 @@ assert.deepEqual(cmd.group(4,time,"Hi","Lake"), frame("03 00 04 78563412 4869"))
 assert.deepEqual(cmd.radio(915.125,62.5,8,5,true), frame("0b b5f60d00 24f40000 08 05 01"));
 assert.deepEqual(cmd.name("Lake"), frame("08 4c616b65"));
 assert.deepEqual(cmd.position(47.5,-122.25), frame("0e e0cad402 f09cb6f8"));
+assert.deepEqual(cmd.localCli("set name Río"), frame("42 736574206e616d652052c3ad6f"));
+assert.deepEqual(parse(frame("1d 78787c3e2052c3ad6f")), {code:29, body:"xx|> Río"});
+assert.equal(parse(frame("1d")).body,"");
+assert.equal(cmd.localCli("a".repeat(175)).length,176);
+for (const invalid of ["x","x\0y","get name\nreboot","é".repeat(88)]) assert.throws(() => cmd.localCli(invalid));
 assert.deepEqual(cmd.query(), frame("16 03"));
 assert.deepEqual(cmd.start(), frame("01 00000000000000 576562"));
 assert.equal(hashtag("#test"), "9cd8fcf22a47333b591d96a2b848b73f");

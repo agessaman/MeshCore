@@ -246,6 +246,11 @@ const Companion = (() => {
     neighbors: (key, offset = 0, random = nonce()) =>
       bytes(50, unhex(key,32), 6, 0, 10, offset, offset >> 8, 0, 6, random),
     acl: (key, random = nonce()) => bytes(50, unhex(key,32), 5, 0, 0, random),
+    localCli(command) {
+      const data = text(command,175);
+      if (data.length < 2 || /[\r\n]/.test(command)) throw Error("Enter one command of at least two bytes.");
+      return bytes(66, data);
+    },
     cli: (prefix, time, command) => bytes(2, 1, 0, word(time), unhex(prefix,6), text(command,160)),
     pin: value => bytes(37, word(value)),
     variables: () => bytes(40),
@@ -400,6 +405,7 @@ const Companion = (() => {
         if (b.length === 1) return {code, name:"", key:""};
         need(48);
         return {code, name:string(1,32), key:hex(b.slice(32,48))};
+      case 29: return {code, body:string(1)};
       case 0x85:
         need(8);
         return {code, prefix:hex(b.slice(2,8)), admin:!!(b[1] & 1),

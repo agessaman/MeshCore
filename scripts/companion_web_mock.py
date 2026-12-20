@@ -127,7 +127,9 @@ def pad(body):
 
 
 class Radio:
-    def __init__(self):
+    def __init__(self, password="meshcore"):
+        self.password = password
+        self.revoked = False
         self.name = b"Trailhead"
         self.power = 17
         self.location = struct.pack("<ii", 47500000, -122250000)
@@ -195,8 +197,48 @@ class Radio:
             if len(frame) <= 176:
                 asyncio.get_running_loop().call_later(0.35 + i*0.55, send_frame, writer, frame)
 
+    def local_cli(self, data):
+        data = data.lstrip(b" ")
+        tag = b""
+        if len(data) > 4 and data[2:3] == b"|":
+            tag, data = data[:3], data[3:]
+        line = data.decode(errors="replace")
+        freq, bw, sf, cr = struct.unpack("<IIBB", self.params)
+        replies = {
+            "ver": "1.0 mock (Build: 3 Dec 2026)", "board": "ESP32 Mock",
+            "get name": "> " + self.name.decode(errors="replace"), "get tx": f"> {self.power}",
+            "get radio": f"> {freq / 1000:g},{bw / 1000:g},{sf},{cr}",
+            "get wifi.status": "> connected", "get wifi.ip": "> 127.0.0.1",
+            "get wifi.pwd": "> mock-wifi-secret", "get web.password": "> " + self.password,
+            "get mqtt.packets": "> on", "get mqtt.status": "> 1/1 connected",
+            "get mqtt.origin": "> Trailhead", "get mqtt.iata": "> SEA", "clear crash": "OK - crash dump cleared"
+        }
+        reply = replies.get(line, "Unknown command")
+        if line in ("reboot", "shutdown", "poweroff"):
+            self.restarting = True
+            return []
+        if line == "web.password reset" or line.startswith("set web.password "):
+            password = secrets.token_hex(6) if line == "web.password reset" else line[17:]
+            if 8 <= len(password.encode()) <= 64:
+                self.password = password
+                self.revoked = True
+                return []
+            reply = "Error: web.password must be 8-64 characters"
+        elif line.startswith("set name ") and 0 < len(data[9:]) <= 31:
+            self.name = data[9:]
+            reply = "OK"
+        elif line.startswith("set tx "):
+            try:
+                self.power = max(-128, min(127, int(line[7:])))
+                reply = "OK"
+            except ValueError:
+                return [INVALID]
+        return [bytes([29]) + tag + reply.encode()]
+
     def command(self, data, writer):
         code, arg = data[0], data[1:]
+        if code == 66 and len(arg) >= 2:
+            return self.local_cli(arg)
         if code == 22 and len(arg) == 1:
             return [struct.pack("<4BI12s40s20sBB", 13, 14, 32, len(self.slots), self.pin,
                                 b"3 Dec 2026", b"ESP32 Mock", b"1.0 mock", self.repeat, self.path_mode)]
@@ -357,7 +399,7 @@ class Radio:
             self.override = arg
         elif (code == 19 and arg == b"reboot") or (code == 51 and arg == b"reset"):
             if code == 51:
-                self.__init__()
+                self.__init__(self.password)
             self.people = {key: row for key, row in self.people.items() if row[32]}
             self.anon_slots.clear()
             self.restarting = True
@@ -444,7 +486,7 @@ def checked_host(headers, port):
 class Mock:
     def __init__(self, args):
         self.args = args
-        self.radio = Radio()
+        self.radio = Radio(args.password)
         self.owner = self.owner_sid = None
         self.ws_running = False
         self.sessions = {}
@@ -501,7 +543,7 @@ class Mock:
                 return reply(429, error="locked", retry_s=math.ceil(self.locked - t))
             form = headers.get("content-type", "").split(";")[0] == "application/x-www-form-urlencoded"
             supplied = parse_qs(body.decode()).get("password", []) if form else []
-            if len(supplied) != 1 or not secrets.compare_digest(supplied[0].encode(), self.args.password.encode()):
+            if len(supplied) != 1 or not secrets.compare_digest(supplied[0].encode(), self.radio.password.encode()):
                 self.failures += 1
                 if self.failures >= 5:
                     wait = min(300, 5 << min(self.failures - 5, 6))
@@ -591,9 +633,10 @@ class Mock:
                 else:
                     for frame in self.radio.command(data, writer):
                         send_frame(writer, frame)
-                    if self.radio.restarting:
-                        self.radio.restarting = False
-                        self.radio.start = time.monotonic()
+                    if self.radio.restarting or self.radio.revoked:
+                        if self.radio.restarting:
+                            self.radio.start = time.monotonic()
+                        self.radio.restarting = self.radio.revoked = False
                         for session in list(self.sessions):
                             self.revoke(session)
                         return

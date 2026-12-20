@@ -25,6 +25,7 @@ ASSETS = {
     '<script src="protocol.js"></script>': ("protocol.js", "script"),
     '<script src="history.js"></script>': ("history.js", "script"),
     '<script src="settings.js"></script>': ("settings.js", "script"),
+    '<script src="console.js"></script>': ("console.js", "script"),
     '<script src="admin.js"></script>': ("admin.js", "script"),
     '<script src="app.js"></script>': ("app.js", "script"),
 }

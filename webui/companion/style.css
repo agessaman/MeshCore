@@ -88,7 +88,7 @@ nav [aria-current] { color:white; background:#343a40; box-shadow:inset 0 -3px #6
 #notice, #volatile { padding:.5rem 1rem; background:var(--card); color:var(--blue); border-bottom:1px solid var(--rule) }
 section, article, aside, #log, #panels, #settingsIndex, #admin, .term-buffer { min-height:0; flex:1 }
 #chats, #device { display:grid; grid-template-rows:100%; grid-template-columns:clamp(19rem,29%,25rem) 1fr }
-main, article, aside, #remoteTools, #consoleForm, .term { display:flex; flex-direction:column }
+main, article, aside, #remoteTools, .console, .term { display:flex; flex-direction:column }
 aside, #settingsIndex, .listing { background:var(--card); border-right:1px solid var(--rule) }
 .search { position:relative; padding:1rem }
 .search svg { position:absolute; left:1.75rem; color:var(--muted) }
@@ -211,10 +211,12 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 #reportRows { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1.5rem 2.5rem }
 #reportRows h4 { font-size:.9375rem; color:var(--blue); padding-bottom:.5rem }
 #reportRows dt { padding-right:.5rem }
-#remoteTools:has(#consoleForm:not([hidden])) { height:100% }
-#remoteTools > :not(#consoleForm) { flex:none }
-#consoleForm { flex:1; min-height:18rem; gap:.5rem }
-#remoteTools:has(#consoleForm:not([hidden])) + #remoteResult { display:none }
+#remoteTools:has(.console:not([hidden])) { height:100% }
+#remoteTools > :not(.console) { flex:none }
+#localConsoleForm { height:clamp(21rem, 52dvh, 34rem) }
+#privateReply code { display:block; margin-top:1rem; white-space:pre-wrap }
+.console { flex:1; min-height:18rem; gap:.5rem }
+#remoteTools:has(.console:not([hidden])) + #remoteResult { display:none }
 #moreNeighbors { margin-top:1rem }
 #remoteResult:not(:empty) {
   position:sticky; bottom:0; margin-top:1rem; background:var(--card);
@@ -228,42 +230,42 @@ dialog::backdrop { background:rgba(0,0,0,.55) }
 }
 .term-hd, .term-line { padding:.5rem .75rem }
 .term-hd { background:#11161d; border-bottom:1px solid #202832 }
-.term button, #quick { background:transparent; color:var(--dim); border-color:#566474; font:inherit; padding:.125rem .5rem }
+.term button, .term select { background:transparent; color:var(--dim); border-color:#566474; font:inherit; padding:.125rem .5rem }
 .term button { flex:none }
-.term button:hover, #quick:hover { color:white; border-color:var(--dim) }
-#quick { width:16rem; margin-right:auto; text-overflow:ellipsis }
-#quick option { background:#11161d }
+.term button:hover, .term select:hover { color:white; border-color:var(--dim) }
+.term select { width:16rem; margin-right:auto; text-overflow:ellipsis }
+.term select option { background:#11161d }
 .term-buffer { position:relative }
-#transcript { height:100%; padding:.75rem; white-space:pre-wrap; overflow:auto; outline-offset:-3px }
-#transcript .prompt { color:white; margin-top:.6em }
-#transcript .prompt:before { content:"> "; color:var(--green) }
-#transcript .reply { color:#7ee787 }
-#transcript .error { color:#ff7b72 }
-#transcript .sys { color:var(--dim) }
-#suggestions {
+.term [role=log] { height:100%; padding:.75rem; white-space:pre-wrap; overflow:auto; outline-offset:-3px }
+.term [role=log] .prompt { color:white; margin-top:.6em }
+.term [role=log] .prompt:before { content:"> "; color:var(--green) }
+.term [role=log] .reply { color:#7ee787 }
+.term [role=log] .error { color:#ff7b72 }
+.term [role=log] .sys { color:var(--dim) }
+.term [role=listbox] {
   position:absolute; inset:auto 0 0; max-height:100%; overflow:auto; background:#0e131a;
   border-top:1px solid #202832; box-shadow:0 -10px 24px rgba(0,0,0,.55);
 }
-#suggestions [role=option] { display:flex; align-items:baseline; gap:.75rem; padding:.45rem .75rem; cursor:pointer }
-#suggestions b { font-weight:500; color:#cfe3ff; white-space:pre-wrap }
-#suggestions strong { color:var(--focus) }
-#suggestions small { color:var(--dim); font-size:.9em }
-#suggestions [aria-selected=true], #suggestions [role=option]:hover { background:#1e2b3a; box-shadow:inset 3px 0 var(--focus) }
-#cliStatus:not(:empty) { padding:.375rem .75rem; color:#e3b341 }
+.term [role=listbox] [role=option] { display:flex; align-items:baseline; gap:.75rem; padding:.45rem .75rem; cursor:pointer }
+.term [role=listbox] b { font-weight:500; color:#cfe3ff; white-space:pre-wrap }
+.term [role=listbox] strong { color:var(--focus) }
+.term [role=listbox] small { color:var(--dim); font-size:.9em }
+.term [role=listbox] [aria-selected=true], .term [role=listbox] [role=option]:hover { background:#1e2b3a; box-shadow:inset 3px 0 var(--focus) }
+.term [role=status]:not(:empty) { padding:.375rem .75rem; color:#e3b341 }
 .term-line { color:var(--green); background:#0e131a; border-top:1px solid #202832; border-radius:0 0 11px 11px }
-#commandPrefix { color:white }
-#command {
+.command-prefix { color:white }
+.term input {
   flex:1; margin:0; padding:0; border:0; border-radius:0; background:none; font:inherit; color:white; caret-color:var(--green);
 }
-#command:focus-visible { outline:none }
-.term-line:has(#command:focus-visible) { box-shadow:inset 0 0 0 2px var(--focus) }
-#command::placeholder { color:var(--dim) }
-#cliRun { margin-left:auto }
-#cliRun:hover { color:var(--green) }
+.term input:focus-visible { outline:none }
+.term-line:has(input:focus-visible) { box-shadow:inset 0 0 0 2px var(--focus) }
+.term input::placeholder { color:var(--dim) }
+.term-line button { margin-left:auto }
+.term-line button:hover { color:var(--green) }
 #compose { border-top:1px solid var(--rule) }
 #body { margin:0; flex:1 }
 #compose button, #body { min-height:2.75rem }
-#back, #jump, #fetchHelp:empty, #command:disabled, #commandPrefix:empty { display:none }
+#back, #jump, #fetchHelp:empty, .term input:disabled, .command-prefix:empty { display:none }
 #panels { padding:1.5rem max(1rem, (100% - 43rem)/2) 3rem }
 .actions { margin-top:.75rem; flex-wrap:wrap }
 .directory { display:grid; grid-template-columns:clamp(25rem,37%,32rem) 1fr; grid-template-rows:100% }
@@ -436,8 +438,8 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .nearbyRow .badge { display:none }
   .nearbyRow small { font-size:.8125rem }
   .term-hd, .term-line { padding:.375rem .5rem; gap:.375rem }
-  .term button, #quick { padding-inline:.375rem; min-height:44px }
-  #suggestions [role=option] { flex-wrap:wrap; gap:0 .75rem }
+  .term button, .term select { padding-inline:.375rem; min-height:44px }
+  .term [role=listbox] [role=option] { flex-wrap:wrap; gap:0 .75rem }
   #admin { padding:.75rem }
   #remotePanels { margin:.5rem 0 .75rem }
 }
@@ -452,7 +454,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
   .pair { grid-template-columns:1fr }
   #chatActions { flex-direction:column }
   .term-hd { flex-wrap:wrap }
-  #quick { width:100% }
+  .term select { width:100% }
   .term-hd button { flex:auto }
   .nearbyRow { grid-template-columns:1fr }
   .nearbyRow .buttons { display:flex; flex-wrap:wrap }
@@ -467,7 +469,7 @@ output { display:block; font-size:.9375rem; color:var(--good) }
 }
 @media (pointer:coarse), (max-width:34rem) {
   .term-line { font-size:1rem }
-  #suggestions [role=option] { min-height:44px }
+  .term [role=listbox] [role=option] { min-height:44px }
 }
 @media (pointer:coarse) {
   button, input, select, .check { min-height:44px }
