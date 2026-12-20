@@ -1035,6 +1035,12 @@ void MyMesh::begin() {
   // roles keeps its MQTT/WiFi setup. Only the stored companion SSID is adopted,
   // never the compile-time WIFI_SSID placeholder.
   _observer.loadPrefs(_store->getPrimaryFS(), _prefs.wifi_ssid, _prefs.wifi_pwd);
+#endif
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS) && defined(ENABLE_COMPANION_WEB_UI)
+  // Decide after the one-time import and before either station owner starts.
+  if (companion_web.selectWifiSetup()) return;
+#endif
+#ifdef WITH_MQTT_BRIDGE
   _observer.begin(this, _radio, _ms, _mgr, getRTCClock(), &self_id);
 #endif
 }

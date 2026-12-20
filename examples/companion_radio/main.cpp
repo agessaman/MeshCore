@@ -323,6 +323,12 @@ void setup() {
   }
   // only start wifi if enabled and ssid is not empty
   wifi_enabled = the_mesh.getNodePrefs()->wifi_enabled;
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS) && defined(ENABLE_COMPANION_WEB_UI)
+  if (companion_web.inWifiSetup()) {
+    board.setInhibitSleep(true);
+    wifi_enabled = false;
+  }
+#endif
   if (wifi_enabled && wifi_ssid[0]) {
 #if defined(ESP32)
     board.setInhibitSleep(true);   // prevent sleep when WiFi is active
@@ -362,7 +368,10 @@ void setup() {
 
 #if defined(ESP32) && defined(ENABLE_COMPANION_WS)
   companion_web.begin(FIRMWARE_VERSION);
-  interface_manager.addInterface(InterfaceType::WebSocket, &companion_web.interface());
+#ifdef ENABLE_COMPANION_WEB_UI
+  if (!companion_web.inWifiSetup())
+#endif
+    interface_manager.addInterface(InterfaceType::WebSocket, &companion_web.interface());
 #endif
 
 // add usb interface
@@ -397,6 +406,13 @@ void setup() {
 #endif
 
 #ifdef DISPLAY_CLASS
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS) && defined(ENABLE_COMPANION_WEB_UI)
+  if (companion_web.inWifiSetup()) {
+    if (disp) companion_web.showWifiSetup(*disp);
+    board.onBootComplete();
+    return;
+  }
+#endif
   ui_task.begin(disp, &sensors, the_mesh.getNodePrefs(), &interface_manager, &the_mesh, the_mesh.getBLEPin(), FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
   the_mesh.setListener(&ui_task);
 #ifdef WITH_MQTT_BRIDGE
@@ -436,7 +452,10 @@ static void loopDuringDisplayRefresh() {
 void loop() {
   loopCore();
 #ifdef DISPLAY_CLASS
-  ui_task.loop();
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS) && defined(ENABLE_COMPANION_WEB_UI)
+  if (!companion_web.inWifiSetup())
+#endif
+    ui_task.loop();
 #endif
   rtc_clock.tick();
   board.loop();

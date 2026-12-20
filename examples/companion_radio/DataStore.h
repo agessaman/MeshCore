@@ -36,6 +36,9 @@ public:
   bool saveMainIdentity(const mesh::LocalIdentity &identity);
   void loadPrefs(NodePrefs& prefs);
   bool savePrefs(NodePrefs& prefs);
+#if defined(ESP32) && defined(ENABLE_COMPANION_WEB_UI) && !defined(WITH_MQTT_BRIDGE)
+  bool saveSetupPrefs(NodePrefs& prefs);
+#endif
   void loadContacts(DataStoreHost* host);
   void saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c) = NULL);
   void loadChannels(DataStoreHost* host);

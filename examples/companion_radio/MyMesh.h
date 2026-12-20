@@ -120,6 +120,9 @@ public:
   int getDiagQueueSize() override;
   void formatDiagRadio(char* reply) override;
 
+#if defined(ESP32) && defined(ENABLE_COMPANION_WS) && defined(ENABLE_COMPANION_WEB_UI)
+  bool saveSetupWifi(const class CompanionWifiSetup& trial);
+#endif
 #ifdef WITH_MQTT_BRIDGE
   const CompanionObserver& getObserver() const { return _observer; }
 

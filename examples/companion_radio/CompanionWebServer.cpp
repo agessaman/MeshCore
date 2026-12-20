@@ -94,7 +94,7 @@ static constexpr auto webRandom = esp_random;
 CompanionWebServer::CompanionWebServer()
     : _http(COMPANION_HTTP_PORT), _wsServer(COMPANION_WS_PORT), _auth(webRandom) {}
 
-static bool generatePassword(char (&password)[13]) {
+bool CompanionWebServer::generatePassword(char (&password)[13]) {
 #ifndef NETWORK_PREFER_ETHERNET
   // Enable RF entropy even when the station has no configured SSID.
   bool startRadio = WiFi.getMode() == WIFI_MODE_NULL;
@@ -132,6 +132,12 @@ void CompanionWebServer::closeRevokedSocket() {
 }
 
 bool CompanionWebServer::handleCommand(const char* command, char* reply) {
+#ifdef ENABLE_COMPANION_WEB_UI
+  if (!strcmp(command, "wifi.setup")) {
+    requestWifiSetup(reply);
+    return true;
+  }
+#endif
   if (strcmp(command, "get web.password") == 0) {
     Lock lock(_mutex);
     sprintf(reply, "> %s", _password.value()[0] ? _password.value() : "(unavailable)");
@@ -173,7 +179,7 @@ bool CompanionWebServer::handleCommand(const char* command, char* reply) {
   return true;
 }
 
-static void sendJson(AsyncWebServerRequest* request, int status, const String& json, const String& cookie = "") {
+void CompanionWebServer::sendJson(AsyncWebServerRequest* request, int status, const String& json, const String& cookie) {
   auto* response = request->beginResponse(status, "application/json", json);
   response->addHeader("Cache-Control", "no-store");
   if (cookie.length()) response->addHeader("Set-Cookie", cookie);
@@ -365,6 +371,9 @@ void CompanionWebServer::begin(const char* version) {
   else if (!_password.value()[0]) Serial.println("Web password unavailable. Use web.password reset.");
   else if (_password.announce()) Serial.printf("Web password: %s\n", _password.value());
 
+#ifdef ENABLE_COMPANION_WEB_UI
+  if (_setup) return startWifiSetup();
+#endif
   _version = version;
   _http.routes.addMiddleware([this](AsyncWebServerRequest* r, ArMiddlewareNext next) { checkRequest(r, next, false); });
   _wsServer.routes.addMiddleware([this](AsyncWebServerRequest* r, ArMiddlewareNext next) { checkRequest(r, next, true); });
@@ -379,6 +388,10 @@ void CompanionWebServer::begin(const char* version) {
 }
 
 void CompanionWebServer::loop(const char* nodeName) {
+#ifdef ENABLE_COMPANION_WEB_UI
+  if (_setup) return loopWifiSetup();
+  if (_setupRequestedAt && millis() - _setupRequestedAt >= 10000) ESP.restart();
+#endif
   uint32_t now = millis();
   if (now - _lastCheck < 1000) return;
   _lastCheck = now;
