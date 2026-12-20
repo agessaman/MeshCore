@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MeshCore Wi-Fi setup</title>
+<style>
+:root {font:1rem/1.45 system-ui,sans-serif;background:#f8f9fa;color:#212529;--field:white;--muted:#565e66;--error:#b02a37;--link:#0a53be}
+@media(prefers-color-scheme:dark) {
+  :root {color-scheme:dark;background:#1a1a1a;color:#e9ecef;--field:#3d3d3d;--muted:#adb5bd;--error:#f1aeb5;--link:#9ec5fe}
+}
+body {max-width:26rem;margin:2rem auto;padding:0 1rem;overflow-wrap:anywhere}
+h1 {font-size:1.35rem;margin:0}
+p,small {color:var(--muted);margin:.35rem 0}
+small {display:block;font-size:.875rem}
+label {font-weight:600;display:block;margin:1rem 0 .25rem}
+button,input,select {font:inherit;box-sizing:border-box;min-width:0;min-height:44px;width:100%;padding:.5rem .65rem;border:1px solid #89939d;border-radius:.375rem;background:var(--field);color:inherit}
+button {cursor:pointer;font-weight:600}
+button:disabled {opacity:.65;cursor:default}
+:focus-visible {outline:3px solid #6ea8fe;outline-offset:2px}
+div {display:flex;gap:.5rem}
+#scan {width:auto;flex:none}
+code {white-space:nowrap}
+#save {background:#0b63e2;color:white;border:none;margin:1.25rem 0 .5rem}
+#message {font-weight:600}
+.error {color:var(--error)}
+a {color:var(--link);display:block;padding:.5rem 0}
+</style>
+<h1>MeshCore Wi-Fi setup</h1>
+<form id="setup" method="post" autocomplete="off">
+  <p>Connect your radio to a 2.4 GHz network.</p>
+  <label for="nearby">Nearby networks</label>
+  <div>
+    <select id="nearby" disabled><option>Scanning…</option></select>
+    <button type="button" id="scan" disabled>Rescan</button>
+  </div>
+  <label for="ssid">Network name (SSID)</label>
+  <input id="ssid" name="ssid" required maxlength="32" autocapitalize="none" spellcheck="false" placeholder="Choose above or type a name">
+  <label for="password">Wi-Fi password</label>
+  <input id="password" name="password" type="password" maxlength="63" aria-describedby="hint">
+  <small id="hint">Leave blank for an open network.</small>
+  <label for="web">MeshCore web password</label>
+  <input id="web" name="web" type="password" required maxlength="64" aria-describedby="how">
+  <small id="how">Check the radio display on first boot or run <code>get web.password</code> on the USB console.</small>
+  <button id="save" disabled>Connect and save</button>
+</form>
+<p id="message" role="status"></p>
+<section id="result" hidden>
+  <p>Rejoin your Wi-Fi. After the radio restarts, open one of these addresses in your browser.</p>
+</section>
+<script>
+const el = id => document.getElementById(id)
+const form = el('setup'), list = el('nearby'), scan = el('scan'), save = el('save')
+let timer, limit = 32
+// A channel change can strand a request. Recover by reading status, never
+// by resending credentials.
+async function request(path, options = {}) {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5000)
+  try {
+    return await fetch(path, {...options, signal:controller.signal, cache:'no-store'})
+  } finally { clearTimeout(timeout) }
+}
+function show(text, error = false) {
+  el('message').textContent = text
+  el('message').className = error ? 'error' : ''
+}
+function busy(value) {
+  for (const control of form.elements) control.disabled = value
+}
+function retry() {
+  show('Waiting for the radio. Stay connected to the MeshCore setup network.', true)
+  timer = setTimeout(refresh, 1600)
+}
+async function refresh() {
+  try {
+    const data = await (await request('/status')).json()
+    if (data.state === 'joined') {
+      form.reset()
+      form.hidden = true
+      show('Connected. The setup network will close shortly.')
+      el('result').hidden = false
+      for (const host of [data.ip, data.mdns].filter(Boolean)) {
+        const link = document.createElement('a')
+        link.textContent = link.href = 'http://' + host + (data.port === 80 ? '' : ':' + data.port) + '/'
+        el('result').append(link)
+      }
+      return
+    }
+    if (data.state === 'joining' || data.networks === null) {
+      busy(true)
+      show(data.state === 'joining' ? 'Testing Wi-Fi. Stay on this network for up to 25 seconds.' : 'Scanning for networks…')
+      timer = setTimeout(refresh, 1000)
+      return
+    }
+    limit = data.limit
+    busy(false)
+    list.replaceChildren(new Option(data.networks.length ? 'Choose a network' : 'No networks found', ''))
+    for (const n of data.networks) {
+      list.add(new Option(n.ssid + ' · ' + n.rssi + ' dBm · ' + (n.secure ? 'Secured' : 'Open'), n.ssid))
+    }
+    list.disabled = !data.networks.length
+    if (el('ssid').value) list.value = el('ssid').value
+    if (data.state === 'failed') show('Could not connect. Check the network name and Wi-Fi password, then try again.', true)
+    else if (data.state === 'save_failed') show('Could not save. Check the web password and available flash space.', true)
+    else show('')
+  } catch { retry() }
+}
+list.onchange = () => {
+  if (list.value) {
+    el('ssid').value = list.value
+    el('password').value = ''
+    el('password').focus()
+  }
+}
+el('ssid').oninput = () => list.selectedIndex = 0
+scan.onclick = async () => {
+  clearTimeout(timer)
+  busy(true)
+  try {
+    const response = await request('/scan', {method:'POST'})
+    if (!response.ok) throw Error()
+    refresh()
+  } catch { retry() }
+}
+form.onsubmit = async event => {
+  event.preventDefault()
+  const bytes = id => new TextEncoder().encode(el(id).value).length
+  if (bytes('ssid') > limit) return show('Use a network name up to ' + limit + ' bytes long.', true)
+  const length = bytes('password')
+  if (length && (length < 8 || length > 63)) return show('Use 8 to 63 bytes for the Wi-Fi password.', true)
+  const body = new URLSearchParams(new FormData(form))
+  clearTimeout(timer)
+  busy(true)
+  show('Checking the web password…')
+  try {
+    const response = await request('/save', {method:'POST',body})
+    if (response.ok || response.status === 409) return refresh()
+    busy(false)
+    if (response.status === 403) return show('Open the setup address in your browser and try again.', true)
+    const data = await response.json()
+    if (response.status === 401) {
+      el('web').select()
+      show('Incorrect MeshCore web password. Try again.', true)
+    } else if (data.retry_s) show('Too many attempts. Try again in ' + data.retry_s + ' seconds.', true)
+    else if (response.status === 503) show('Web password unavailable. Use the USB console to reset it.', true)
+    else show('Check the network name and passwords, then try again.', true)
+  } catch { retry() }
+}
+refresh()
+</script>
+</html>

@@ -45,6 +45,7 @@ public:
   bool handleCommand(uint32_t sender_timestamp, const char* command, char* reply);
 
   const MQTTPrefs* prefs() const { return _config.prefs(); }
+  bool configHeld() const { return _config.isHeld(); }
   bool isBridgeRunning() const;
   int queueSize() const;
   // Slots currently connected / configured, for the UI. -1 when not running.

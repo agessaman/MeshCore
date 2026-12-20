@@ -37,6 +37,13 @@ public:
 #ifdef NETWORK_PREFER_ETHERNET
   static void seedRandom();
 #endif
+#ifdef ENABLE_COMPANION_WEB_UI
+  bool selectWifiSetup();
+  bool inWifiSetup() const { return _setup != nullptr; }
+#ifdef DISPLAY_CLASS
+  void showWifiSetup(class DisplayDriver& display);
+#endif
+#endif
   void begin(const char* version);
   bool linkUp() const { return _endpoint.address != 0; }
   void loop(const char* nodeName);
@@ -55,6 +62,17 @@ private:
   uint32_t _lastCheck = 0;
   bool _provision = false;
 
+#ifdef ENABLE_COMPANION_WEB_UI
+  struct Setup;
+  Setup* _setup = nullptr;
+  uint32_t _setupRequestedAt = 0;
+  void requestWifiSetup(char* reply);
+  void startWifiSetup();
+  void loopWifiSetup();
+  void setupRequest(AsyncWebServerRequest* request);
+#endif
+  static bool generatePassword(char (&password)[13]);
+  static void sendJson(AsyncWebServerRequest* request, int status, const String& json, const String& cookie = "");
   struct Upgrade;
   void provision();
   void closeRevokedSocket();

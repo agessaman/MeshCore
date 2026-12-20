@@ -208,7 +208,43 @@ bool DataStore::saveMainIdentity(const mesh::LocalIdentity &identity) {
   return identity_store.save("_main", identity);
 }
 
+#if defined(ESP32) && defined(ENABLE_COMPANION_WEB_UI) && !defined(WITH_MQTT_BRIDGE)
+static constexpr char setupTemp[] = "/prefs.wifi.tmp";
+static constexpr char setupBackup[] = "/prefs.wifi.bak";
+
+// A full filesystem must not truncate the previous network or other settings.
+// Read the staged image through the same parser that will run on reboot.
+bool DataStore::saveSetupPrefs(NodePrefs& prefs) {
+  File file = openWrite(_fs, setupTemp);
+  if (!file) return false;
+  bool ok = prefs.saveSerial(file);
+  file.close();
+  file = openRead(setupTemp);
+  NodePrefs check;
+  ok = ok && file && check.loadSerial(file) && check.wifi_enabled &&
+       !strcmp(check.wifi_ssid, prefs.wifi_ssid) && !strcmp(check.wifi_pwd, prefs.wifi_pwd);
+  file.close();
+
+  bool replacing = _fs->exists("/prefs.json");
+  if (ok && replacing) ok = _fs->rename("/prefs.json", setupBackup);
+  if (ok && _fs->rename(setupTemp, "/prefs.json")) {
+    if (replacing) _fs->remove(setupBackup);
+    return true;
+  }
+  if (ok && replacing) _fs->rename(setupBackup, "/prefs.json");
+  _fs->remove(setupTemp);
+  return false;
+}
+#endif
+
 void DataStore::loadPrefs(NodePrefs& prefs) {
+#if defined(ESP32) && defined(ENABLE_COMPANION_WEB_UI) && !defined(WITH_MQTT_BRIDGE)
+  // Power interrupted the setup save between renames.
+  if (_fs->exists(setupBackup)) {
+    if (!_fs->exists("/prefs.json")) _fs->rename(setupBackup, "/prefs.json");
+    else _fs->remove(setupBackup);
+  }
+#endif
   if (_fs->exists("/prefs.json")) {
     File file = openRead(_fs, "/prefs.json");
     if (file) {

@@ -6,12 +6,81 @@ companion protocol over a WebSocket. Both features are opt-in. The
 [ThinkNode M7](#thinknode-m7-ethernet-companion-with-mqtt-observer)
 observer builds also publish heard packets to MQTT.
 
+## Set up Wi-Fi
+
+On a Wi-Fi companion web build with no configured SSID, the radio starts a
+temporary WPA2 network named `MeshCore-XXXX`. The four hex digits come from
+the first two bytes of its public key. A saved SSID (including an open
+network), an effective plain-build `WIFI_SSID` default, or `wifi.enabled 0`
+on a plain build prevents automatic setup. Losing a configured network never
+opens setup. The Ethernet-first ThinkNode M7 only enters setup on request so
+an unplugged cable cannot interrupt normal Ethernet discovery or failover.
+
+1. Find the setup network name and 12-character **Key** on the display or
+   the USB console at 115200 baud. A display also shows **Web** for a new,
+   unclaimed web password. On a headless Waveshare, first boot needs USB to
+   read the two secrets. If you missed the boot output, run `wifi.setup`
+   during setup to see the current network and key, then `get web.password`.
+2. Join the setup network with **Key** and stay connected if the phone
+   warns that it has no internet. Open [http://192.168.4.1/](http://192.168.4.1/)
+   in a browser if the captive page does not open or closes early.
+3. Choose a nearby 2.4 GHz network or type its name, including any spaces.
+   **Rescan** updates signal strength and security. The name can use up to
+   32 UTF-8 bytes on plain web builds or 31 on observers. Enter the Wi-Fi
+   password (8–63 bytes) or leave it blank for an open network. Enter the
+   separate **MeshCore web password** and choose **Connect and save**.
+4. Stay on the setup network while the radio tries to get an address. If
+   the AP changes channels, reconnect and reopen the same page. A failed
+   join takes up to 25 seconds and leaves the saved credentials intact.
+   Check both the name and Wi-Fi password and retry.
+5. Copy the IP and `.local` addresses shown on success. The setup network
+   stays up for 30 seconds before a restart. Rejoin your LAN and log in
+   with the web password. DHCP can assign a different address after restart.
+   On the M7, Ethernet still takes priority. Use `get link.status` there
+   or `get wifi.ip` on Wi-Fi to check the current IP.
+
+### Change networks or cancel setup
+
+With credentials already saved, run `wifi.setup` on USB or in **Settings →
+Local Console**. Have the web password handy. Copy the temporary key from the
+reply before the radio restarts in ten seconds. The command is local only.
+It requests one setup boot and keeps the old network until a trial succeeds.
+To cancel before saving, restart the radio or wait ten minutes. Automatic
+first-boot setup stays available while the radio has no credentials. A new
+setup boot uses a fresh key, so you may need to forget the old network.
+
+### What runs during setup
+
+Setup runs before the normal station owner, MQTT, the companion UI and its
+WebSocket start. The AP serves a separate gzipped page from flash on port 80.
+Wildcard DNS and HTTP listen on its address. Captive GET probes redirect to
+the numeric address. POST requests require that Host and its exact HTTP
+Origin. Use a regular browser if the captive window omits the Origin header.
+Anyone with the setup key can see the scan and connection status. Keep the
+key private. The portal uses HTTP over WPA2.
+
+The radio scans asynchronously and returns up to 16 results. It checks the
+web password against `/web_auth` with the normal login throttle before
+trying a network. Only a successful association with a DHCP lease and
+still-valid authorization can save. Setup does not sign the browser into the
+companion or stop first-boot password announcements. Plain builds store the
+network in `/prefs.json` and enable Wi-Fi. Observer builds update only
+`/mqtt.json` through the observer configuration store after the usual
+one-time import. If the observer has preserved an unreadable or unsupported
+configuration, setup stays off to protect that file.
+
+The setup asset has a separate 4 KiB compressed budget. To test the shipped
+page locally, run `python3 scripts/generate_companion_web.py`, then
+`python3 scripts/generate_companion_web.py --check` and
+`node scripts/companion_wifi_setup_test.js` with Playwright and Chromium
+installed. Set `CHROMIUM_PATH` to select a local browser executable.
+
 ## Build flags
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `ENABLE_COMPANION_WS` | off | Enable the HTTP server, login and the WebSocket transport. Requires `ENABLE_WIFI_INTERFACE`. |
-| `ENABLE_COMPANION_WEB_UI` | off | Embed and serve the browser client at `/` (gzipped, at most 64 KiB of flash). Requires `ENABLE_COMPANION_WS`. |
+| `ENABLE_COMPANION_WEB_UI` | off | Embed the browser client at `/` (gzipped, at most 64 KiB of flash) and enable Wi-Fi setup. Requires `ENABLE_COMPANION_WS`. |
 | `COMPANION_HTTP_PORT` | 80 | Serves the UI, login and session API. |
 | `COMPANION_WS_PORT` | 8765 | WebSocket listener for companion frames. Deliberately not the TCP app port (5000). |
 | `COMPANION_WS_ALLOWED_ORIGIN` | unset | Extra allowed `Origin` (exact string). The UI's own origin is always allowed. |
@@ -275,9 +344,10 @@ On the Waveshare S3 LR1121 web build, connect the Tiny-Adapter to USB and open
 the USB-CDC serial port at 115200 baud. Send `get web.password` followed by
 Enter (CR or LF). This build leaves the binary USB interface disabled, so the
 text console works immediately, even before Wi-Fi is configured. Input is not
-echoed. On the Waveshare observer build, automatic generation waits for the
-observer to turn on Wi-Fi. You can set a password over USB before then. The
-M7 can generate and reset its password without Wi-Fi.
+echoed. On the Waveshare observer build, setup mode starts Wi-Fi for password
+generation when there is no SSID. With an SSID, generation waits for the
+observer to start Wi-Fi. The M7 can generate and reset its password without
+Wi-Fi.
 
 ## Security
 
@@ -297,6 +367,9 @@ target.
 
 ### Connect
 
+For browser setup, follow [Set up Wi-Fi](#set-up-wi-fi). To configure over USB
+or check credentials carried over from a previous role, use these steps.
+
 1. Connect the Tiny-Adapter and open the USB text console at 115200 baud.
    Check `get wifi.ssid`. The observer uses its existing `/mqtt.json`. If
    that file has no SSID, it imports a saved companion SSID and password
@@ -308,14 +381,13 @@ target.
    `WIFI_SSID` / `WIFI_PWD` build defaults. No broker is needed to log in.
 3. Once Wi-Fi starts, use `get web.password` over USB. This separate
    password lives in `/web_auth`. Automatic generation and `web.password reset`
-   need the radio on. With no SSID, configure Wi-Fi first or use
-   `set web.password <password>` over USB.
+   need the radio on. Setup mode supplies this on a fresh board.
 4. Run `get wifi.ip` and open `http://<station-ip>/` on a trusted LAN.
    The companion advertises HTTP on port 80 over mDNS. The browser obtains a
    single-use ticket for port 8765. Only one WebSocket client can own the
    companion at a time. TCP 5000 is disabled. Port 80 stays reserved for
-   other observer roles. This companion has no setup AP, webconfig panel
-   or OTA upload page.
+   other observer roles. The setup AP runs only during a setup boot. The
+   companion has no repeater webconfig panel or OTA upload page.
 5. In **Settings → Local Console**, try `get mqtt.status` and
    `get mqtt1.diag`. The browser checks `get mqtt.packets` using companion
    command 66. Either `> on` or `> off` in reply 29 enables observer commands.
@@ -360,8 +432,9 @@ Each application slot holds 3,342,336 bytes. SPIFFS has 1.5 MiB.
    for its exclusive WebSocket. Port 5000 and the legacy Ethernet companion
    transport are disabled. In **Settings → Local Console**, choose
    **Network status** or run `get link.diag` to inspect fallback selection.
-3. Ethernet needs no Wi-Fi settings. For optional fallback, use
-   `set wifi.ssid <network>`, `set wifi.pwd <password>` and `reboot`.
+3. Ethernet needs no Wi-Fi settings. For optional fallback, run `wifi.setup`
+   for a temporary Wi-Fi-only setup boot, or use `set wifi.ssid <network>`,
+   `set wifi.pwd <password>` and `reboot` on the console.
    Both network options share the observer's existing configuration and
    companion credential import rules.
 
