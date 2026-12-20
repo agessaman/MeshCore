@@ -187,7 +187,7 @@ static int check(const char* host, const char* origin, unsigned port = 80, bool 
 }
 
 TEST(WebRequest, ObserverAllowsAddressReuseForBothListeners) {
-  EXPECT_EQ(8080, COMPANION_HTTP_PORT);
+  EXPECT_EQ(80, COMPANION_HTTP_PORT);
   EXPECT_EQ(8765, COMPANION_WS_PORT);
   EXPECT_TRUE(TcpListenerPorts::reuseAddress(COMPANION_HTTP_PORT));
   EXPECT_TRUE(TcpListenerPorts::reuseAddress(COMPANION_WS_PORT));
@@ -278,14 +278,14 @@ TEST_F(WebAuth, OnlyExactProtocolAndUiOriginReachTicketConsumption) {
     return auth.consume(now, ticket, owner) ? 101 : 401;
   };
   const char* valid = "meshcore-companion-v1";
-  const char* ui = "http://radio:8080";
+  const char* ui = "http://radio";
   EXPECT_EQ(401, upgrade(nullptr, ui));
   EXPECT_EQ(401, upgrade("meshcore-companion-v1, other", ui));
   EXPECT_EQ(401, upgrade("other, meshcore-companion-v1", ui, true));
   EXPECT_EQ(401, upgrade("meshcore-companion-v1, meshcore-companion-v1", ui));
   EXPECT_EQ(401, upgrade(valid, nullptr));
   EXPECT_EQ(401, upgrade(valid, "http://radio:8765"));
-  EXPECT_EQ(401, upgrade(valid, "http://radio"));
+  EXPECT_EQ(401, upgrade(valid, "http://radio:8080"));
   EXPECT_EQ(421, check("other:8765", ui, 8765, false, valid, true));
   EXPECT_EQ(101, upgrade(valid, ui));
   EXPECT_STREQ(id, owner);

@@ -12,7 +12,7 @@ observer builds also publish heard packets to MQTT.
 |---|---|---|
 | `ENABLE_COMPANION_WS` | off | Enable the HTTP server, login and the WebSocket transport. Requires `ENABLE_WIFI_INTERFACE`. |
 | `ENABLE_COMPANION_WEB_UI` | off | Embed and serve the browser client at `/` (gzipped, at most 64 KiB of flash). Requires `ENABLE_COMPANION_WS`. |
-| `COMPANION_HTTP_PORT` | 80, or 8080 with `WITH_MQTT_BRIDGE` | Serves the UI, login and session API. |
+| `COMPANION_HTTP_PORT` | 80 | Serves the UI, login and session API. |
 | `COMPANION_WS_PORT` | 8765 | WebSocket listener for companion frames. Deliberately not the TCP app port (5000). |
 | `COMPANION_WS_ALLOWED_ORIGIN` | unset | Extra allowed `Origin` (exact string). The UI's own origin is always allowed. |
 | `COMPANION_WS_ALLOW_ANY_ORIGIN` | 0 | Skip the Origin check (development only). |
@@ -310,8 +310,8 @@ target.
    password lives in `/web_auth`. Automatic generation and `web.password reset`
    need the radio on. With no SSID, configure Wi-Fi first or use
    `set web.password <password>` over USB.
-4. Run `get wifi.ip` and open `http://<station-ip>:8080/` on a trusted LAN.
-   The companion advertises HTTP on 8080 over mDNS. The browser obtains a
+4. Run `get wifi.ip` and open `http://<station-ip>/` on a trusted LAN.
+   The companion advertises HTTP on port 80 over mDNS. The browser obtains a
    single-use ticket for port 8765. Only one WebSocket client can own the
    companion at a time. TCP 5000 is disabled. Port 80 stays reserved for
    other observer roles. This companion has no setup AP, webconfig panel
@@ -356,7 +356,7 @@ Each application slot holds 3,342,336 bytes. SPIFFS has 1.5 MiB.
    login. Use `get web.password` to read it later. The password, login
    sessions and tickets work with Wi-Fi off.
 2. Run `get link.status` for the selected interface and address. Open
-   `http://<address>:8080/` on a trusted LAN. The browser uses port 8765
+   `http://<address>/` on a trusted LAN. The browser uses port 8765
    for its exclusive WebSocket. Port 5000 and the legacy Ethernet companion
    transport are disabled. In **Settings → Local Console**, choose
    **Network status** or run `get link.diag` to inspect fallback selection.
