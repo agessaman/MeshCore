@@ -49,7 +49,7 @@ TEST_F(AdvertCache, PrunesLegacyFilesByTimestampAndSurvivesRestart) {
     EXPECT_EQ(0, access(path(name).c_str(), F_OK));
 }
 
-TEST_F(AdvertCache, RefreshDoesNotEvictAndInsertEvictsOneBatch) {
+TEST_F(AdvertCache, RefreshAndDeleteDoNotEvictExtraEntries) {
   ASSERT_TRUE(cache.begin(small));
   for (unsigned i = 0; i < 20; ++i) {
     ASSERT_TRUE(cache.reserve(key(i).c_str()));
@@ -61,25 +61,44 @@ TEST_F(AdvertCache, RefreshDoesNotEvictAndInsertEvictsOneBatch) {
   writeBlob(20, 101);
   EXPECT_TRUE(exists(0));
   EXPECT_FALSE(exists(1));
-  EXPECT_FALSE(exists(2));
-  // The second freed slot absorbs the next insertion without another scan.
+  EXPECT_TRUE(exists(2));
+  ASSERT_EQ(0, unlink(path(key(2)).c_str()));
   ASSERT_TRUE(cache.reserve(key(21).c_str()));
   writeBlob(21, 102);
   for (unsigned i = 0; i < 22; ++i) EXPECT_EQ(i != 1 && i != 2, exists(i));
 }
 
-TEST_F(AdvertCache, FullCacheEvictsOldestBatchPerScan) {
+TEST_F(AdvertCache, FullCacheEvictsOneOldestEntryPerInsertion) {
   for (unsigned i = 0; i < 350; ++i) writeBlob(i, i + 1);
   ASSERT_TRUE(cache.begin(1024 * 1024));
-  for (unsigned i = 350; i < 372; ++i) {
+  for (unsigned i = 350; i < 400; ++i) {
     ASSERT_TRUE(cache.reserve(key(i).c_str()));
     writeBlob(i, i + 1);
-    EXPECT_FALSE(exists(21));
-    EXPECT_TRUE(exists(22));
+    EXPECT_FALSE(exists(i - 350));
+    EXPECT_TRUE(exists(i - 349));
   }
-  ASSERT_TRUE(cache.reserve(key(372).c_str()));
-  EXPECT_FALSE(exists(43));
-  EXPECT_TRUE(exists(44));
+}
+
+TEST_F(AdvertCache, RewrittenEntriesAreSparedFromThePendingBatch) {
+  for (unsigned i = 0; i < 350; ++i) writeBlob(i, i + 1);
+  ASSERT_TRUE(cache.begin(1024 * 1024));
+  ASSERT_TRUE(cache.reserve(key(350).c_str()));  // selects 0-21, deletes 0
+  writeBlob(350, 351);
+  ASSERT_TRUE(cache.reserve(key(1).c_str()));    // refreshed
+  writeBlob(1, 352);
+  ASSERT_EQ(0, unlink(path(key(2)).c_str()));    // removed, then heard again
+  ASSERT_TRUE(cache.reserve(key(2).c_str()));
+  writeBlob(2, 353);
+  EXPECT_FALSE(exists(3));
+  for (unsigned i = 351; i < 371; ++i) {
+    ASSERT_TRUE(cache.reserve(key(i).c_str()));
+    writeBlob(i, i + 3);
+  }
+  EXPECT_TRUE(exists(1));
+  EXPECT_TRUE(exists(2));
+  size_t count = 0;
+  for (unsigned i = 0; i < 371; ++i) count += exists(i);
+  EXPECT_LE(count, 350u);
 }
 
 TEST_F(AdvertCache, LargerFilesystemsRetainMoreAdverts) {
