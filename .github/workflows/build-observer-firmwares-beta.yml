@@ -115,7 +115,8 @@ jobs:
         shell: bash
         run: |
           SHARDS=14
-          ENVS=$(grep -rhoE '^\[env:[^]]*observer_mqtt\]' platformio.ini variants/*/platformio.ini \
+          # *_companion_observer_web (browser client) builds are beta-only for now.
+          ENVS=$(grep -rhoE '^\[env:[^]]*(observer_mqtt|companion_observer_web)\]' platformio.ini variants/*/platformio.ini \
                  | sed -E 's/^\[env:(.*)\]$/\1/' | sort -u)
           echo "Discovered envs:"; echo "$ENVS"
           # ESP32-P4 envs pin pioarduino 55 (IDF 5.5), whose Arduino framework

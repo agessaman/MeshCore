@@ -366,11 +366,13 @@ fails if `ENABLE_COMPANION_WS` is combined with either.
 
 ## Waveshare companion with MQTT observer
 
-Build the experimental Waveshare ESP32-S3-LR1121 image with
-`pio run -e Waveshare_S3_LR1121_companion_observer_web`. Its `_observer_web`
-suffix keeps it out of stable and beta observer releases, which select
-`_observer_mqtt`. These workflows do not publish an OTA manifest for this
-target.
+Build the Waveshare ESP32-S3-LR1121 image with
+`pio run -e Waveshare_S3_LR1121_companion_observer_web`. The beta observer
+workflow publishes every `*_companion_observer_web` target with its own OTA
+manifest, beside the `*_companion_observer_mqtt` builds. The stable workflow
+does not, so `ota branch prod` finds no web build. Moving between a web build
+and another role needs a USB flash. A Waveshare that used another role also
+gets a new partition layout, which erases its settings.
 
 ### Connect
 
@@ -425,7 +427,7 @@ flags and scripts. These three configurations have only been build-tested.
 ## ThinkNode M7 Ethernet companion with MQTT observer
 
 Build with `pio run -e ThinkNode_M7_companion_observer_web`. This experimental
-target also stays outside the observer release workflows. It uses the M7's
+target is also in the beta observer releases. It uses the M7's
 ESP32-S3, octal PSRAM and existing 8 MB flash layout (`default_8MB.csv`).
 Each application slot holds 3,342,336 bytes. SPIFFS has 1.5 MiB.
 

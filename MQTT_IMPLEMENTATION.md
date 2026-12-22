@@ -148,6 +148,11 @@ configured brokers. Builds: `heltec_v4_companion_observer_mqtt`,
 `Xiao_S3_WIO_companion_observer_mqtt` and `Waveshare_S3_LR1121_companion_observer_mqtt`.
 Status messages carry `"role": "companion"`.
 
+Beta releases also include `*_companion_observer_web` builds for the V4, V3, Xiao S3 WIO,
+Waveshare S3 LR1121 and ThinkNode M7. They serve a browser client at `http://<device-ip>/`
+in place of the app's TCP port 5000, so the MeshCore app cannot connect over WiFi. The V3
+runs one broker slot. See [Companion web client](docs/companion_web.md).
+
 **Configuring.** Observer commands (`set mqtt1.preset ...`, `set wifi.ssid ...`,
 `set wifi.pwd ...`, `set mqtt.iata ...`, `get mqtt.status`, ...) work from the USB
 serial console (115200 baud), from the app's CLI, and from remote admin by contacts
