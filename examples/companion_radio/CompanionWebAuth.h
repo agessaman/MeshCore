@@ -55,12 +55,18 @@ public:
       if (!diff) {
         _failures = 0;
         retry = 0;
+        // Closed browsers drop the cookie but not the slot, so reuse the least recent.
+        Session* slot = _sessions;
         for (auto& session : _sessions) {
-          if (session.id[0]) continue;
-          issue(session, now, id);
-          return Result::Ok;
+          if (!session.id[0]) {
+            slot = &session;
+            break;
+          }
+          if (now - session.time > now - slot->time) slot = &session;
         }
-        return Result::Full;
+        revoke(*slot);
+        issue(*slot, now, id);
+        return Result::Ok;
       }
       if (_failures < 11) ++_failures;
       if (_failures >= 5) {
@@ -109,6 +115,14 @@ public:
     _bound = true;
     _generation = generation;
     memcpy(_owner, owner, sizeof(_owner));
+  }
+
+  // A connected socket counts as activity for the session that opened it.
+  void refreshSocket(uint32_t now, uint32_t generation) {
+    if (!_bound || generation != _generation) return;
+    for (auto& session : _sessions) {
+      if (session.id[0] && !strcmp(_owner, session.id)) session.time = now;
+    }
   }
 
   bool socketRevoked(uint32_t generation) const {

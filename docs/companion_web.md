@@ -81,11 +81,6 @@ installed. Set `CHROMIUM_PATH` to select a local browser executable.
 |---|---|---|
 | `ENABLE_COMPANION_WS` | off | Enable the HTTP server, login and the WebSocket transport. Requires `ENABLE_WIFI_INTERFACE`. |
 | `ENABLE_COMPANION_WEB_UI` | off | Embed the browser client at `/` (gzipped, at most 64 KiB of flash) and enable Wi-Fi setup. Requires `ENABLE_COMPANION_WS`. |
-
-The build compresses both pages with [zopfli](https://pypi.org/project/zopfli/) 0.4.x,
-which writes standard gzip about 5% smaller than zlib. PlatformIO builds install
-`zopfli==0.4.3` into their Python automatically when it is missing; running the
-generator by hand needs `pip install zopfli==0.4.3`.
 | `COMPANION_HTTP_PORT` | 80 | Serves the UI, login and session API. |
 | `COMPANION_WS_PORT` | 8765 | WebSocket listener for companion frames. Deliberately not the TCP app port (5000). |
 | `COMPANION_WS_ALLOWED_ORIGIN` | unset | Extra allowed `Origin` (exact string). The UI's own origin is always allowed. |
@@ -93,6 +88,11 @@ generator by hand needs `pip install zopfli==0.4.3`.
 | `COMPANION_DISABLE_TCP` | off | Do not start the TCP app interface on port 5000. Web envs set this. |
 | `COMPANION_EXCLUSIVE_SESSION` | off | Only one transport owns the companion session at a time (see below). Web envs set this. |
 | `COMPANION_MESH_IN_PSRAM` | off | Allocate the mesh object in PSRAM on boards that have it. |
+
+The build compresses both pages with [zopfli](https://pypi.org/project/zopfli/) 0.4.x,
+which writes standard gzip about 5% smaller than zlib. PlatformIO builds install
+`zopfli==0.4.3` into their Python automatically when it is missing; running the
+generator by hand needs `pip install zopfli==0.4.3`.
 
 ## HTTP API (`COMPANION_HTTP_PORT`)
 
@@ -111,8 +111,9 @@ All JSON responses use `Content-Type: application/json` and `Cache-Control: no-s
   A ticket is single-use and expires after 30 s. At most 4 outstanding tickets.
 
 Sessions are kept in RAM (up to 4, 24 h idle expiry refreshed on authenticated
-requests, monotonic `millis()` arithmetic that survives wraparound). Expired
-entries are reclaimed first; a full table returns 429. A reboot logs everyone out.
+requests and while the session's WebSocket is connected, monotonic `millis()`
+arithmetic that survives wraparound). A login with a full table evicts the least
+recently used session. A reboot logs everyone out.
 Session IDs and tickets are 128-bit random values. Wi-Fi builds use
 `esp_random()` with the radio on. The Ethernet-first M7 seeds an mbedTLS
 HMAC-DRBG from the hardware RNG with the early-boot entropy source enabled.
@@ -156,7 +157,8 @@ Serving the UI over HTTPS is not supported (mixed content).
   1009, a full receive queue with 1013.
 - Only one WebSocket client at a time. A second connection is closed with code
   4001 (`busy`); the first is not displaced, and the rejected client's later data
-  and disconnect events are ignored.
+  and disconnect events are ignored. The browser client retries every 15 s.
+- TCP keepalive drops a peer that vanished without closing after about 40 s.
 - No request or client pointer is kept across callbacks; client operations are
   synchronized with disconnect cleanup. Receive and send queues hold 8 frames
   each; `isWriteBusy()` reports a full send queue.
@@ -401,10 +403,10 @@ or check credentials carried over from a previous role, use these steps.
 
 ### Resource limits and other boards
 
-The Waveshare keeps `min_spiffs.csv`, with two 1,966,080-byte app slots
-and 128 KiB of SPIFFS. The gzipped UI lives in the app. At 350 contacts,
+The Waveshare uses `companion_4MB_384K.csv`, with two 1,835,008-byte app slots
+and 384 KiB of SPIFFS. The gzipped UI lives in the app. At 350 contacts,
 `/contacts3` uses 53,200 bytes before filesystem overhead. The advert cache
-keeps at most 20 blobs on this partition. Leave space for channels, identity,
+keeps at most 100 blobs on this partition. Leave space for channels, identity,
 `/web_auth`, `/mqtt.json` and temporary files during settings updates.
 
 On PSRAM boards the companion constructs the mesh in `setup()` after PSRAM
@@ -414,12 +416,11 @@ one broker and check `memory` and `get mqtt.stacks` during browser use and
 reconnects before adding more. The combined build limits boards without
 PSRAM to one active broker.
 
-For a local build on Heltec V4, Xiao S3 WIO or Heltec V3, copy the Waveshare
-`_companion_observer_web` section into `platformio.local.ini` and replace
-`Waveshare_S3_LR1121` throughout with `heltec_v4`, `Xiao_S3_WIO` or
-`Heltec_v3`. Each inherits its board's `_companion_observer_mqtt` settings
-and adds the shared `[esp32_observer_web]` flags and scripts. These three
-configurations have only been build-tested.
+For Heltec V4, Xiao S3 WIO or Heltec V3, build
+`heltec_v4_companion_observer_web`, `Xiao_S3_WIO_companion_observer_web` or
+`Heltec_v3_companion_observer_web`. Each inherits its board's
+`_companion_observer_mqtt` settings and adds the shared `[esp32_observer_web]`
+flags and scripts. These three configurations have only been build-tested.
 
 ## ThinkNode M7 Ethernet companion with MQTT observer
 

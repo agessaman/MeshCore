@@ -88,6 +88,8 @@ void SerialWebSocketInterface::begin(AsyncWebServer& server, const char* path, A
       WS_LOG("connect %u", id);
       _frames.transition();
       client->setCloseClientOnQueueFull(false);
+      // A phone that leaves Wi-Fi sends no FIN. Free its slot after about 40 s.
+      client->client()->setKeepAlive(10000, 3);
       // WS_EVT_DISCONNECT runs in the destructor, too late to protect a concurrent send.
       client->client()->onDisconnect([this, socket, id](void*, AsyncClient* tcp) {
         {

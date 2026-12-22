@@ -259,8 +259,6 @@ void CompanionWebServer::login(AsyncWebServerRequest* request) {
     sendJson(request, 503, "{\"ok\":false,\"error\":\"password_unavailable\"}");
   } else if (result == Result::Ok) {
     sendJson(request, 200, OK_JSON, String("mc_session=") + id + "; Path=/; HttpOnly; SameSite=Strict");
-  } else if (result == Result::Full) {
-    sendJson(request, 429, "{\"ok\":false,\"error\":\"sessions_full\"}");
   } else if (result == Result::Locked) {
     sendJson(request, 429, String("{\"ok\":false,\"error\":\"locked\",\"retry_s\":") + retry + "}");
   } else {
@@ -398,6 +396,7 @@ void CompanionWebServer::loop(const char* nodeName) {
   {
     Lock lock(_mutex);
     if (_provision) provision();
+    if (_ws.isConnected()) _auth.refreshSocket(millis(), _ws.connectionGeneration());
     _auth.expire(millis());
     closeRevokedSocket();
     strlcpy(_node, nodeName, sizeof(_node));

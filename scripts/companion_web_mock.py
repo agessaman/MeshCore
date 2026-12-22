@@ -675,7 +675,7 @@ class Mock:
                 return reply(401, error="bad_password")
             self.failures = 0
             if len(self.sessions) >= 4:
-                return reply(429, error="sessions_full")
+                self.revoke(min(self.sessions, key=self.sessions.get))
             sid = secrets.token_hex(16)
             self.sessions[sid] = t + 86400
             extra["Set-Cookie"] = f"mc_session={sid}; Path=/; HttpOnly; SameSite=Strict"

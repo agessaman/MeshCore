@@ -1492,8 +1492,8 @@ async function test(browser) {
   assert.equal(attempts, 1);
   await button("Log out");
   await page.waitForSelector("#login");
-  await second.click("#retry");
-  await second.getByText("Connected", {exact:true}).waitFor();
+  // The busy page takes over by itself once the slot is free.
+  await second.getByText("Connected", {exact:true}).waitFor({timeout:20000});
   await second.getByText("Browser storage unavailable.").waitFor();
   await second.getByText("Signal check").first().waitFor();
   // River's route has been reset. Inferred flood repeats cannot confirm a DM.

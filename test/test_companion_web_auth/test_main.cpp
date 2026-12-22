@@ -64,7 +64,7 @@ TEST_F(WebAuth, RevocationIncludesOutstandingTickets) {
   EXPECT_EQ(Result::Denied, auth.session(now, other));
 }
 
-TEST_F(WebAuth, ReclaimsExpiredSessionsBeforeRejectingFullTable) {
+TEST_F(WebAuth, FullTableEvictsLeastRecentlyUsedSession) {
   login(id);
   ASSERT_EQ(Result::Ok, auth.session(now, id, &ticket));
   Token others[3], next;
@@ -72,15 +72,21 @@ TEST_F(WebAuth, ReclaimsExpiredSessionsBeforeRejectingFullTable) {
     now += 50;
     login(other);
   }
-  EXPECT_EQ(Result::Full, auth.login(now, password, password, 9, next, retry));
+  now += 50;
   ASSERT_TRUE(auth.consume(now, ticket, owner));
   EXPECT_STREQ(id, owner);
-  now += 86400000 - 100;
+  ASSERT_EQ(Result::Ok, auth.session(now, others[0], &ticket));
+  ASSERT_EQ(Result::Ok, auth.session(now + 10, others[1]));
+  ASSERT_EQ(Result::Ok, auth.session(now + 10, others[2]));
+  ASSERT_EQ(Result::Ok, auth.session(now + 10, id));
+  now += 50;
+  EXPECT_EQ(Result::Denied, auth.login(now, password, "my secreT", 9, next, retry));
+  now += 50;
   login(next);
+  // The oldest session goes, along with its outstanding ticket.
   EXPECT_EQ(Result::Denied, auth.session(now, others[0]));
-  EXPECT_EQ(Result::Ok, auth.session(now, id));
-  EXPECT_EQ(Result::Ok, auth.session(now, others[1]));
-  EXPECT_EQ(Result::Full, auth.login(now, password, password, 9, next, retry));
+  EXPECT_FALSE(auth.consume(now, ticket, owner));
+  for (auto* kept : {&id, &others[1], &others[2], &next}) EXPECT_EQ(Result::Ok, auth.session(now, *kept));
 }
 
 TEST_F(WebAuth, ReclaimsExpiredTicketsWithoutEvictingLiveOnes) {
@@ -141,6 +147,29 @@ TEST_F(WebAuth, SocketExpiresAfterLastAuthenticatedRequest) {
   auth.expire(now + 86399999);
   EXPECT_FALSE(auth.socketRevoked(1));
   auth.expire(now + 86400000);
+  EXPECT_TRUE(auth.socketRevoked(1));
+}
+
+TEST_F(WebAuth, ConnectedSocketKeepsItsSessionAlive) {
+  login(id);
+  auth.bindSocket(id, 1);
+  for (int hour = 0; hour < 48; ++hour) {
+    now += 3600000;
+    auth.refreshSocket(now, 1);
+    auth.expire(now);
+    ASSERT_FALSE(auth.socketRevoked(1));
+  }
+  // Logins elsewhere evict each other before the session in use.
+  Token other;
+  for (int i = 0; i < 8; ++i) {
+    now += 1000;
+    auth.refreshSocket(now, 1);
+    login(other);
+  }
+  EXPECT_FALSE(auth.socketRevoked(1));
+  now += 86400000;
+  auth.refreshSocket(now, 2);
+  auth.expire(now);
   EXPECT_TRUE(auth.socketRevoked(1));
 }
 

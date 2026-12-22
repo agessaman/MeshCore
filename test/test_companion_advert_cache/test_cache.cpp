@@ -49,7 +49,7 @@ TEST_F(AdvertCache, PrunesLegacyFilesByTimestampAndSurvivesRestart) {
     EXPECT_EQ(0, access(path(name).c_str(), F_OK));
 }
 
-TEST_F(AdvertCache, RefreshAndDeleteDoNotEvictExtraEntries) {
+TEST_F(AdvertCache, RefreshDoesNotEvictAndInsertEvictsOneBatch) {
   ASSERT_TRUE(cache.begin(small));
   for (unsigned i = 0; i < 20; ++i) {
     ASSERT_TRUE(cache.reserve(key(i).c_str()));
@@ -61,10 +61,25 @@ TEST_F(AdvertCache, RefreshAndDeleteDoNotEvictExtraEntries) {
   writeBlob(20, 101);
   EXPECT_TRUE(exists(0));
   EXPECT_FALSE(exists(1));
-  ASSERT_EQ(0, unlink(path(key(3)).c_str()));
+  EXPECT_FALSE(exists(2));
+  // The second freed slot absorbs the next insertion without another scan.
   ASSERT_TRUE(cache.reserve(key(21).c_str()));
   writeBlob(21, 102);
-  for (unsigned i = 0; i < 22; ++i) EXPECT_EQ(i != 1 && i != 3, exists(i));
+  for (unsigned i = 0; i < 22; ++i) EXPECT_EQ(i != 1 && i != 2, exists(i));
+}
+
+TEST_F(AdvertCache, FullCacheEvictsOldestBatchPerScan) {
+  for (unsigned i = 0; i < 350; ++i) writeBlob(i, i + 1);
+  ASSERT_TRUE(cache.begin(1024 * 1024));
+  for (unsigned i = 350; i < 372; ++i) {
+    ASSERT_TRUE(cache.reserve(key(i).c_str()));
+    writeBlob(i, i + 1);
+    EXPECT_FALSE(exists(21));
+    EXPECT_TRUE(exists(22));
+  }
+  ASSERT_TRUE(cache.reserve(key(372).c_str()));
+  EXPECT_FALSE(exists(43));
+  EXPECT_TRUE(exists(44));
 }
 
 TEST_F(AdvertCache, LargerFilesystemsRetainMoreAdverts) {

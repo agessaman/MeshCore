@@ -65,6 +65,12 @@ TEST_F(CompanionSocket, RequiresSingleProtocolBeforeAuthorization) {
   EXPECT_EQ(authorized, 1);
 }
 
+TEST_F(CompanionSocket, ProbesSilentPeers) {
+  auto& owner = connect();
+  EXPECT_EQ(owner.client()->keepAliveMs, 10000u);
+  EXPECT_EQ(owner.client()->keepAliveCount, 3);
+}
+
 TEST_F(CompanionSocket, ChunksAndContinuationsSurviveRejectedPeerEvents) {
   auto& owner = connect();
   auto generation = ws.connectionGeneration();

@@ -67,7 +67,7 @@ class ESP32AdvertCache {
     _free = 0;
     size_t count;
     if (!scan(count)) return false;
-    // A normal insertion evicts one. Bound scratch space even on first boot
+    // A normal insertion evicts one small batch. Bound scratch space even on first boot
     // after an upgrade from a filesystem with hundreds of legacy adverts.
     while (count > keep) {
       Entry oldest[32];
@@ -102,7 +102,8 @@ public:
     if (!_limit || !isBlob(name) || !pathFor(name, path)) return false;
     if (stat(path, &st) == 0) return true;  // refresh in place
     if (errno != ENOENT) return false;
-    if (!_free && !trim(_limit - 1)) return false;
+    // Evict a batch so a full cache doesn't rescan the directory for every new node.
+    if (!_free && !trim(_limit - 1 - _limit / 16)) return false;
     --_free;
     return true;
   }

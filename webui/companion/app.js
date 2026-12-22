@@ -168,7 +168,6 @@
     bad_password:"Incorrect web password.",
     password_unavailable:"Web login is disabled. Check the radio’s USB console.",
     ws_unavailable:"The radio’s WebSocket listener is unavailable.",
-    sessions_full:"All sessions are in use. Log out on another device and try again.",
     tickets_full:"Too many connection attempts. Wait 30 seconds and try again."
   };
 
@@ -508,7 +507,12 @@
   }
 
   function retry(code) {
-    if (code === 4001) return showError("Another client is connected.");
+    if (code === 4001) {
+      // The radio can take 40 s to notice that this browser's old connection died.
+      showError("Another client is connected. Retrying every 15 s.");
+      reconnect = setTimeout(connect, 15000);
+      return;
+    }
     offline();
     $("status").textContent = "Disconnected. Retrying in " + delay + " s…";
     reconnect = setTimeout(connect, delay * 1000);
@@ -522,6 +526,7 @@
 
   async function connect(retried = false, resume = false) {
     const attempt = ++generation;
+    clearTimeout(reconnect);
     $("login").hidden = true;
     main.hidden = false;
     offline();

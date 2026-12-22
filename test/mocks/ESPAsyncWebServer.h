@@ -33,7 +33,13 @@ struct AsyncWebServerRequest {
 struct AsyncClient {
   using Handler = std::function<void(void*, AsyncClient*)>;
   Handler disconnect;
+  uint32_t keepAliveMs = 0;
+  uint8_t keepAliveCount = 0;
   void onDisconnect(Handler handler) { disconnect = handler; }
+  void setKeepAlive(uint32_t ms, uint8_t count) {
+    keepAliveMs = ms;
+    keepAliveCount = count;
+  }
 };
 
 struct AsyncWebSocket;
