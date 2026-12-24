@@ -4,6 +4,22 @@
 #include <SPI.h>
 #include <helpers/RefCountedDigitalPin.h>
 
+#ifndef NV3001B_USE_SOFTWARE_SPI
+  #define NV3001B_USE_SOFTWARE_SPI 0
+#endif
+
+#if NV3001B_USE_SOFTWARE_SPI
+// Bit-banged write-only SPI with the SPIClass calls this driver uses (ESP32 only).
+// For boards without a free SPI host, e.g. Heltec RCC6 (ESP32-C6): the radio uses the only one.
+class NV3001BSoftSPI {
+public:
+  void begin(int8_t sck, int8_t miso, int8_t mosi, int8_t ss);
+  void beginTransaction(SPISettings) { }
+  void endTransaction() { }
+  void transfer(uint8_t value);
+};
+#endif
+
 #ifndef NV3001B_LOGICAL_WIDTH
   #define NV3001B_LOGICAL_WIDTH 128
 #endif
@@ -21,6 +37,9 @@
 #endif
 
 class NV3001BDisplay : public DisplayDriver {
+#if NV3001B_USE_SOFTWARE_SPI
+  NV3001BSoftSPI spi;
+#else
 #if defined(ESP_PLATFORM) || defined(ESP32_PLATFORM)
 #ifndef NV3001B_SPI_HOST
   #define NV3001B_SPI_HOST HSPI
@@ -28,6 +47,7 @@ class NV3001BDisplay : public DisplayDriver {
   SPIClass owned_spi;
 #endif
   SPIClass& spi;
+#endif
   RefCountedDigitalPin* periph_power;
   bool is_on = false;
   uint16_t color = 0xffff;
@@ -52,7 +72,10 @@ class NV3001BDisplay : public DisplayDriver {
   void drawChar(int x, int y, char ch);
 
 public:
-#if defined(ESP_PLATFORM) || defined(ESP32_PLATFORM)
+#if NV3001B_USE_SOFTWARE_SPI
+  NV3001BDisplay(RefCountedDigitalPin* power = nullptr) :
+      DisplayDriver(NV3001B_LOGICAL_WIDTH, NV3001B_LOGICAL_HEIGHT), periph_power(power) { }
+#elif defined(ESP_PLATFORM) || defined(ESP32_PLATFORM)
   NV3001BDisplay(RefCountedDigitalPin* power = nullptr) :
       DisplayDriver(NV3001B_LOGICAL_WIDTH, NV3001B_LOGICAL_HEIGHT),
       owned_spi(NV3001B_SPI_HOST), spi(owned_spi), periph_power(power) { }
