@@ -6,9 +6,13 @@
 #include <helpers/RefCountedDigitalPin.h>
 #include <helpers/KeyValueStore.h>
 #include "LoRaFEMControl.h"
+#include <helpers/nrf52/FemRxpsGateNrf.h> // PowerSaving variant
 
 class T096Board : public NRF52BoardDCDC {
   KeyValueStore* _prefs = NULL;
+
+  // PowerSaving variant
+  FemRxpsGateNrf fem_rxps_gate{P_LORA_BUSY, P_LORA_KCT8103L_PA_CTX};
 
 protected:
 #ifdef NRF52_POWER_MANAGEMENT
@@ -35,4 +39,7 @@ public:
 
   // PowerSaving variant
   void shutdownPeripherals() override;
+  FemRxpsGateNrf& femRxpsGate() { return fem_rxps_gate; }
+  void onBeforeLightSleep() override;
+  void onAfterLightSleep() override;
 };

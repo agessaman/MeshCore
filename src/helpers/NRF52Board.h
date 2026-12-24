@@ -59,6 +59,10 @@ public:
   virtual bool getBootloaderVersion(char* version, size_t max_len) override;
   virtual bool startOTAUpdate(const char *id, char reply[]) override;
   virtual void sleep(uint32_t secs) override;
+  // PowerSaving variant
+  // Run around the wait in sleep(), with interrupts enabled. Must stay short.
+  virtual void onBeforeLightSleep() { }
+  virtual void onAfterLightSleep() { }
   bool isExternalPowered() override;
 
   void attachDynamicPrefs(KeyValueStore* prefs) { }  // no-op

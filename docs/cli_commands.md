@@ -332,7 +332,8 @@ Refer to the node's manual for the correct settings to use.
 
 - `get radio.fem.rxps` reports the setting, any inactive reason, and the number of successful light sleeps in which the ULP drove the LNA bypass pin.
 - `set radio.fem.rxps on|off` saves the setting. The default is `on`.
-- Supported in room server and non-bridge repeater builds for Heltec V4.3, V4.3 R8, and Wireless Tracker V2. Companion and bridge builds return `Error: unsupported` on these boards.
+- Supported in room server and non-bridge repeater builds for Heltec V4.3, V4.3 R8, Wireless Tracker V2 and T096. Companion and bridge builds return `Error: unsupported` on these boards.
+- On the T096 (nRF52), GPIOTE and PPI drive the LNA bypass pin instead of the ULP. The nRF52 wakes on every interrupt, so the counter grows much faster there: it counts every short MCU sleep in which the radio slept.
 - Gating requires the external LNA enabled, radio RX power saving armed, and MCU power saving enabled after the startup delay. The counter resets at boot.
 
 ---

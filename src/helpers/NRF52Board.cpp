@@ -282,6 +282,8 @@ void NRF52Board::sleep(uint32_t secs) {
   uint8_t sd_enabled = 0;
   sd_softdevice_is_enabled(&sd_enabled);
 
+  onBeforeLightSleep();   // PowerSaving variant
+
   if (sd_enabled) {
     // first call processes pending softdevice events, second call sleeps.
     sd_app_evt_wait();
@@ -292,6 +294,8 @@ void NRF52Board::sleep(uint32_t secs) {
     __WFE();
     __WFE();
   }
+
+  onAfterLightSleep();    // PowerSaving variant
 }
 
 // Temperature from NRF52 MCU
