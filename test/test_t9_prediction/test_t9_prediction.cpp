@@ -135,6 +135,24 @@ TEST_F(PredictionTest, SpacePunctuationAndFinishCompleteTheWord) {
   EXPECT_STREQ("Safely", ed.text());
 }
 
+TEST_F(PredictionTest, TwoSpacesMakeAPeriodButAHeldZeroDoesNot) {
+  type("46630723350");
+  type("0");
+  EXPECT_STREQ("Home safely. ", ed.text());
+  type("28");
+  EXPECT_STREQ("Home safely. At", ed.text());
+  type("0");
+  hold('0');
+  hold('9');
+  EXPECT_STREQ("Home safely. At 09", ed.text());
+  type("0660");
+  ed.backspace();
+  type("2");
+  ed.backspace();
+  type("0");
+  EXPECT_EQ(std::string::npos, std::string(ed.text()).find(". ", 14));
+}
+
 TEST_F(PredictionTest, UnfinishedWordStaysWithoutRoomOrWhenTheCursorMoves) {
   ed.setLimit(5);
   type("72335");

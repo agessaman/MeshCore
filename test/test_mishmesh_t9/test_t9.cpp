@@ -191,6 +191,17 @@ TEST_F(T9, NamesAndPasswordsAreMultiTapAndNotLearned) {
   EXPECT_STRNE("wzx", k.text());
 }
 
+TEST_F(T9, TwoSpacesMakeAPeriodInMessagesOnly) {
+  open();
+  type("466300");
+  const std::string text = k.text();
+  EXPECT_EQ(". ", text.substr(text.size() - 2));
+  host.pop();
+  open("", false);
+  type("200");
+  EXPECT_STREQ("a  ", k.text());
+}
+
 TEST_F(T9, HoldingAKeyTypesItsDigit) {
   open("", false);
   keys.key('7'); step(40);

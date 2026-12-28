@@ -227,6 +227,38 @@ TEST_F(EditorTest, CyclingKeepsTheCapital) {
   EXPECT_STREQ("C", ed.text());
 }
 
+TEST_F(EditorTest, TwoSpacesMakeAPeriod) {
+  type("44 444 00 2");
+  EXPECT_STREQ("Hi. A", ed.text());
+  type(" 0 0 0 1 0 0");
+  EXPECT_STREQ("Hi. A.  .  ", ed.text());
+}
+
+TEST_F(EditorTest, SpaceThenHeldZeroIsNotAPeriod) {
+  type("2 8 0");
+  ed.press('0', now);
+  ed.poll(now + MultiTap::HOLD_MILLIS);
+  ed.release(now + 900);
+  EXPECT_STREQ("At 0", ed.text());
+  now += 2000;
+  type("0");
+  EXPECT_STREQ("At 0 ", ed.text());
+}
+
+TEST_F(EditorTest, SpacesTypedApartStay) {
+  type("2 0 3");
+  ed.backspace();
+  type("0");
+  EXPECT_STREQ("A  ", ed.text());
+}
+
+TEST_F(EditorTest, PeriodNeedsRoom) {
+  ed.setLimit(2);
+  type("2 0");
+  EXPECT_FALSE(ed.press('0', now));
+  EXPECT_STREQ("A ", ed.text());
+}
+
 TEST_F(EditorTest, EditsAtTheCursor) {
   type("2 3 4");
   ed.moveCursor(-1);

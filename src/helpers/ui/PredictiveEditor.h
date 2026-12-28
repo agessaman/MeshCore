@@ -145,6 +145,7 @@ private:
 
   __attribute__((noinline)) bool addKey(char key) {
     _tap.reset();
+    _after_space = false;
     const bool new_word = !hasWord();
     if (new_word && !resumeWord(key)) startWord();
     if (_num_keys >= T9Dictionary::MAX_WORD - 1) return false;
