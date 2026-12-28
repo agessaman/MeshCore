@@ -53,6 +53,7 @@ public:
       const char* word = _learned[i];
       if (word[0] && matches(word, word + strlen(word), keys, true)) insert(found, found.count ? 1 : 0, word, strlen(word));
     }
+    if (len == 1) insertLetters(found, keys[0]);
     found.exact = found.count;
     for (const char *word = first, *end; *word && found.count < MAX_MATCHES; word = end + 1) {
       end = strchr(word, ' ');
@@ -115,6 +116,16 @@ private:
     for (uint8_t i = found.count - 1; i > at; i--) memcpy(found.words[i], found.words[i - 1], MAX_WORD);
     memcpy(found.words[at], word, len);
     found.words[at][len] = 0;
+  }
+
+  // A single key may be meant as just a letter. "I" and "a" stay ahead of these.
+  static void insertLetters(Matches& found, char key) {
+    uint8_t at = found.count;
+    for (char c = 'a'; c <= 'z'; c++) {
+      bool have = keyFor(c) != key;
+      for (uint8_t i = 0; i < found.count; i++) have |= (found.words[i][0] | 0x20) == c;
+      if (!have) insert(found, at++, &c, 1);
+    }
   }
 
   // Copies the words listed after "|previous: " in T9_PAIRS, as " word word ".

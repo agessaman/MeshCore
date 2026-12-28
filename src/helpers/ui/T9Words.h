@@ -130,9 +130,9 @@ static const char* const T9_WORDS[8] = {
   "bender castro chunk combined counseling cha chancellor chattering cocky crippled amendment apes beaches "
   "chump clan comedian crate curb alias angus blackjack bubba cardinal cocktails category compass complications "
   "cora cunning accepting blessings challenged adding attempting charleston continuing alleged batter billions "
-  "aces ale apiece astronaut beethoven bladder cardiac caves corny crawled cultural adds bled buses buzzer "
-  "associated bookstore bricks bulb clam addiction ark awaits beliefs bundle attended barge behaving carrots "
-  "cinema ",
+  "aces ale apiece astronaut beethoven bladder cardiac caves corny crawled cultural adds alerts aqi aurora bled "
+  "buses buzzer cmd associated bookstore bricks bulb clam addiction ark awaits beliefs bundle attended barge "
+  "behaving carrots cinema ",
 
   "for don't do did from didn't down doing even first find day ever does everything doesn't feel fine father "
   "every dad enough done else dead friend found excuse family everybody days friends few door face five forget "
@@ -215,7 +215,7 @@ static const char* const T9_WORDS[8] = {
   "dialogue donor discreet engineers exhibition extent denying fink domino finch dunno easiest errand damages "
   "dinosaur donate duh dumping dumpster egyptian expertise formation dolphins excused eyewitness fowler decades "
   "disturbance fiance functions detailed dislike distraction erotic favorites flatter flirt forensic eden "
-  "erased experimental fulfill exploded filming ",
+  "erased experimental fulfill ",
 
   "I it in is he I'm have it's get here go if him got how her good he's I'll his going I've hey had give has hi "
   "I'd help into great home guy guys here's gonna isn't hello girl hear house happened getting guess god huh "
@@ -274,8 +274,7 @@ static const char* const T9_WORDS[8] = {
   "inherited intercept gardener grandparents handkerchief headlines greatness humiliate informant itch groove "
   "gunshots hooks ignition honors injection gerald giggling givin hitch hulk ignoring increased housing "
   "insecure gardens gareth gen generals geneva impatient grape halls independence involving hoo indicated "
-  "introducing grabbing invested grapes greasy hangover hometown grandchildren hunted idiotic improvement "
-  "inspire ira ",
+  "introducing grabbing invested grapes gwx greasy hangover hometown ",
 
   "know just like let look let's little love life last keep long kind lot leave listen left looking job knew "
   "live kid looks kids later lost late knows lady least line light lose living luck lucky leaving lives ladies "
@@ -307,7 +306,7 @@ static const char* const T9_WORDS[8] = {
   "lid knox leadership loading jockey judith lizard longest kitten losses lens lilly limb lin lightly joker "
   "jasper lining judas keen loaf jose josie lookout louisiana jets lowest jerks lifting juicy leash linked kin "
   "jerusalem leaning lure kidneys locking languages keeper labs lively josephine judged jupiter kidnapper "
-  "knocks legendary jinx liberal litter khan lang ",
+  "knocks legendary jinx liberal litter ",
 
   "of me on my no not out oh now one ok man or our make never over more need mean off only okay much maybe "
   "night nothing other new must nice name money old made might may mind mother miss own next morning mom move "
@@ -356,8 +355,8 @@ static const char* const T9_WORDS[8] = {
   "madam mash orderly manning marvellous nixon oral organic organize millennium min mold notified melon nuns "
   "olympics natives onion outfits magnetic neutral materials morons ops orgasm mailbox martinez massachusetts "
   "mop morale occupation medals nursery manly norma ounce mar matched milton objections northwest olympic "
-  "overheard nod massacre merger mutt nana melted newest outcome overwhelmed naomi marian marriages microwave "
-  "occasional ",
+  "overheard nod massacre merger mutt nana melted mt multitest newest outcome overwhelmed naomi marian "
+  "marriages microwave occasional ",
 
   "so right she see some say really something she's sorry said people please sure should put still stop place "
   "remember stay show someone real room same son saw pretty ready seen play run somebody start school problem "
@@ -501,8 +500,8 @@ static const char* const T9_WORDS[8] = {
   "settling qualify rates references restricted ruling secondary stunning peaches phantom rom stocks panting "
   "punching rev rockets runaway slavery steering preparation republican richest risking peasant providing rises "
   "roar sensational portable prank pyramid ratings reactor reef ripping shelley signor steaks predict quincy "
-  "splitting stumbled pancake poppy spitting rascal semen shortcut sunglasses remarks righteous royalty server "
-  "strawberries swedish packages pea picasso postpone ranks savages snatch ",
+  "splitting stumbled pancake poppy spitting prefix rascal semen shortcut stats sunglasses remarks righteous "
+  "royalty server strawberries swedish packages pea picasso postpone ranks savages snatch ",
 
   "the to that this there that's they up think time take thanks them tell us then too there's very thank thing "
   "two they're these talk thought those than uh told things tomorrow their today tonight through three talking "
@@ -571,7 +570,7 @@ static const char* const T9_WORDS[8] = {
   "Wayne Wednesday William Willie Wilson Wisconsin Wyoming wander whales wonders wheat witnessed warp weep "
   "whispers waltz warner wrecked waving waist whistling youngest yang walsh weasel wolfram whining yearbook "
   "yank weekly whites weddings whoops yummy warmth werewolf yoga wrists wah whistles yells weary whacked wright "
-  "yum worthwhile yield whisky warming wager wrench wilderness whiz wrath ",
+  "yum worthwhile yield whisky warming wager wrench wilderness wx whiz wrath ",
 };
 
 // Words to prefer after another one. '.' is the start of a sentence.

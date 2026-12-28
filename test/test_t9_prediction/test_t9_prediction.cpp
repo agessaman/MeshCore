@@ -214,6 +214,33 @@ TEST_F(PredictionTest, SpellingInCapitals) {
   EXPECT_STREQ("PREDICTIV", ed.text());
 }
 
+TEST_F(PredictionTest, OneKeyStaysALetter) {
+  const char* const want[] = {"A", "D", "I", "J", "M", "P", "T", "W"};
+  for (char key = '2'; key <= '9'; key++) {
+    ed.clear();
+    type(std::string(1, key).c_str());
+    ed.finish();
+    EXPECT_STREQ(want[key - '2'], ed.text());
+  }
+  ed.clear();
+  type("##8*");                                // the key's other letters come next, then words
+  EXPECT_STREQ("u", ed.text());
+  type("**");
+  EXPECT_STREQ("the", ed.text());
+  type("0");
+  EXPECT_STREQ("the ", ed.text());
+}
+
+TEST_F(PredictionTest, BotCommands) {
+  type("##68");
+  ed.finish();
+  EXPECT_STREQ("mt", ed.text());
+  ed.clear();
+  type("##99");
+  ed.finish();
+  EXPECT_STREQ("wx", ed.text());
+}
+
 TEST_F(PredictionTest, UnfinishedWordStaysWithoutRoomOrWhenTheCursorMoves) {
   ed.setLimit(5);
   type("72335");
