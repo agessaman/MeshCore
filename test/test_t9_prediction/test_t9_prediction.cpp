@@ -121,6 +121,50 @@ TEST_F(PredictionTest, StarCompletesTheOnlyLongerWord) {
   EXPECT_STREQ("Because", ed.text());
 }
 
+TEST_F(PredictionTest, SpacePunctuationAndFinishCompleteTheWord) {
+  type("4663072335");
+  EXPECT_STREQ("Home safel", ed.text());
+  type("0");
+  EXPECT_STREQ("Home safely ", ed.text());
+  ed.clear();
+  type("723351");
+  EXPECT_STREQ("Safely.", ed.text());
+  ed.clear();
+  type("72335");
+  ed.finish();
+  EXPECT_STREQ("Safely", ed.text());
+}
+
+TEST_F(PredictionTest, UnfinishedWordStaysWithoutRoomOrWhenTheCursorMoves) {
+  ed.setLimit(5);
+  type("72335");
+  ed.finish();
+  EXPECT_STREQ("Safel", ed.text());
+  ed.setLimit(160);
+  ed.clear();
+  type("72335");
+  ed.moveCursor(1);
+  type("0");
+  EXPECT_STREQ("Safel ", ed.text());
+}
+
+TEST_F(PredictionTest, ChoicesMoveBothWays) {
+  type("4663");
+  const std::string first = ed.text();
+  ed.choose(1);
+  const std::string second = ed.text();
+  EXPECT_NE(first, second);
+  ed.choose(1);
+  ed.choose(-1);
+  EXPECT_EQ(second, ed.text());
+  ed.choose(-1);
+  EXPECT_EQ(first, ed.text());
+  ed.choose(-1);
+  EXPECT_EQ(ed.matches().count - 1, ed.choice());
+  type("0");
+  EXPECT_FALSE(ed.hasWord());
+}
+
 TEST_F(PredictionTest, UnknownWordIsLearnedFromMultiTap) {
   type("995599");
   EXPECT_EQ(0, ed.matches().count);

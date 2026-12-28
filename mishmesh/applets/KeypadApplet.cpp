@@ -693,6 +693,10 @@ bool KeypadApplet::onTypingInput(InputEvent ev) {
     case InputEvent::NavRight: _field.moveCursor(1); break;
     case InputEvent::NavUp:
     case InputEvent::NavDown: {
+      if (_field.hasWord()) {                      // through the word choices
+        _field.choose(ev == InputEvent::NavUp ? -1 : 1);
+        break;
+      }
       if (_lines == 0) return true;                // nothing drawn yet
       const int line = lineOf(_cursor);
       const int to = line + (ev == InputEvent::NavUp ? -1 : 1);
@@ -709,8 +713,6 @@ bool KeypadApplet::onTypingInput(InputEvent ev) {
     case InputEvent::SelectLong: showGrid(); return true;
     case InputEvent::Back:
     case InputEvent::BackLong:
-      _field.finish();
-      syncFromField();
       if (!isDirty()) return false;                // unchanged -> host pops (exit)
       _confirm.configure("Discard changes?");
       _confirming = true;

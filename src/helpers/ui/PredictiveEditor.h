@@ -3,7 +3,8 @@
 #include "T9Dictionary.h"
 #include "TextEditor.h"
 
-// TextEditor with one key press per letter. '*' tries the next word, '#' changes
+// TextEditor with one key press per letter. A space, punctuation or finish() takes
+// the highlighted word, completing it if need be. '*' tries the next word, '#' changes
 // case, and holding '#' switches between prediction and multi-tap.
 class PredictiveEditor : public TextEditor {
 public:
@@ -38,16 +39,8 @@ public:
       return false;
     }
     if (hasWord() && key == '*') {
-      if (_matches.count == 0) return true;
-      const uint8_t previous = _choice;
-      const bool was_chosen = _chosen;
       // When only longer words fit, the first press completes the highlighted one.
-      if (_matches.exact > 0 || _chosen) _choice = (_choice + 1) % _matches.count;
-      _chosen = true;
-      if (showWord()) return true;
-      _choice = previous;
-      _chosen = was_chosen;
-      return false;
+      return choose(isUnfinished() ? 0 : 1);
     }
     if (hasWord() && key == '#') {
       _held_case = _word_case;
@@ -55,6 +48,7 @@ public:
       _case = _word_case == Case::Upper ? Case::Upper : Case::Lower;
       return showWord();
     }
+    completeWord();
     endWord();
     if (key == '0') _tap.reset();  // two quick spaces are not a zero
     return TextEditor::press(key, now);
@@ -102,6 +96,20 @@ public:
     showWord();
   }
 
+  // Moves the highlight through the word choices: 1 = next, -1 = previous.
+  bool choose(int step) {
+    if (_matches.count == 0) return true;
+    const uint8_t previous = _choice;
+    const bool was_chosen = _chosen;
+    _choice = (_choice + _matches.count + step) % _matches.count;
+    _chosen = true;
+    if (showWord()) return true;
+    _choice = previous;
+    _chosen = was_chosen;
+    return false;
+  }
+
+  // Keeps just the letters typed so far, even if they spell no word.
   void moveCursor(int direction) {
     endWord();
     TextEditor::moveCursor(direction);
@@ -110,10 +118,18 @@ public:
   // Call before the text is used.
   void finish() {
     if (!_predict) learnWord();
+    completeWord();
     endWord();
   }
 
 private:
+  // Only longer words fit, and none has been picked yet.
+  bool isUnfinished() const { return hasWord() && _matches.count > 0 && _matches.exact == 0 && !_chosen; }
+
+  void completeWord() {
+    if (isUnfinished()) choose(0);
+  }
+
   void toggleMode() {
     // The press that began the hold already changed the case, so put it back.
     if (hasWord()) {

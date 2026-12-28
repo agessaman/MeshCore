@@ -119,6 +119,19 @@ TEST_F(T9, PredictsAndSendsOnSelect) {
   EXPECT_EQ(1, host.depthForTest());
 }
 
+TEST_F(T9, UpAndDownPickWordsAndSelectCompletes) {
+  open();
+  type("4663");
+  const std::string first = k.text();
+  send(InputEvent::NavDown);
+  EXPECT_NE(first, k.text());
+  send(InputEvent::NavUp);
+  EXPECT_EQ(first, k.text());
+  type("072335");
+  send(InputEvent::Select);
+  EXPECT_EQ(first + " safely", sent);
+}
+
 TEST_F(T9, LongMessageScrollsWithTheCursor) {
   open();
   for (int i = 0; i < 60; i++) type("8430", 900);
