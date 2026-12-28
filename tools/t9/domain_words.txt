@@ -1,0 +1,30 @@
+# Radio, outdoor and emergency words that film subtitles rank too low.
+# The number is the least corpus count a word is given; plain words need no entry.
+
+@6000
+ok copy relay repeater mesh node nodes antenna signal battery channel radio message
+messages received test testing home north south east west
+
+@4500
+wind rope
+
+@2500
+packet packets range gps trail camp ridge summit weather coverage gateway repeaters
+hop hops link route location outage storm shelter medical injured rescue
+evacuate evacuation emergency supplies charge charging charger solar
+
+@800
+meshcore lora bluetooth firmware antennas companion observer frequency bandwidth spreading megahertz
+handheld elevation altitude latitude longitude coordinates waypoint basecamp trailhead
+switchback creek campground campsite backpack hiking hiker hikers headlamp tarp propane
+generator inverter offline online reboot rebooted reset flash flashed flashing config settings
+rooftop tower mast coax decibels noise interference receiving transmit transmitting transmission
+advert adverts flood direct ping pinged telemetry sensor sensors temperature humidity voltage volts
+voltage amps milliamps wildfire smoke ashfall lightning thunder flooding floodwater
+landslide avalanche washout detour roadblock downed powerline blackout
+hypothermia dehydrated dehydration bleeding tourniquet splint sprained fracture allergic
+insulin inhaler epinephrine paramedic paramedics firefighters ranger rangers sheriff
+responders volunteers checkpoint rendezvous standby roger wilco affirmative negative
+overdue stranded lost unreachable reachable eta asap fyi lol omg btw brb thx pls yep nope
+msg msgs tmrw plz ya yo am pm haha hmm hey yay ugh wow
+updated updates poles wifi usb app apps phone text texting laptop email website

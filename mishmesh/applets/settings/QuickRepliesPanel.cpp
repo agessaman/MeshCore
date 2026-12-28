@@ -100,6 +100,7 @@ bool QuickRepliesPanel::onInput(InputEvent ev) {
         strncpy(_editBuf, quickReplyStore().text(_itemIdx), QuickReplyStore::MAX_LEN);
         _editBuf[QuickReplyStore::MAX_LEN] = 0;
         keypadApplet().configure(_editBuf, QuickReplyStore::MAX_LEN, "Reply", &onEditDone, this);
+        keypadApplet().setProse(true);
         if (_host) _host->push(&keypadApplet());
       } else if (a == 1) {                // Move
         _list.setSelected(_itemIdx);
@@ -123,6 +124,7 @@ bool QuickRepliesPanel::onInput(InputEvent ev) {
       _editIdx = -1;
       _editBuf[0] = 0;
       keypadApplet().configure(_editBuf, QuickReplyStore::MAX_LEN, "Reply", &onEditDone, this);
+      keypadApplet().setProse(true);
       if (_host) _host->push(&keypadApplet());
     } else {                              // open action menu for this reply
       _itemIdx = i;

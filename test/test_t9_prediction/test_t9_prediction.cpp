@@ -1,0 +1,144 @@
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include <helpers/ui/PredictiveEditor.h>
+
+struct PredictionTest : ::testing::Test {
+  PredictiveEditor ed;
+  uint32_t now = 1000;
+  void type(const char* keys) {
+    for (; *keys; keys++) {
+      ed.press(*keys, now);
+      ed.poll(now + 50);
+      ed.release(now + 60);
+      now += 1000;
+    }
+  }
+  void hold(char key) {
+    ed.press(key, now);
+    ed.poll(now + MultiTap::HOLD_MILLIS);
+    ed.release(now + 900);
+    now += 2000;
+  }
+};
+
+TEST_F(PredictionTest, SpellsASentence) {
+  type("737328370470222506608430247");
+  EXPECT_STREQ("Repeater is back on the air", ed.text());
+}
+
+TEST_F(PredictionTest, KeepsWordLengthWhileTyping) {
+  const char* keys = "7373283";
+  for (int i = 0; keys[i]; i++) {
+    type(std::string(1, keys[i]).c_str());
+    EXPECT_EQ(i + 1, ed.length()) << ed.text();
+  }
+  type("7");
+  EXPECT_STREQ("Repeater", ed.text());
+}
+
+TEST_F(PredictionTest, UsesThePreviousWord) {
+  type("46");
+  EXPECT_STREQ("I'm", ed.text());
+  ed.clear();
+  type("8355063");
+  EXPECT_STREQ("Tell me", ed.text());
+  ed.clear();
+  type("6630630843");
+  EXPECT_STREQ("One of the", ed.text());
+}
+
+TEST_F(PredictionTest, StarTriesOtherWords) {
+  type("4663");
+  const std::string first = ed.text();
+  type("*");
+  EXPECT_NE(first, ed.text());
+  for (int i = 1; i < ed.matches().count; i++) type("*");
+  EXPECT_EQ(first, ed.text());
+}
+
+TEST_F(PredictionTest, BackspaceRemovesOneKeyThenResumesAWord) {
+  type("4355");
+  ed.backspace();
+  EXPECT_EQ(3, ed.length());
+  type("560");
+  EXPECT_STREQ("Hello ", ed.text());
+  ed.backspace();
+  ed.backspace();
+  type("6");
+  EXPECT_STREQ("Hello", ed.text());
+}
+
+TEST_F(PredictionTest, HashChangesTheCaseOfTheWord) {
+  type("843#");
+  EXPECT_STREQ("THE", ed.text());
+  type("#");
+  EXPECT_STREQ("the", ed.text());
+}
+
+TEST_F(PredictionTest, HoldTypesADigitAndKeepsTheWord) {
+  type("843");
+  hold('5');
+  hold('9');
+  EXPECT_STREQ("The59", ed.text());
+}
+
+TEST_F(PredictionTest, UnknownWordIsLearnedFromMultiTap) {
+  type("995599");
+  EXPECT_EQ(0, ed.matches().count);
+  EXPECT_STREQ("995599", ed.text());
+  ed.clear();
+  hold('#');
+  EXPECT_FALSE(ed.isPredicting());
+  type("99599");
+  type("0");
+  hold('#');
+  EXPECT_TRUE(ed.isPredicting());
+  EXPECT_STREQ("Wwjww ", ed.text());
+  type("99599");
+  EXPECT_STREQ("Wwjww wwjww", ed.text());
+}
+
+TEST_F(PredictionTest, PunctuationEndsTheWord) {
+  type("6610");
+  EXPECT_STREQ("No. ", ed.text());
+  EXPECT_FALSE(ed.hasWord());
+  EXPECT_EQ(TextEditor::Case::Once, ed.letterCase());
+}
+
+TEST_F(PredictionTest, NeverExceedsTheLimit) {
+  ed.setLimit(10);
+  const char* keys = "43556043556*999*22*0123456789*2345678923456789*";
+  for (int i = 0; i < 20; i++) {
+    type(keys);
+    ASSERT_LE(ed.length(), 10);
+    ASSERT_EQ(ed.length(), strlen(ed.text()));
+    if (i % 3 == 0) ed.moveCursor(-1);
+    if (i % 4 == 0) ed.backspace();
+  }
+}
+
+TEST(T9Dictionary, EveryWordCanBeFound) {
+  T9Dictionary dictionary;
+  T9Dictionary::Matches found;
+  int words = 0, reachable = 0;
+  for (const char* group : T9_WORDS) {
+    for (const char *word = group, *end; *word; word = end + 1) {
+      end = strchr(word, ' ');
+      ASSERT_LT(end - word, T9Dictionary::MAX_WORD);
+      std::string keys;
+      for (const char* p = word; p < end; p++) if (T9Dictionary::keyFor(*p)) keys += T9Dictionary::keyFor(*p);
+      dictionary.find(keys.c_str(), "", found);
+      words++;
+      for (int i = 0; i < found.exact; i++) reachable += std::string(word, end) == found.words[i];
+    }
+  }
+  EXPECT_EQ(8000, words);
+  EXPECT_GT(reachable, words * 99 / 100);
+}
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

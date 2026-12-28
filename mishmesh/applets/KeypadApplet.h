@@ -9,6 +9,9 @@
 #include <mishmesh/widgets/GridView.h>
 #include <mishmesh/widgets/ConfirmDialog.h>
 #include <mishmesh/widgets/ListMenu.h>
+#ifdef HAS_T9_KEYPAD
+#include <mishmesh/core/T9Field.h>
+#endif
 
 namespace mishmesh {
 
@@ -65,6 +68,22 @@ public:
   // normal layout. Every key types one character; no modes, no language button.
   void configureHex(char* dst, uint16_t cap, const char* title,
                     KeypadConfirmFn onConfirm = nullptr, void* ctx = nullptr);
+
+  // The text is a message rather than a name or password: word prediction and
+  // sentence capitals apply. Call after configure(); phone keypad builds only.
+  void setProse(bool prose) { _prose = prose; }
+
+#ifdef HAS_T9_KEYPAD
+  // With a phone keypad, text fields open as a full-screen editor. Holding the
+  // center press shows the on-screen keys, for symbols, emoji and other languages.
+  void setPhoneKeys(bool present) { _phoneKeys = present; }
+  bool hasPhoneKeys() const { return _phoneKeys; }
+  bool typing() const { return _typing; }
+  bool onKey(char key, bool pressed) override;
+  uint16_t repeatMask() const override;
+#else
+  bool hasPhoneKeys() const { return false; }
+#endif
 
   void setFocusForTest(int r, int c) { _grid.setFocus(r, c); }
 
@@ -143,6 +162,25 @@ private:
   // working buffer differs from the untouched source, confirm before dropping it.
   ConfirmDialog _confirm;
   bool _confirming;
+
+  bool _prose = false;
+#ifdef HAS_T9_KEYPAD
+  T9Field _field;            // edits the text while _typing; _buf mirrors it
+  bool _phoneKeys = false;
+  bool _typing = false;      // full-screen editor instead of the grid
+  static const int MAX_LINES = 40;
+  uint8_t _lineStart[MAX_LINES + 1];
+  int _lines = 0;
+  int _topLine = 0;
+  void startTyping();
+  void syncFromField();
+  void showGrid();
+  bool onTypingInput(InputEvent ev);
+  int  drawTyping(Canvas& c);
+  void drawWords(Canvas& c, int y, int h);
+  void wrapText(Canvas& c, int w);
+  int  lineOf(uint16_t at) const;
+#endif
 
   void openLanguagePicker();
   void fillEmojiCells();

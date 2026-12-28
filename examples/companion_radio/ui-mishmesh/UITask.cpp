@@ -3,6 +3,7 @@
 #include <helpers/sensors/LocationProvider.h>
 #include <mishmesh/Version.h>
 #include <mishmesh/applets/NotificationApplet.h>
+#include <mishmesh/applets/KeypadApplet.h>
 #include <mishmesh/applets/onboarding_logo.h>   // MeshCore + mishmesh wordmarks
 #include <mishmesh/applets/ClockAlertApplet.h>
 #include <mishmesh/core/ClockService.h>
@@ -369,6 +370,11 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   _userBtn = new mishmesh::ButtonGestureSource(PIN_USER_BTN, userMap, 1000, /*reverse*/true);
   _userBtn->begin();
   _host->addSource(_userBtn);
+#endif
+#ifdef HAS_T9_KEYPAD
+  _t9Keys.begin(Wire);
+  _host->addSource(&_t9Keys);
+  mishmesh::keypadApplet().setPhoneKeys(true);
 #endif
 #ifdef KEYBOARD
   _keyboard = new mishmesh::KeyboardSource(&ble_kb);

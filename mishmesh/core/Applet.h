@@ -242,6 +242,10 @@ public:
   // Return true if the event was consumed; otherwise it bubbles up to the host.
   virtual bool onInput(InputEvent) { return false; }
 
+  // A phone keypad key: '0'-'9', '*', '#' or '\b'. Unconsumed presses fall back to
+  // navigation (2/4/6/8, 5 = select, '\b' = back).
+  virtual bool onKey(char key, bool pressed) { (void)key; (void)pressed; return false; }
+
   // Which events auto-repeat while held on this screen. The default scrolls on a
   // held direction, which is what every list wants. Return 0 to repeat nothing;
   // add maskBit(InputEvent::Back) in a text editor so a hold deletes.

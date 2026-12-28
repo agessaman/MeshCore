@@ -82,6 +82,7 @@ public:
   uint32_t lastInputMs() const { return _last_input_ms; }
 
   void dispatch(InputEvent ev, bool repeat = false);
+  void dispatchKey(const InputReport& rep);
   void loop(uint32_t now_ms);
 
   // Transient feedback drawn over the foreground for ~1.4s. Outlives applet

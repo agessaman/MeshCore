@@ -246,13 +246,39 @@ void AppletHost::dispatch(InputEvent ev, bool repeat) {
   _dirty = true;
 }
 
+void AppletHost::dispatchKey(const InputReport& rep) {
+  Applet* fg = foreground();
+  if (fg == nullptr) return;
+  _dirty = true;
+  if (fg->onKey(rep.ch, !rep.released) || rep.released) return;
+  // A digit must not open a banner that just slid in, nor work the lock screen.
+  if (fg->isOverlay() || fg->locksDevice()) return;
+  InputEvent ev = InputEvent::None;
+  switch (rep.ch) {
+    case '2':  ev = InputEvent::NavUp; break;
+    case '8':  ev = InputEvent::NavDown; break;
+    case '4':  ev = InputEvent::NavLeft; break;
+    case '6':  ev = InputEvent::NavRight; break;
+    case '5':  ev = InputEvent::Select; break;
+    case '\b': ev = InputEvent::Back; break;
+    default: return;
+  }
+  if (rep.ch == '\b' && rep.repeat) return;   // a held delete must not walk back through screens
+  dispatch(ev, rep.repeat);
+}
+
 void AppletHost::handleReport(const InputReport& rep, uint32_t now_ms) {
+  const bool asleep = _display != nullptr && !_display->isOn();
+  if (rep.released) {                         // neither wakes the panel nor counts as input
+    if (!asleep) dispatchKey(rep);
+    return;
+  }
   _last_activity = now_ms;
   _last_input_ms = now_ms;   // unconditional: a wake press still counts as input
 #ifdef MISHMESH_INPUT_PROFILE
   if (!rep.repeat) _prof.recordPolled();   // a discrete press edge was sampled
 #endif
-  if (_display != nullptr && !_display->isOn()) {
+  if (asleep) {
     restoreSleepRotation();
     // A user wake (not the passive notification path). After a long sleep, reset
     // navigation to home unless something on the stack wants to stay put.
@@ -261,7 +287,7 @@ void AppletHost::handleReport(const InputReport& rep, uint32_t now_ms) {
     _display->turnOn();   // the press wakes; only an opt-in screen also receives it
     _dirty = true;
     Applet* woken = foreground();   // popToRoot above may have changed it
-    if (woken != nullptr && woken->wakePressCounts()) {
+    if (woken != nullptr && rep.ch == 0 && woken->wakePressCounts()) {
       // Deliberately not through dispatch(): its unconsumed-Back fallback pops the
       // screen, and a wake press must never navigate.
       woken->onInput(rep.event);
@@ -270,7 +296,8 @@ void AppletHost::handleReport(const InputReport& rep, uint32_t now_ms) {
 #ifdef MISHMESH_INPUT_PROFILE
     if (!rep.repeat) _prof.recordDispatched();
 #endif
-    dispatch(rep.event, rep.repeat);
+    if (rep.ch) dispatchKey(rep);
+    else dispatch(rep.event, rep.repeat);
   }
 }
 

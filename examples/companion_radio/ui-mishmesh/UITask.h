@@ -22,6 +22,9 @@
 
 #include <mishmesh/core/AppletHost.h>
 #include <mishmesh/core/InputSources.h>
+#ifdef HAS_T9_KEYPAD
+#include <mishmesh/core/T9KeySource.h>
+#endif
 #include <mishmesh/core/ContactsService.h>
 #include <mishmesh/applets/HomeApplet.h>
 #include <mishmesh/applets/AppMenuApplet.h>
@@ -184,6 +187,9 @@ class UITask : public AbstractUITask, public mishmesh::AppServices, public mishm
   mishmesh::ButtonGestureSource* _backBtn;
 #else
   mishmesh::ButtonGestureSource* _userBtn;
+#endif
+#ifdef HAS_T9_KEYPAD
+  mishmesh::T9KeySource _t9Keys{PIN_T9_INT, PIN_T9_RESET, PIN_T9_DEL};
 #endif
 #ifdef KEYBOARD
   mishmesh::KeyboardSource* _keyboard;

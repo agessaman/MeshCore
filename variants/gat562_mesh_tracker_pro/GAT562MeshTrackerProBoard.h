@@ -5,6 +5,8 @@
 #include <helpers/NRF52Board.h>
 
 
+extern float mishmeshBatteryCalFactor;
+
 class GAT562MeshTrackerProBoard : public NRF52BoardDCDC {
 protected:
 #ifdef NRF52_POWER_MANAGEMENT
@@ -26,7 +28,7 @@ public:
     }
     raw = raw / BATTERY_SAMPLES;
 
-    return (ADC_MULTIPLIER * raw) / 4096;
+    return (ADC_MULTIPLIER * raw) / 4096 * mishmeshBatteryCalFactor;
   }
 
   const char* getManufacturerName() const override {

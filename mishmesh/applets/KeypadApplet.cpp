@@ -427,6 +427,12 @@ void KeypadApplet::onStart(AppletContext& ctx) {
   _confirm.reset();
   _tapStampPending = false;
   _now = 0;
+#ifdef HAS_T9_KEYPAD
+  _typing = false;
+  _topLine = 0;
+  _field.setProse(_prose);
+  if (_phoneKeys && !_numericOnly && !_hexOnly) startTyping();
+#endif
 }
 
 int KeypadApplet::onRender(Canvas& c) {
@@ -443,6 +449,10 @@ int KeypadApplet::onRender(Canvas& c) {
   } else if (_pending && (_now - _lastTapMs) >= tapTimeout()) {
     commitPending();
   }
+
+#ifdef HAS_T9_KEYPAD
+  if (_typing) return drawTyping(c);
+#endif
 
 #ifdef KEYBOARD
     // If there is a character in the keyboard buffer, append it to the buffer
@@ -537,6 +547,9 @@ bool KeypadApplet::onInput(InputEvent ev) {
     _langMenu.onInput(ev);               // Nav moves selection
     return true;
   }
+#ifdef HAS_T9_KEYPAD
+  if (_typing) return onTypingInput(ev);
+#endif
   if (_langFocused) {                      // button has focus: modal-ish mini state
     switch (ev) {
       case InputEvent::NavDown:
@@ -578,6 +591,9 @@ bool KeypadApplet::onInput(InputEvent ev) {
     case InputEvent::Back:                  // Back = exit, like every other screen;
     case InputEvent::BackLong:              // backspace lives on the DEL cell now
       commitPending();
+#ifdef HAS_T9_KEYPAD
+      if (_phoneKeys && !_numericOnly && !_hexOnly) { startTyping(); return true; }
+#endif
       if (isDirty()) { _confirm.configure("Discard changes?"); _confirming = true; return true; }
       return false;                         // unchanged -> host pops (exit)
     default:
@@ -587,6 +603,9 @@ bool KeypadApplet::onInput(InputEvent ev) {
 
 void KeypadApplet::confirmAndExit() {
   commitPending();
+#ifdef HAS_T9_KEYPAD
+  if (_typing) { _field.finish(); syncFromField(); }
+#endif
   if (_src && _src != _buf) {            // commit the working copy to the source on OK
     memcpy(_src, _buf, _len);
     _src[_len] = 0;
@@ -610,7 +629,215 @@ void KeypadApplet::onStop() {
   _confirm.reset();
   _numericOnly = false;
   _hexOnly = false;
+  _prose = false;
 }
+
+#ifdef HAS_T9_KEYPAD
+void KeypadApplet::startTyping() {
+  commitPending();
+  _symPage = _emojiPage = _langFocused = false;
+  _field.setLimit(_cap);
+  _field.load(_buf, _len, _cursor);
+  _typing = true;
+}
+
+void KeypadApplet::showGrid() {
+  _field.finish();
+  syncFromField();
+  _typing = false;
+  if (_mode != Mode::Lower) _mode = Mode::Lower;
+  _grid.setFocus(3, 0);   // "sym", the usual reason to come here
+}
+
+void KeypadApplet::syncFromField() {
+  _len = _field.length();
+  _cursor = _field.cursor();
+  memcpy(_buf, _field.text(), _len + 1);
+}
+
+uint16_t KeypadApplet::repeatMask() const {
+  uint16_t mask = Applet::repeatMask();
+  if (_phoneKeys) mask |= maskBit(InputEvent::NavLeft) | maskBit(InputEvent::NavRight);
+  return mask;
+}
+
+bool KeypadApplet::onKey(char key, bool pressed) {
+  if (!_phoneKeys) return false;
+  if (_confirming || _langPicking) return false;   // keys navigate the dialog
+  const uint32_t now = _ctx && _ctx->host ? _ctx->host->nowMs() : _now;
+  if (_numericOnly || _hexOnly) {                  // digits go straight in; the grid has the rest
+    if (!pressed) return true;
+    commitPending();
+    if (key == '\b') deleteBeforeCursor();
+    else {
+      if (_numericOnly && key == '*') key = '.';
+      if (_numericOnly && key == '#') key = '-';
+      if (key != '*' && key != '#' && insertCharAt(_cursor, key)) _cursor++;
+    }
+    return true;
+  }
+  if (!pressed) {
+    if (_typing) _field.release(now);
+    return true;
+  }
+  if (!_typing) startTyping();
+  if (key == '\b') _field.backspace();
+  else if (!_field.press(key, now) && _ctx && _ctx->host) _ctx->host->postToast("Text full");
+  syncFromField();
+  return true;
+}
+
+bool KeypadApplet::onTypingInput(InputEvent ev) {
+  switch (ev) {
+    case InputEvent::NavLeft:  _field.moveCursor(-1); break;
+    case InputEvent::NavRight: _field.moveCursor(1); break;
+    case InputEvent::NavUp:
+    case InputEvent::NavDown: {
+      if (_lines == 0) return true;                // nothing drawn yet
+      const int line = lineOf(_cursor);
+      const int to = line + (ev == InputEvent::NavUp ? -1 : 1);
+      uint16_t at = to < 0 ? 0 : _len;
+      if (to >= 0 && to < _lines) {
+        const uint16_t end = to + 1 < _lines ? _lineStart[to + 1] - 1 : _len;
+        at = _lineStart[to] + (_cursor - _lineStart[line]);
+        if (at > end) at = end;
+      }
+      _field.setCursor(at);
+      break;
+    }
+    case InputEvent::Select:     confirmAndExit(); return true;
+    case InputEvent::SelectLong: showGrid(); return true;
+    case InputEvent::Back:
+    case InputEvent::BackLong:
+      _field.finish();
+      syncFromField();
+      if (!isDirty()) return false;                // unchanged -> host pops (exit)
+      _confirm.configure("Discard changes?");
+      _confirming = true;
+      return true;
+    default: return false;
+  }
+  syncFromField();
+  return true;
+}
+
+// Fills _lineStart[0.._lines]. Breaks after a space where one fits.
+void KeypadApplet::wrapText(Canvas& c, int w) {
+  char run[KP_MAX + 1];
+  _lines = 0;
+  uint16_t start = 0;
+  do {
+    _lineStart[_lines++] = start;
+    uint16_t end = start, space = 0;
+    while (end < _len) {
+      const uint16_t next = nextCodepoint(end);
+      memcpy(run, _buf + start, next - start);
+      run[next - start] = 0;
+      const bool isSpace = _buf[end] == ' ';       // may hang over the edge
+      if (!isSpace && end > start && c.textWidth(fontBody(), run) > w) break;
+      end = next;
+      if (isSpace) space = end;
+    }
+    start = end < _len && space > start ? space : end;
+  } while (start < _len && _lines < MAX_LINES);
+  _lineStart[_lines] = _len;
+}
+
+int KeypadApplet::lineOf(uint16_t at) const {
+  int line = 0;
+  while (line + 1 < _lines && at >= _lineStart[line + 1]) line++;
+  return line;
+}
+
+int KeypadApplet::drawTyping(Canvas& c) {
+  _field.poll(_now);                               // a held key becomes its digit here
+  syncFromField();
+
+  const int w = c.width();
+  const int headH = 9, wordsH = 12;
+  const bool words = _field.hasWord();
+  char status[20];
+  const TextEditor::Case lc = _field.letterCase();
+  snprintf(status, sizeof(status), "%s%s %d", _field.isPredicting() ? "T9 " : "",
+           lc == TextEditor::Case::Upper ? "ABC" : lc == TextEditor::Case::Once ? "Abc" : "abc",
+           (int)_field.remaining());
+  const int sw = c.textWidth(fontCaption(), status);
+  c.drawTextEllipsized(fontCaption(), 1, 1, w - sw - 6, _title ? _title : "", DisplayDriver::LIGHT);
+  c.drawText(fontCaption(), w - 1, 1, status, DisplayDriver::LIGHT, TextAlign::Right);
+  c.fillRect(0, headH - 1, w, 1, DisplayDriver::LIGHT);
+
+  const int bodyY = headH + 1;
+  const int bodyH = c.height() - bodyY - (words ? wordsH : 0);
+  const int lineH = c.fontHeight(fontBody()) + 1;
+  const int visible = bodyH / lineH > 0 ? bodyH / lineH : 1;
+  Canvas body = c.region(1, bodyY, w - 2, bodyH);
+  wrapText(body, w - 4);
+  const int cursorLine = lineOf(_cursor);
+  if (_topLine > _lines - visible) _topLine = _lines > visible ? _lines - visible : 0;
+  if (cursorLine < _topLine) _topLine = cursorLine;
+  if (cursorLine >= _topLine + visible) _topLine = cursorLine - visible + 1;
+
+  char run[KP_MAX + 1];
+  const bool cycling = !_field.isPredicting() && _field.isCycling(_now) && _cursor > 0;
+  const uint16_t markFrom = words ? _field.wordStart() : cycling ? prevCodepoint(_cursor) : _cursor;
+  for (int i = _topLine; i < _lines && i < _topLine + visible; i++) {
+    const uint16_t from = _lineStart[i], to = _lineStart[i + 1];
+    const int y = (i - _topLine) * lineH;
+    memcpy(run, _buf + from, to - from);
+    run[to - from] = 0;
+    body.drawText(fontBody(), 0, y, run, DisplayDriver::LIGHT);
+    if (markFrom < _cursor && markFrom < to && _cursor > from) {   // the word being typed
+      const uint16_t a = markFrom > from ? markFrom : from, b = _cursor < to ? _cursor : to;
+      run[b - from] = 0;
+      const int x2 = body.textWidth(fontBody(), run);
+      run[a - from] = 0;
+      const int x1 = body.textWidth(fontBody(), run);
+      body.fillRect(x1, y + lineH - 1, x2 - x1, 1, DisplayDriver::LIGHT);
+    }
+    if (i == cursorLine && !cycling) {
+      memcpy(run, _buf + from, _cursor - from);
+      run[_cursor - from] = 0;
+      int cx = body.textWidth(fontBody(), run);
+      if (cx > w - 3) cx = w - 3;                  // after a space that hangs over the edge
+      body.fillRect(cx, y, 1, lineH - 1, DisplayDriver::LIGHT);
+    }
+  }
+  if (words) drawWords(c, c.height() - wordsH, wordsH);
+  if (_len == 0) {
+    c.drawText(fontCaption(), w / 2, c.height() - 7, "hold OK: symbols, emoji", DisplayDriver::LIGHT, TextAlign::Center);
+  }
+  if (_confirming) {
+    _confirm.draw(c, 0, 0, c.width(), c.height());
+    return 100;
+  }
+  return 80;   // key holds and the multi-tap timeout need a steady clock
+}
+
+void KeypadApplet::drawWords(Canvas& c, int y, int h) {
+  const T9Dictionary::Matches& m = _field.matches();
+  c.fillRect(0, y, c.width(), 1, DisplayDriver::LIGHT);
+  if (m.count == 0) {
+    c.drawText(fontCaption(), 2, y + 4, "no match - hold # to spell", DisplayDriver::LIGHT);
+    return;
+  }
+  // Start far enough along that the chosen word is fully on screen.
+  int first = 0;
+  for (;; first++) {
+    int x = 0;
+    for (int i = first; i <= _field.choice(); i++) x += c.textWidth(fontBody(), m.words[i]) + 6;
+    if (x <= c.width() || first == _field.choice()) break;
+  }
+  int x = 0;
+  const int ty = y + 2 + (h - 2 - c.fontHeight(fontBody())) / 2;
+  for (int i = first; i < m.count && x < c.width(); i++) {
+    const int tw = c.textWidth(fontBody(), m.words[i]);
+    const bool chosen = i == _field.choice();
+    if (chosen) c.fillRect(x, y + 2, tw + 5, h - 2, DisplayDriver::LIGHT);
+    c.drawText(fontBody(), x + 3, ty, m.words[i], chosen ? DisplayDriver::DARK : DisplayDriver::LIGHT);
+    x += tw + 6;
+  }
+}
+#endif  // HAS_T9_KEYPAD
 
 void KeypadApplet::drawBuffer(Canvas& c, int x, int y, int w, int h) {
   const mf_font_s* f = fontBody();
@@ -669,6 +896,7 @@ void KeypadApplet::configure(char* dst, uint16_t cap, const char* title,
                              KeypadConfirmFn onConfirm, void* ctx) {
   _numericOnly = false;
   _hexOnly = false;
+  _prose = false;
   _src = dst;                                  // written only on OK; never during editing
   _cap = cap < KP_MAX ? cap : KP_MAX;
   _title = title;

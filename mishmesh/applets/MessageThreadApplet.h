@@ -22,6 +22,7 @@ public:
   void onStop() override;
   int  onRender(Canvas& c) override;
   bool onInput(InputEvent ev) override;
+  bool onKey(char key, bool pressed) override;   // typing starts a message
   // An open conversation stays put on wake - don't reset to home mid-chat.
   bool keepOnWake() const override { return true; }
   int  focusedIndexForTest() const { return _focus; }

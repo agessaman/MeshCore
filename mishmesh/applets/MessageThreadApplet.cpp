@@ -668,6 +668,13 @@ bool MessageThreadApplet::onConversationInput(InputEvent ev) {
   return false;   // Back bubbles -> pop to chat list
 }
 
+bool MessageThreadApplet::onKey(char key, bool pressed) {
+  if (!keypadApplet().hasPhoneKeys() || !pressed || key == '\b' || key == '#') return false;
+  if (_menuOpen || _qrOpen || _tabs.selected() != 0) return false;   // keys navigate there
+  startCompose();
+  return keypadApplet().onKey(key, pressed);
+}
+
 void MessageThreadApplet::openQuickReplies() {
   _qrModel = QuickReplyModel{};
   _menu.setModel(&_qrModel);
@@ -683,6 +690,7 @@ void MessageThreadApplet::startCompose(const char* seed) {
   else _composeBuf[0] = 0;
   keypadApplet().configure(_composeBuf, KeypadApplet::KP_MAX, "Message",
                            &MessageThreadApplet::onComposeDone, this);
+  keypadApplet().setProse(true);
   if (_host) _host->push(&keypadApplet());
 }
 

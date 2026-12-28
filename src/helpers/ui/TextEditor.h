@@ -64,7 +64,7 @@ public:
     return start + columns;
   }
 
-private:
+protected:
   bool apply(MultiTap::Edit edit) {
     if (!edit.c) return true;
     if (!edit.replace) {
@@ -85,15 +85,19 @@ private:
   // Capitalizes the first letter of a sentence; caps lock is left alone.
   void updateCase() {
     if (_case == Case::Upper) return;
-    uint16_t i = _cursor;
+    _case = _prose && isSentenceStart(_cursor) ? Case::Once : Case::Lower;
+  }
+
+  bool isSentenceStart(uint16_t at) const {
+    uint16_t i = at;
     while (i > 0 && _text[i - 1] == ' ') i--;
-    const bool sentence_start = i == 0 || (i < _cursor && strchr(".!?", _text[i - 1]));
-    _case = sentence_start ? Case::Once : Case::Lower;
+    return i == 0 || (i < at && strchr(".!?", _text[i - 1]));
   }
 
   char _text[CAPACITY + 1] = {0};
   uint16_t _len = 0, _cursor = 0, _limit = CAPACITY;
   MultiTap _tap;
   Case _case = Case::Once;
+  bool _prose = true;   // capitalize sentences
   bool _upper = false;  // case of the letter being cycled
 };
