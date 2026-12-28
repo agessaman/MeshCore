@@ -405,12 +405,12 @@ void BaseChatMesh::handleReturnPathRetry(const ContactInfo& contact, const uint8
 int BaseChatMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel dest[], int max_matches) {
   int n = 0;
   for (int i = 0; i < MAX_GROUP_CHANNELS && n < max_matches; i++) {
-    // Skip empty/unconfigured slots. An empty slot has an all-zero secret and
-    // therefore matches null-key group traffic (a node transmitting with an
-    // unset PSK): the zero-key MAC validates against the empty slot and the
-    // foreign message is delivered as if it belonged to that channel. Any node
-    // with a free channel slot would otherwise act as a null-key sink.
-    if (channels[i].name[0] == 0) continue;
+    // [mishmesh] A slot is empty when its secret is all zero, not when it is
+    // unnamed: a zero secret would match null-key group traffic (a node sending
+    // with an unset PSK) and surface it as a phantom chat, while a slot with a
+    // real secret and no name still has to receive.
+    if (mesh::Utils::isZeroes(channels[i].channel.secret, sizeof(channels[i].channel.secret))) continue;
+    // [/mishmesh]
     if (channels[i].channel.hash[0] == hash[0]) {
       dest[n++] = channels[i].channel;
     }
@@ -965,6 +965,8 @@ bool BaseChatMesh::setChannel(int idx, const ChannelDetails& src) {
 }
 int BaseChatMesh::findChannelIdx(const mesh::GroupChannel& ch) {
   for (int i = 0; i < MAX_GROUP_CHANNELS; i++) {
+    // [mishmesh] never match a cleared slot
+    if (mesh::Utils::isZeroes(channels[i].channel.secret, sizeof(channels[i].channel.secret))) continue;
     if (memcmp(ch.secret, channels[i].channel.secret, sizeof(ch.secret)) == 0) return i;
   }
   return -1;  // not found

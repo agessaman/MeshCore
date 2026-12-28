@@ -1,6 +1,7 @@
 #include "SH1106Display.h"
 #include <Adafruit_GrayOLED.h>
 #include "Adafruit_SH110X.h"
+#include <string.h>
 
 bool SH1106Display::i2c_probe(TwoWire &wire, uint8_t addr)
 {
@@ -41,10 +42,19 @@ bool SH1106Display::begin()
   return addr != 0 && ok;
 }
 
+// [mishmesh]
+void SH1106Display::setBrightness(uint8_t value)
+{
+  display.oled_command(SH110X_SETCONTRAST);
+  display.oled_command(value);
+}
+// [/mishmesh]
+
 void SH1106Display::turnOn()
 {
   display.oled_command(SH110X_DISPLAYON);
   _isOn = true;
+  _shadowValid = false;   // [mishmesh] force a full flush on the first frame after wake
 }
 
 void SH1106Display::turnOff()
@@ -57,6 +67,7 @@ void SH1106Display::clear()
 {
   display.clearDisplay();
   display.display();
+  _shadowValid = false;   // [mishmesh] panel cleared outside the frame loop
 }
 
 void SH1106Display::startFrame(ColorVal bkg)
@@ -114,5 +125,35 @@ uint16_t SH1106Display::getTextWidth(const char *str)
 
 void SH1106Display::endFrame()
 {
+  // [mishmesh] Skip the blocking ~25ms I2C flush when the composed frame is byte-for-
+  // byte what the panel already shows. The compare is a 1KB memcmp (tens of us); the
+  // flush it avoids is three orders of magnitude slower and, while it runs, no input
+  // is polled. Animations still flush - only genuinely identical frames are skipped.
+  uint8_t* buf = display.getBuffer();
+  if (buf != nullptr && _shadowValid && memcmp(buf, _shadow, FB_SIZE) == 0) return;
+  // Bump I2C only around the blocking pixel push, then restore. The RTC shares this
+  // Wire bus (target.cpp), so it must never run at fast-mode-plus; the bracket
+  // confines the fast clock to the framebuffer transfer. Halves the flush.
+#ifdef MISHMESH_FAST_FLUSH_HZ
+  Wire.setClock(MISHMESH_FAST_FLUSH_HZ);
+#endif
   display.display();
+#ifdef MISHMESH_FAST_FLUSH_HZ
+  Wire.setClock(MISHMESH_NORMAL_I2C_HZ);
+#endif
+  if (buf != nullptr) { memcpy(_shadow, buf, FB_SIZE); _shadowValid = true; }
+  // [/mishmesh]
 }
+
+// [mishmesh] Fast full-screen 1bpp blit: the Adafruit SH1106 buffer is the same
+// column-major page format as the source, so copy 1KB directly instead of per-pixel.
+void SH1106Display::blitColumnMajor1bpp(const uint8_t* buf, int w, int h) {
+  if (buf == nullptr) return;
+  uint8_t* dst = display.getBuffer();
+  if (dst == nullptr || w != width() || h != height()) {
+    DisplayDriver::blitColumnMajor1bpp(buf, w, h);   // portable fallback on mismatch
+    return;
+  }
+  memcpy(dst, buf, (size_t)(w * h) / 8);
+}
+// [/mishmesh]

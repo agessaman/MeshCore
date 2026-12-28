@@ -12,6 +12,14 @@
 #define ADVERT_LOC_NONE       0
 #define ADVERT_LOC_SHARE      1
 
+// autoadd_config bitmask. Bit 0: overwrite oldest non-favourite when full;
+// bits 1-4: which contact types to auto-add when manual_add_contacts = 0x01.
+#define AUTO_ADD_OVERWRITE_OLDEST (1 << 0)  // 0x01
+#define AUTO_ADD_CHAT             (1 << 1)  // 0x02 - ADV_TYPE_CHAT
+#define AUTO_ADD_REPEATER         (1 << 2)  // 0x04 - ADV_TYPE_REPEATER
+#define AUTO_ADD_ROOM_SERVER      (1 << 3)  // 0x08 - ADV_TYPE_ROOM
+#define AUTO_ADD_SENSOR           (1 << 4)  // 0x10 - ADV_TYPE_SENSOR
+
 class NodePrefs : public ConfigSerializer {  // persisted to file
 public:
   float airtime_factor = 0;
@@ -107,6 +115,32 @@ public:
   uint8_t ui_gps_action = 0;
 #endif
 #endif
+  // [mishmesh] mishmesh prefs. Serialized under the "mm" object; the binary
+  // /new_prefs migration path in DataStore still reads them field by field from
+  // the tail of that file.
+  uint8_t sound_volume = 2;      // mishmesh::sound::VolumeLevel (0=Mute..3=High)
+  uint8_t sound_mute_mask = 0x0F; // SoundEngine category enable bits (1=enabled)
+  uint8_t notify_tone_ch = 0;    // channel-msg default ringtone (encoded; 0 = firmware default)
+  uint8_t notify_tone_dm = 0;    // direct-msg  default ringtone (encoded; 0 = firmware default)
+  // Time settings. 0-defaults preserve pre-time-settings behavior (UTC/24h/auto).
+  int8_t  tz_quarter_hours = 0;  // UTC offset in 15-min units (-48..+56 = -12:00..+14:00)
+  uint8_t time_fmt_12h = 0;      // 0 = 24-hour, 1 = 12-hour
+  uint8_t manual_time_set = 0;   // 0 = automatic (GPS/phone allowed), 1 = manual (suppress)
+  uint8_t date_format = 0;       // mishmesh::DateFormat: 0=DMY, 1=MDY, 2=YMD
+  uint8_t screen_sleep = 0;      // mishmesh screen auto-off; 0=unset(=30s), else option index+1 (see ScreenSleep.h)
+  float   repeat_saved_freq = 0; // pre-repeat frequency (MHz) to restore when off-grid repeat is disabled; 0 = none
+  uint8_t ble_enabled = 1;       // serial/BLE link enabled across reboots; 0 = off, else on (default on)
+  uint8_t contacts_full_notify = 1; // mishmesh "contacts full" alert; 0 = off, else on (default on)
+  int8_t  tz_city_index = -1;    // WorldClock city index (DST source of truth); -1 = custom/fixed (use tz_quarter_hours)
+  uint8_t onboarding_state = 0;  // 0=not started, 1=in progress, 2=done (first-boot wizard)
+  uint8_t screen_brightness = 0; // mishmesh screen brightness; 0=unset(=High), else level index+1 (Low/Med/High)
+  uint8_t sleep_screen = 0;      // e-ink sleep face; index into mishmesh/core/SleepScreen.h (0 = Screen off)
+  uint8_t sleep_rotation = 0;    // orientation for a face that reads either way; 0 = Auto (follow the screen)
+  uint8_t wake_home = 0;         // how long asleep before a wake returns to home; 0=unset(=2m), else index+1 (see WakeHome.h)
+  // Written as 1 by savePrefs; still 0 after a load means the file has no "mm"
+  // object, i.e. it was written by stock MeshCore and this is a first mishmesh boot.
+  uint8_t mm_ver = 0;
+  // [/mishmesh]
 
 private:
   class RadioPrefs : public CommonRadioPrefs {
@@ -242,6 +276,37 @@ private:
   };
   RepeatPrefs repeat;
 
+  // [mishmesh]
+  class MishmeshPrefs : public ConfigSerializer {
+    NodePrefs* _parent;
+  protected:
+    void structure() override {
+      def("v", _parent->mm_ver);
+      def("vol", _parent->sound_volume);
+      def("mute", _parent->sound_mute_mask);
+      def("tone_ch", _parent->notify_tone_ch);
+      def("tone_dm", _parent->notify_tone_dm);
+      def("tz_q", _parent->tz_quarter_hours);
+      def("tz_city", _parent->tz_city_index);
+      def("t_ampm", _parent->time_fmt_12h);   // key kept as-is for compatibility with existing prefs files
+      def("t_manual", _parent->manual_time_set);
+      def("datefmt", _parent->date_format);
+      def("sleep", _parent->screen_sleep);
+      def("bright", _parent->screen_brightness);
+      def("slpscr", _parent->sleep_screen);
+      def("slprot", _parent->sleep_rotation);
+      def("wakehome", _parent->wake_home);
+      def("rpt_freq", _parent->repeat_saved_freq);
+      def("ble_en", _parent->ble_enabled);
+      def("cfull_notif", _parent->contacts_full_notify);
+      def("onboard", _parent->onboarding_state);
+    }
+  public:
+    MishmeshPrefs(NodePrefs* parent) : _parent(parent) { }
+  };
+  MishmeshPrefs mm;
+  // [/mishmesh]
+
   class CompanionPrefs : public ConfigSerializer {
     NodePrefs* _parent;
   protected:
@@ -332,6 +397,7 @@ protected:
     // PowerSaving variant
     def("power", power);
 
+    def("mm", mm);   // [mishmesh]
     def("custom", custom);
 #ifdef ENABLE_WIFI_INTERFACE
     def("wifi", wifi);
@@ -341,8 +407,7 @@ protected:
 #endif
   }
 public:
-  // PowerSaving variant
-  NodePrefs() : radio(this), gps(this), companion(this), power(this), custom(&radio)
+  NodePrefs() : radio(this), gps(this), mm(this), companion(this), power(this), custom(&radio)
 #ifdef ENABLE_WIFI_INTERFACE
     , wifi(this)
 #endif

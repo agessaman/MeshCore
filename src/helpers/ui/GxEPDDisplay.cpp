@@ -4,6 +4,9 @@
 #ifndef DISPLAY_ROTATION
   #define DISPLAY_ROTATION 3
 #endif
+// [mishmesh] GxEPD2 counts rotation in quarter turns, so our own quarter turns
+// just add on to whatever the variant chose as its default.
+#define EINK_ROTATION(quarters) (((DISPLAY_ROTATION) + (quarters)) % 4)
 
 #ifdef ESP32
   SPIClass SPI1 = SPIClass(FSPI);
@@ -24,6 +27,26 @@ ColorVal UIColor::popup_bkg = GxEPD_WHITE;
 ColorVal UIColor::popup_txt = GxEPD_BLACK;
 ColorVal UIColor::corp_blue = GxEPD_BLACK;
 
+// [mishmesh] Installing a busy callback makes GxEPD2 skip the delay(1) it would
+// otherwise run between BUSY polls (GxEPD2_EPD::_waitWhileBusy), and the yield()
+// next to it is #ifdef'd to ESP8266/ESP32 - so on nRF52 a refresh becomes a hard
+// spin for its whole duration: no scheduler yield, no CPU idle, for hundreds of ms
+// several times a second. Pace it ourselves. 1ms still samples buttons far finer
+// than the normal loop does.
+static void (*s_busy_poll)(const void*) = nullptr;
+static const void* s_busy_ctx = nullptr;
+
+static void pacedBusyPoll(const void*) {
+  if (s_busy_poll) s_busy_poll(s_busy_ctx);
+  delay(1);
+}
+
+// Put the poll back after a refresh that borrowed the callback for the busy hook.
+void GxEPDDisplay::restoreBusyPoll() {
+  display.epd2.setBusyCallback(s_busy_poll ? pacedBusyPoll : nullptr, nullptr);
+}
+// [/mishmesh]
+
 bool GxEPDDisplay::begin() {
   display.epd2.selectSPI(SPI1, SPISettings(4000000, MSBFIRST, SPI_MODE0));
 #ifdef ESP32
@@ -32,7 +55,7 @@ bool GxEPDDisplay::begin() {
   SPI1.begin();
 #endif
   display.init(115200, true, 2, false);
-  display.setRotation(DISPLAY_ROTATION);
+  display.setRotation(EINK_ROTATION(_rotation));   // [mishmesh] honour a turned panel
   setTextSize(1);  // Default to size 1
 
   display.setFullWindow();
@@ -90,10 +113,17 @@ void GxEPDDisplay::drawSleepIcon() {
   drawXbm(x, y, sleep_icon_24x24, W, H);
   if (_busy_hook) display.epd2.setBusyCallback(busyCallback, this);
   display.display(true);
-  display.epd2.setBusyCallback(NULL);
+  restoreBusyPoll();
 }
 
 void GxEPDDisplay::turnOff(bool blank) {
+  // [mishmesh] the UI paints its own sleep face onto the glass after this, so
+  // neither draw over it nor hibernate the controller under those later flushes.
+  if (_retain_when_off) {
+    _isOn = false;
+    return;
+  }
+  // [/mishmesh]
   if (blank) {
     blankScreen();
   } else {
@@ -110,7 +140,7 @@ void GxEPDDisplay::blankScreen() {
   if (_busy_hook) display.epd2.setBusyCallback(busyCallback, this);
   display.clearScreen(0xFF); // Clears microcontroller side RAM
   display.writeScreenBuffer(0xFF); // Forces 0xFF (White) into the display controller's history registers
-  display.epd2.setBusyCallback(NULL);
+  restoreBusyPoll();
   _partial_refresh_count = 0;
   last_display_crc_value = 0;
 }
@@ -132,7 +162,7 @@ void GxEPDDisplay::startFrame(ColorVal bkg) {
     if (_busy_hook) display.epd2.setBusyCallback(busyCallback, this);
     display.clearScreen(0xFF); // Clears microcontroller side RAM
     display.writeScreenBuffer(0xFF); // Forces 0xFF (White) into the display controller's history registers
-    display.epd2.setBusyCallback(NULL);
+    restoreBusyPoll();
     // we'll need a partial refresh after that (whatever crc value is)
     last_display_crc_value = 0;
     _partial_refresh_count = 0;
@@ -176,12 +206,84 @@ void GxEPDDisplay::print(const char* str) {
   display.print(str);
 }
 
+// [mishmesh]
+void GxEPDDisplay::setBusyPoll(void (*cb)(const void*), const void* ctx) {
+  s_busy_poll = cb;
+  s_busy_ctx = ctx;
+  restoreBusyPoll();
+}
+// [/mishmesh]
+
+// [mishmesh] The variant's EINK_LOGICAL_* describes the panel at 1x in its default
+// orientation. A higher multiple divides that down and magnifies to match, which
+// for bitmap glyphs is exact; portrait swaps the two axes. Driven off the macros
+// rather than display.width() so it is safe to call before begin(), where the
+// rotation has not been applied yet.
+void GxEPDDisplay::applyGeometry() {
+  const bool portrait = (_rotation % 2) != 0;   // odd turns put the panel on its side
+  const int lw = portrait ? EINK_LOGICAL_HEIGHT : EINK_LOGICAL_WIDTH;
+  const int lh = portrait ? EINK_LOGICAL_WIDTH  : EINK_LOGICAL_HEIGHT;
+  const int eff = effectiveUiScale();
+  scale_x = (portrait ? EINK_SCALE_Y : EINK_SCALE_X) * eff;
+  scale_y = (portrait ? EINK_SCALE_X : EINK_SCALE_Y) * eff;
+  setLogicalSize(lw / eff, lh / eff);
+}
+
+// Portrait divides the panel's SHORT edge, so a multiple that is comfortable in
+// landscape can leave a width no layout survives: 2x on a 250x122 panel is 61
+// logical px, where list labels clip mid-word and the keypad ellipsizes its own
+// key captions. Step down rather than offer a size that cannot be read. A square
+// panel is equally tight either way, so leave that to the variant.
+int GxEPDDisplay::effectiveUiScale() const {
+  const bool portrait = (_rotation % 2) != 0;
+  const int lw = portrait ? EINK_LOGICAL_HEIGHT : EINK_LOGICAL_WIDTH;
+  int eff = _ui_scale;
+  if (portrait && lw < EINK_LOGICAL_WIDTH)
+    while (eff > 1 && lw / eff < MIN_LOGICAL_WIDTH) eff--;
+  return eff;
+}
+
+// Hide the interface-size choice where it has nothing to offer, instead of
+// letting the settings row claim "Large" while the panel renders Standard.
+bool GxEPDDisplay::supportsUiScale() const {
+  const bool portrait = (_rotation % 2) != 0;
+  const int lw = portrait ? EINK_LOGICAL_HEIGHT : EINK_LOGICAL_WIDTH;
+  if (portrait && lw < EINK_LOGICAL_WIDTH)
+    return lw / MAX_UI_SCALE >= MIN_LOGICAL_WIDTH;
+  return true;
+}
+
+void GxEPDDisplay::setUiScale(int mult) {
+  if (mult < 1) mult = 1;
+  if (mult > MAX_UI_SCALE) mult = MAX_UI_SCALE;
+  _ui_scale = mult;
+  applyGeometry();
+}
+
+void GxEPDDisplay::setDisplayRotation(int quarters) {
+  quarters = ((quarters % 4) + 4) % 4;
+  if (_rotation == quarters) return;
+  _rotation = quarters;
+  applyGeometry();
+  if (_init) {   // before begin() the rotation is applied there instead
+    display.setRotation(EINK_ROTATION(_rotation));
+    display.setPartialWindow(0, 0, display.width(), display.height());
+    display.fillScreen(GxEPD_WHITE);
+    display.display(true);       // the old orientation is still on the glass
+    last_display_crc_value = 0;
+  }
+}
+// [/mishmesh]
+
+// [mishmesh] both rect paths go through scaleRect() to avoid double truncation
 void GxEPDDisplay::fillRect(int x, int y, int w, int h) {
   display_crc.update<int>(x);
   display_crc.update<int>(y);
   display_crc.update<int>(w);
   display_crc.update<int>(h);
-  display.fillRect(x*scale_x, y*scale_y, w*scale_x, h*scale_y, _curr_color);
+  int x1, y1, x2, y2;
+  scaleRect(x, y, w, h, x1, y1, x2, y2);
+  display.fillRect(x1, y1, x2 - x1, y2 - y1, _curr_color);
 }
 
 void GxEPDDisplay::drawRect(int x, int y, int w, int h) {
@@ -189,8 +291,11 @@ void GxEPDDisplay::drawRect(int x, int y, int w, int h) {
   display_crc.update<int>(y);
   display_crc.update<int>(w);
   display_crc.update<int>(h);
-  display.drawRect(x*scale_x, y*scale_y, w*scale_x, h*scale_y, _curr_color);
+  int x1, y1, x2, y2;
+  scaleRect(x, y, w, h, x1, y1, x2, y2);
+  display.drawRect(x1, y1, x2 - x1, y2 - y1, _curr_color);
 }
+// [/mishmesh]
 
 void GxEPDDisplay::drawXbm(int x, int y, const uint8_t* bits, int w, int h) {
   display_crc.update<int>(x);
@@ -241,14 +346,34 @@ uint16_t GxEPDDisplay::getTextWidth(const char* str) {
 }
 
 void GxEPDDisplay::endFrame() {
-  if (_isOn == false) return;
+  if (_isOn == false && !_retain_when_off) return;   // [mishmesh] sleep faces flush while off
   uint32_t crc = display_crc.finalize();
+  // [mishmesh] A requested full refresh has to go out even when the frame is
+  // identical to the last one - clearing the residue IS the point, and that is
+  // exactly when the CRC below would skip the flush.
+  if (_force_full) {
+    display.display(false);
+    _force_full = false;
+    _partial_refresh_count = 0;   // this one stands in for the counted wipe
+    last_display_crc_value = crc;
+    return;
+  }
+  // [/mishmesh]
   if (crc != last_display_crc_value) {
     // keep the rest of the firmware running while the panel refreshes (~0.5s partial)
     if (_busy_hook) display.epd2.setBusyCallback(busyCallback, this);
     display.display(true);
-    display.epd2.setBusyCallback(NULL);
+    restoreBusyPoll();
     _partial_refresh_count++;
   }
   last_display_crc_value = crc;
 }
+
+// [mishmesh]
+void GxEPDDisplay::refreshFull() {
+  _force_full = true;
+  // An expired partial-refresh counter would make startFrame() wipe the panel
+  // and then endFrame() refresh it in full again: two flashes for one frame.
+  if (_max_partial_refresh > 0 && _partial_refresh_count >= _max_partial_refresh) _partial_refresh_count = 0;
+}
+// [/mishmesh]

@@ -195,12 +195,23 @@ void DataStore::loadPrefs(NodePrefs& prefs) {
     if (file) {
       prefs.loadSerial(file);   // new Serial prefs
       file.close();
+      // [mishmesh] no "mm" object means stock MeshCore wrote this file, so run the
+      // wizard once. IN_PROGRESS is the same "force onboarding on a non-fresh device"
+      // trigger the dev Reset-onboarding tool uses.
+      if (prefs.mm_ver == 0) prefs.onboarding_state = 1;
+      // [/mishmesh]
     }
   } else if (_fs->exists("/new_prefs")) {
     loadPrefsInt("/new_prefs", prefs);
     if (savePrefs(prefs) ) {                // save to new format
       //_fs->remove("/new_prefs"); // remove old
     }
+  } else {
+    // [mishmesh] no prefs file at all: either a virgin device, or one that booted stock
+    // MeshCore without ever being configured (stock only writes prefs on a config change,
+    // but always saves an identity, so identityFresh alone would miss this one).
+    prefs.onboarding_state = 1;
+    // [/mishmesh]
   }
 }
 
@@ -238,6 +249,45 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
     file.read((uint8_t *)&_prefs.rx_boosted_gain, sizeof(_prefs.rx_boosted_gain));         // 89
     file.read((uint8_t *)_prefs.default_scope_name, sizeof(_prefs.default_scope_name));    // 90
     file.read((uint8_t *)_prefs.default_scope_key, sizeof(_prefs.default_scope_key));     // 121
+    // [mishmesh] defaults first so an older (shorter) prefs file leaves them set.
+    _prefs.sound_volume = 2;        // Mid
+    _prefs.sound_mute_mask = 0x0F;  // all 4 categories enabled
+    _prefs.notify_tone_ch = 0;      // 0 = firmware default tone (Droplet)
+    _prefs.notify_tone_dm = 0;      // 0 = firmware default tone (Standard)
+    _prefs.tz_quarter_hours = 0;    // UTC
+    _prefs.time_fmt_12h = 0;        // 24-hour
+    _prefs.manual_time_set = 0;     // automatic
+    _prefs.date_format = 0;         // DMY
+    _prefs.screen_sleep = 0;        // 0 = unset -> 30s default
+    _prefs.repeat_saved_freq = 0.0f; // 0 = none
+    _prefs.ble_enabled = 1;         // default on (old/shorter files keep BLE enabled)
+    _prefs.contacts_full_notify = 1; // default on (old/shorter files keep the alert enabled)
+    _prefs.tz_city_index = -1;      // old/shorter files: custom/fixed (no regression)
+    _prefs.onboarding_state = 0;    // default; corrected below once we know the file's provenance
+    _prefs.screen_brightness = 0;   // 0 = unset -> High default
+    // sound_volume is the first mishmesh-block field; if it's absent the file was
+    // written by stock MeshCore firmware. Detect that to run onboarding for stock->mishmesh
+    // upgraders (mishmesh->mishmesh files have the block and keep their stored state).
+    size_t got_mm_block = file.read((uint8_t *)&_prefs.sound_volume, sizeof(_prefs.sound_volume));      // 137
+    file.read((uint8_t *)&_prefs.sound_mute_mask, sizeof(_prefs.sound_mute_mask)); // 138
+    file.read((uint8_t *)&_prefs.notify_tone_ch, sizeof(_prefs.notify_tone_ch));   // 139
+    file.read((uint8_t *)&_prefs.notify_tone_dm, sizeof(_prefs.notify_tone_dm));   // 140
+    file.read((uint8_t *)&_prefs.tz_quarter_hours, sizeof(_prefs.tz_quarter_hours)); // 141
+    file.read((uint8_t *)&_prefs.time_fmt_12h, sizeof(_prefs.time_fmt_12h));         // 142
+    file.read((uint8_t *)&_prefs.manual_time_set, sizeof(_prefs.manual_time_set));   // 143
+    file.read((uint8_t *)&_prefs.date_format, sizeof(_prefs.date_format));           // 144
+    file.read((uint8_t *)&_prefs.screen_sleep, sizeof(_prefs.screen_sleep));               // 145
+    file.read((uint8_t *)&_prefs.repeat_saved_freq, sizeof(_prefs.repeat_saved_freq));     // 146
+    file.read((uint8_t *)&_prefs.ble_enabled, sizeof(_prefs.ble_enabled));                 // 150
+    file.read((uint8_t *)&_prefs.contacts_full_notify, sizeof(_prefs.contacts_full_notify)); // 151
+    file.read((uint8_t *)&_prefs.tz_city_index, sizeof(_prefs.tz_city_index));
+    file.read((uint8_t *)&_prefs.onboarding_state, sizeof(_prefs.onboarding_state));
+    file.read((uint8_t *)&_prefs.screen_brightness, sizeof(_prefs.screen_brightness));
+    // Stock-firmware prefs (no mishmesh block): mark onboarding pending so the wizard
+    // runs. IN_PROGRESS is the same "force onboarding on a non-fresh device" trigger the
+    // dev Reset-onboarding tool uses; the first mishmesh savePrefs writes the full block.
+    if (got_mm_block == 0) _prefs.onboarding_state = 1;
+    // [/mishmesh]
 
     // migrate old fields
     _prefs.setRepeatEn(_prefs._client_repeat != 0);
@@ -249,6 +299,7 @@ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
 bool DataStore::savePrefs(NodePrefs& _prefs) {
   File file = openWrite(_fs, "/prefs.json");
   if (file) {
+    _prefs.mm_ver = 1;   // [mishmesh] stamps the file as mishmesh-written (see NodePrefs::mm_ver)
     bool success = _prefs.saveSerial(file);
     file.close();
     return success;
@@ -364,6 +415,26 @@ void DataStore::saveChannels(DataStoreHost* host) {
     file.close();
   }
 }
+
+// [mishmesh]
+bool DataStore::saveMessages(const uint8_t* buf, size_t len) {
+  File f = openWrite(_fs, "/mishmsgs");
+  if (!f) return false;
+  size_t w = f.write(buf, len);
+  f.close();
+  return w == len;
+}
+
+bool DataStore::loadMessages(uint8_t* buf, size_t cap, size_t& outLen) {
+  outLen = 0;
+  File f = openRead(_fs, "/mishmsgs");
+  if (!f) return false;
+  size_t n = f.read(buf, cap);
+  f.close();
+  outLen = n;
+  return n > 0;
+}
+// [/mishmesh]
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
 

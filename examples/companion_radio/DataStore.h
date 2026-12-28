@@ -50,6 +50,13 @@ public:
   uint32_t getStorageUsedKb() const;
   uint32_t getStorageTotalKb() const;
 
+  // [mishmesh]
+  bool loadMessages(uint8_t* buf, size_t cap, size_t& outLen);
+  bool saveMessages(const uint8_t* buf, size_t len);
+  // Returns the best FS for message log storage: secondary (QSPI) if present, else primary.
+  FILESYSTEM* extraFs() { return _fsExtra ? _fsExtra : _fs; }
+  // [/mishmesh]
+
 private:
   FILESYSTEM* _getContactsChannelsFS() const { if (_fsExtra) return _fsExtra; return _fs;};
 };

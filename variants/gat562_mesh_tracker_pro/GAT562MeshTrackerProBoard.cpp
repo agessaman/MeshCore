@@ -3,6 +3,8 @@
 
 #include "GAT562MeshTrackerProBoard.h"
 
+float mishmeshBatteryCalFactor = 1.0f;
+
 
 #ifdef NRF52_POWER_MANAGEMENT
 // Static configuration for power management

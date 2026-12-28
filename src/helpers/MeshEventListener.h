@@ -20,5 +20,9 @@ public:
     virtual void onTraceRecv(mesh::Packet *pkt, uint32_t tag, uint32_t auth_code, uint8_t flags,
                             const uint8_t *path_snrs, const uint8_t *path_hashes, uint8_t path_len) { }
     virtual void onRawDataRecv(mesh::Packet *pkt) { }
+    // [mishmesh] Result of a room/repeater login started on-device. `perms` are
+    // the server's ACL permission bits (0 = guest/read-only).
+    virtual void onRoomLogin(const uint8_t* pubkey, bool success, bool is_admin, uint8_t perms) { }
+    // [/mishmesh]
     virtual ~MeshEventListener() { }
 };

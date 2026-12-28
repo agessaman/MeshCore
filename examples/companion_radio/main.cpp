@@ -1,6 +1,14 @@
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 #include "MyMesh.h"
+// [mishmesh] full UITask class, then BLE keyboard support
+#ifdef MISHMESH_UI
+#include "MishmeshUITask.h"
+#endif
+#ifdef KEYBOARD
+#include "BLEKeyboard.h"
+#endif
+// [/mishmesh]
 
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
 #define HAS_ESP_MDNS
@@ -155,10 +163,24 @@ void setup() {
   #ifdef ST7789
     disp->setTextSize(2);
   #endif
+  // [mishmesh] branded boot splash (two wordmarks) in place of the plain text
+  #if defined(MISHMESH_UI)
+    UITask::drawBootSplash(disp);
+  #else
     disp->drawTextCentered(disp->width() / 2, 28, "Loading...");
+  #endif
+  // [/mishmesh]
     disp->endFrame();
   }
 #endif
+
+  // [mishmesh] Bluetooth services must be registered before begin()
+#ifdef KEYBOARD
+  ble_kb.registerServices();
+  ble_kb.setMainSecurity(true, true, false, false); // Main BLE settings to restore after pairing
+#endif
+  // [/mishmesh]
+
 
   if (!radio_init()) { halt(); }
 

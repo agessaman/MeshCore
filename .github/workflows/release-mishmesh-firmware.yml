@@ -1,0 +1,86 @@
+name: Release mishmesh Firmware
+
+permissions:
+  contents: write
+
+# Tag a commit `mishmesh-v<version>` (e.g. mishmesh-v0.9.0) to build the mishmesh
+# firmwares (Wio Tracker L1, L1 E-Ink and GAT562 30S Mesh Kit, BLE + USB) and
+# publish a GitHub Release with the .uf2s.
+# Or run manually from the Actions tab (uploads artifacts, no release).
+#
+# Official builds include the licensed EmojiMania glyphs, restored from the
+# EMOJI_OVERLAY_B64 repo secret. Forks without that secret build without emoji
+# (glyphs fall back to a placeholder block); everything else is identical.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'mishmesh-v*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Restore emoji overlay (official builds only)
+        env:
+          EMOJI_OVERLAY_B64: ${{ secrets.EMOJI_OVERLAY_B64 }}
+        run: |
+          if [ -z "${EMOJI_OVERLAY_B64}" ]; then
+            echo "No EMOJI_OVERLAY_B64 secret (fork build) - building without emoji."
+            exit 0
+          fi
+          printf '%s' "${EMOJI_OVERLAY_B64}" | base64 -d | tar xzf - -C mishmesh/text/emoji-local
+          echo "Emoji overlay restored for official build."
+
+      - name: Build mishmesh Firmware
+        env:
+          # GIT_TAG_VERSION = the part after the last '-' (tag mishmesh-v0.9.0 -> v0.9.0).
+          # The tag names the mishmesh (mm) release; the meshcore (mc) base is left
+          # to the FIRMWARE_VERSION default in MyMesh.h. On workflow_dispatch (no
+          # tag) GIT_TAG_VERSION is the branch name, so fall back to a dev stamp.
+          MISHMESH_VERSION: ${{ env.GIT_TAG_VERSION || 'v0.0.0-dev' }}
+        run: >
+          /usr/bin/env bash build.sh build-firmware
+          WioTrackerL1_companion_radio_ble_mishmesh
+          WioTrackerL1_companion_radio_usb_mishmesh
+          WioTrackerL1Eink_companion_radio_ble_mishmesh
+          WioTrackerL1Eink_companion_radio_usb_mishmesh
+          GAT562_30S_Mesh_Kit_companion_radio_ble_mishmesh
+          GAT562_30S_Mesh_Kit_companion_radio_usb_mishmesh
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: mishmesh-firmware
+          path: out
+
+      # Slice the CHANGELOG section for this tag into the release body. The auto
+      # PR list is still appended below it via generate_release_notes.
+      - name: Extract changelog for this version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          awk -v ver="## ${GIT_TAG_VERSION}" '
+            $0 == ver {found=1; next}
+            found && /^## / {exit}
+            found {print}
+          ' CHANGELOG.md > RELEASE_BODY.md
+          if [ ! -s RELEASE_BODY.md ]; then
+            echo "No CHANGELOG.md section for ${GIT_TAG_VERSION}; using auto-generated notes only." >&2
+            echo "" > RELEASE_BODY.md
+          fi
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: mishmesh Firmware ${{ env.GIT_TAG_VERSION }}
+          body_path: RELEASE_BODY.md
+          generate_release_notes: true
+          draft: false
+          files: out/*

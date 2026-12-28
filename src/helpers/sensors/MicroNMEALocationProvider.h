@@ -159,7 +159,8 @@ class MicroNMEALocationProvider : public LocationProvider {
             (millis() - _last_time_sync) > TIME_SYNC_INTERVAL) {
             _time_sync_needed = true;
         }
-        if (_time_sync_needed && time_valid > 2 && _clock != nullptr && currentEpoch() != 0 && timeSyncAllowed()) {
+        // [mishmesh] _time_sync_enabled is the UI's manual-clock setting
+        if (_time_sync_enabled && _time_sync_needed && time_valid > 2 && _clock != nullptr && currentEpoch() != 0 && timeSyncAllowed()) {
             _clock->setCurrentTime(getTimestamp());
             _time_sync_needed = false;
             _last_time_sync = millis();
@@ -170,7 +171,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     // the time sync has had its chance: done, not needed, or refused by GPS_GUARD.
     // updateTime() tries it on the tick where time_valid goes from 3 to 4.
     bool timeSyncSettled() const {
-        return _clock == nullptr || !_time_sync_needed || time_valid > 3;
+        return _clock == nullptr || !_time_sync_enabled || !_time_sync_needed || time_valid > 3;
     }
 
     // the receiver's current date and time, or 0 if a field is out of range

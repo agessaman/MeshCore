@@ -18,6 +18,11 @@ protected:
   void setLogicalSize(int w, int h) { _w = w; _h = h; }
 public:
   //enum Color { DARK=0, LIGHT, RED, GREEN, BLUE, YELLOW, ORANGE }; // on b/w screen, colors will be !=0 synonym of light
+  // [mishmesh] mishmesh draws in these semantic colors and resolves them to the
+  // UIColor palette in Canvas (mishmesh::themedColor), which is also where the
+  // light/dark swap happens. Never pass one of these to setColor() directly.
+  enum Color { DARK=0, LIGHT, RED, GREEN, BLUE, YELLOW, ORANGE };
+  // [/mishmesh]
 
   int width() const { return _w; }
   int height() const { return _h; }
@@ -26,6 +31,32 @@ public:
   virtual bool isEink() { return false; } // default to non-eink, override in eink drivers
   virtual void forceFullRefresh() {} // next refresh will be full for eink
   virtual void setBusyHook(void (*hook)()) {} // eink: hook is called repeatedly while waiting for panel refresh
+  // [mishmesh] optional panel brightness (contrast); default unsupported
+  virtual bool supportsBrightness() const { return false; }
+  virtual void setBrightness(uint8_t value) { (void)value; }
+  // lets the UI drain input while an eink panel blocks on a refresh
+  virtual void setBusyPoll(void (*cb)(const void*), const void* ctx) {}
+  // True when this driver's palette puts window_bkg at the light end (black on
+  // white, as e-ink does) instead of the mono-OLED's white on black. mishmesh
+  // draws in semantic DARK/LIGHT and needs the polarity to resolve them.
+  virtual bool hasLightBackground() const { return false; }
+  // Panels with pixels to spare can trade resolution for size: the UI draws into
+  // a smaller logical canvas and the driver magnifies it by a whole number, which
+  // for bitmap glyphs is exact. width()/height() change, so whoever holds a canvas
+  // has to rebuild it afterwards.
+  virtual bool supportsUiScale() const { return false; }
+  virtual void setUiScale(int mult) { (void)mult; }
+  // Panels that can be turned, in quarter turns clockwise from the variant's
+  // default. Like setUiScale this changes width()/height(), so a held canvas has
+  // to be rebuilt. Rotating the controls to match is the UI's business, not this
+  // layer's.
+  virtual bool supportsOrientation() const { return false; }
+  virtual void setDisplayRotation(int quarters) { (void)quarters; }
+  // A bistable panel keeps its last flush with the display off, and mishmesh
+  // paints its sleep face there. Ask the driver to leave the glass alone in
+  // turnOff() and to keep flushing frames while off. No-op elsewhere.
+  virtual void setRetainImageWhenOff(bool retain) { (void)retain; }
+  // [/mishmesh]
   virtual void turnOn() = 0;
   virtual void turnOn(int max_partial) { turnOn(); }
   virtual void turnOff() = 0;
@@ -40,6 +71,23 @@ public:
   virtual void fillRect(int x, int y, int w, int h) = 0;
   virtual void drawRect(int x, int y, int w, int h) = 0;
   virtual void drawXbm(int x, int y, const uint8_t* bits, int w, int h) = 0;
+  // Blit a full-screen column-major 1bpp buffer (8 vertical px/byte, LSB = top pixel) to
+  // the panel at device origin. Portable default: per-pixel via fillRect; mono drivers
+  // override with a fast buffer copy. Each column uses h/8 bytes; h must be a multiple of 8.
+  virtual void blitColumnMajor1bpp(const uint8_t* buf, int w, int h) {
+    int pages = h / 8;
+    for (int x = 0; x < w; x++) {
+      for (int p = 0; p < pages; p++) {
+        uint8_t bits = buf[x * pages + p];
+        for (int bit = 0; bit < 8; bit++) {
+          if (bits & (1 << bit)) {   // only lit pixels are drawn (background already cleared)
+            setColor(UIColor::primary_txt);
+            fillRect(x, p * 8 + bit, 1, 1);
+          }
+        }
+      }
+    }
+  }
   virtual uint16_t getTextWidth(const char* str) = 0;
   virtual void drawTextCentered(int mid_x, int y, const char* str) {   // helper method (override to optimise)
     int w = getTextWidth(str);
@@ -111,4 +159,11 @@ public:
   }
   
   virtual void endFrame() = 0;
+
+  // [mishmesh] Make the next flush a full (non-partial) panel refresh. Partial
+  // refreshes leave residue on e-ink that nothing else clears; a full one costs
+  // a couple of flashing seconds and resets the panel. No-op where the
+  // distinction does not exist.
+  virtual void refreshFull() {}
+  // [/mishmesh]
 };

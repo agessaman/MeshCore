@@ -1,5 +1,10 @@
 #include <Arduino.h>
 #include "target.h"
+// [mishmesh]
+#ifdef MISHMESH_UI
+#include <MishmeshUITask.h>
+#endif
+// [/mishmesh]
 #include <helpers/ArduinoHelpers.h>
 
 GAT56230SMeshKitBoard board;
