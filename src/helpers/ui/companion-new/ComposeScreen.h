@@ -1,7 +1,11 @@
 #pragma once
 
 #include <helpers/AdvertDataHelpers.h>
-#include <helpers/ui/TextEditor.h>
+#ifdef UI_T9_PREDICTION
+  #include <helpers/ui/PredictiveEditor.h>
+#else
+  #include <helpers/ui/TextEditor.h>
+#endif
 
 // Message editor for boards with a phone keypad. Send picks a channel or favorite contact.
 class ComposeScreen : public UIScreen {
@@ -20,7 +24,11 @@ class ComposeScreen : public UIScreen {
 
   UITask* _task;
   NodePrefs* _node_prefs;
+#ifdef UI_T9_PREDICTION
+  PredictiveEditor _editor;
+#else
   TextEditor _editor;
+#endif
   Dest _dests[MAX_GROUP_CHANNELS + MAX_FAVORITES];
   int _num_dests = 0, _selected = 0;
   Dest _last_dest = {true, 0, {0}};
@@ -132,6 +140,33 @@ class ComposeScreen : public UIScreen {
     _task->closeComposer();
   }
 
+#ifdef UI_T9_PREDICTION
+  // The word choices on the bottom line, starting far enough along to include the current one.
+  void renderChoices(DisplayDriver& display) {
+    const T9Dictionary::Matches& found = _editor.matches();
+    const int y = display.height() - 9;
+    display.drawRect(0, y - 2, display.width(), 1);
+    const int gap = display.getTextWidth(" ");
+    int first = _editor.choice(), width = display.getTextWidth(found.words[first]);
+    while (first > 0 && width + gap + display.getTextWidth(found.words[first - 1]) <= display.width()) {
+      width += gap + display.getTextWidth(found.words[--first]);
+    }
+    int x = 0;
+    for (int i = first; i < found.count; i++) {
+      const int w = display.getTextWidth(found.words[i]);
+      if (x + w > display.width()) break;
+      if (i == _editor.choice()) {
+        display.fillRect(x, y - 1, w, 10);
+        display.setColor(UIColor::window_bkg);
+      }
+      display.setCursor(x, y);
+      display.print(found.words[i]);
+      display.setColor(UIColor::primary_txt);
+      x += w + gap;
+    }
+  }
+#endif
+
   int renderPicker(DisplayDriver& display) {
     display.setCursor(0, 0);
     display.print("Send to:");
@@ -182,12 +217,26 @@ public:
     display.setColor(UIColor::primary_txt);
     if (_picking) return renderPicker(display);
 
+    int text_height = display.height();
+#ifdef UI_T9_PREDICTION
+    if (_editor.hasWord()) {
+      renderChoices(display);
+      text_height -= 11;
+    }
+#endif
+
     char tmp[24];
     display.setCursor(0, 0);
     display.print(_task->isMsgWaiting() ? "New msg waiting" : "Message");
     const TextEditor::Case letter_case = _editor.letterCase();
     sprintf(tmp, "%s %d", letter_case == TextEditor::Case::Upper ? "ABC" : letter_case == TextEditor::Case::Once ? "Abc" : "abc",
             _editor.remaining());
+#ifdef UI_T9_PREDICTION
+    if (_editor.isPredicting()) {
+      memmove(&tmp[3], tmp, strlen(tmp) + 1);
+      memcpy(tmp, "T9 ", 3);
+    }
+#endif
     if (_task->isMsgWaiting()) sprintf(tmp, "%d", _editor.remaining());
     display.drawTextRightAlign(display.width() - 1, 0, tmp);
     display.drawRect(0, 11, display.width(), 1);
@@ -195,7 +244,7 @@ public:
     // Scroll so that the line with the cursor is the last one shown.
     const int char_width = display.getTextWidth("M");
     const int columns = _columns = (display.width() - 1) / char_width;
-    const int rows = (display.height() - 14) / 10;
+    const int rows = (text_height - 14) / 10;
     const char* text = _editor.text();
     const uint16_t len = _editor.length(), cursor = _editor.cursor();
     int cursor_line = 0;
@@ -208,13 +257,19 @@ public:
     for (int line = 0; line < cursor_line + rows; line++) {
       end = TextEditor::lineEnd(text, len, start, columns);
       const int y = 14 + (line - (cursor_line < rows ? 0 : cursor_line - rows + 1)) * 10;
-      if (y >= 14 && y + 8 <= display.height()) {
+      if (y >= 14 && y + 8 <= text_height) {
         char row[64];
         StrHelper::strncpy(row, &text[start], end - start + 1 < (int)sizeof(row) ? end - start + 1 : sizeof(row));
         display.setCursor(0, y);
         display.print(row);
         if (line == cursor_line) {
           const int x = (cursor - start) * char_width;
+#ifdef UI_T9_PREDICTION
+          if (_editor.hasWord()) {
+            const int from = _editor.wordStart() > start ? _editor.wordStart() - start : 0;
+            display.fillRect(from * char_width, y + 8, x - from * char_width - 1, 1);
+          }
+#endif
           if (_editor.isCycling(millis())) {
             display.fillRect(x - char_width, y + 8, char_width - 1, 1);
           } else {
@@ -250,9 +305,16 @@ public:
       _editor.moveCursor(-1);
     } else if (c == KEY_RIGHT) {
       _editor.moveCursor(1);
+#ifdef UI_T9_PREDICTION
+    } else if ((c == KEY_UP || c == KEY_DOWN) && _editor.hasWord()) {
+      _editor.choose(c == KEY_UP ? -1 : 1);
+#endif
     } else if (c == KEY_UP || c == KEY_DOWN) {
       moveLine(c == KEY_UP ? -1 : 1);
     } else if (c == KEY_ENTER) {
+#ifdef UI_T9_PREDICTION
+      _editor.finish();
+#endif
       if (_editor.length() > 0) {
         loadDests();
         _picking = true;

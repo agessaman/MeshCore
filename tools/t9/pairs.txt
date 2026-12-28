@@ -1,0 +1,86 @@
+# previous word: words to prefer after it, when the same keys spell several.
+# "." is the start of a sentence.
+.: I'm if no go am then nice home might he's sure how's
+I: am might saw got need
+to: me go pay us home
+for: me us good
+with: me us
+tell: me us him
+let: me us him
+call: me us him
+give: me us him
+help: me us
+send: me us
+text: me us
+show: me us
+see: me us if
+meet: me us
+from: me us home
+at: me home noon nine
+of: me us them
+and: I'm if go then no me
+but: I'm if no then
+so: I'm if go then no
+that: I'm if
+ok: I'm then no if
+because: I'm if
+when: I'm he's
+think: I'm he's if
+know: if I'm
+wonder: if
+ask: if me us
+sure: if I'm
+even: if
+only: if
+let's: go
+we: go might got need saw
+you: go might if got need
+can: go
+can't: go
+gonna: go
+wanna: go
+must: go
+should: go
+will: go
+don't: go
+didn't: go
+not: good go home sure
+there's: no
+have: no gone
+has: no gone
+is: no good gone home nice he
+are: no good gone home nice
+with: no
+say: no if
+go: home
+going: home
+get: home me
+got: home me no
+back: home then
+come: home
+coming: home
+headed: home
+heading: home
+be: good home gone nice fine
+way: home
+a: nice ride mile
+very: nice good
+really: nice good
+I'm: good fine home gone going
+all: gone good
+it's: gone nice fine no
+too: soon
+very: soon
+as: soon if
+see: you me if
+north: gate side
+south: gate side
+main: gate road
+next: mile
+one: mile
+the: view wind gate roof past
+some: food ice
+before: noon
+after: noon
+until: noon nine
+first: aid

@@ -75,7 +75,7 @@ public:
     return start + columns;
   }
 
-private:
+protected:
   // Two spaces in a row after a word become a period and a space.
   bool pressSpace(uint32_t now) {
     const bool period = _after_space && _cursor > 1 && !strchr(" .,?!:;-/", _text[_cursor - 2]);
@@ -110,10 +110,13 @@ private:
   // Capitalizes the first letter of a sentence; caps lock is left alone.
   void updateCase() {
     if (_case == Case::Upper) return;
-    uint16_t i = _cursor;
+    _case = isSentenceStart(_cursor) ? Case::Once : Case::Lower;
+  }
+
+  bool isSentenceStart(uint16_t at) const {
+    uint16_t i = at;
     while (i > 0 && _text[i - 1] == ' ') i--;
-    const bool sentence_start = i == 0 || (i < _cursor && strchr(".!?", _text[i - 1]));
-    _case = sentence_start ? Case::Once : Case::Lower;
+    return i == 0 || (i < at && strchr(".!?", _text[i - 1]));
   }
 
   char _text[CAPACITY + 1] = {0};
