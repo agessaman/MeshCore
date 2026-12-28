@@ -84,6 +84,43 @@ TEST_F(PredictionTest, HoldTypesADigitAndKeepsTheWord) {
   EXPECT_STREQ("The59", ed.text());
 }
 
+TEST_F(PredictionTest, HoldKeepsTheChosenWord) {
+  type("4663*");
+  const std::string chosen = ed.text();
+  hold('5');
+  EXPECT_EQ(chosen + "5", ed.text());
+}
+
+TEST_F(PredictionTest, HoldingARejectedKeyChangesNothing) {
+  ed.setLimit(3);
+  type("843");
+  hold('5');
+  EXPECT_STREQ("The", ed.text());
+  ed.setLimit(160);
+  ed.clear();
+  type("999999999999999");
+  hold('2');
+  EXPECT_STREQ("999999999999999", ed.text());
+}
+
+TEST_F(PredictionTest, QuickPunctuationIsNotCycledAcrossAWord) {
+  for (char key : std::string("2121")) {
+    ed.press(key, now);
+    ed.release(now + 50);
+    now += 100;
+  }
+  EXPECT_STREQ("A.a.", ed.text());
+}
+
+TEST_F(PredictionTest, StarCompletesTheOnlyLongerWord) {
+  type("232287");
+  EXPECT_EQ(6, ed.length());
+  type("*");
+  EXPECT_STREQ("Because", ed.text());
+  type("*");
+  EXPECT_STREQ("Because", ed.text());
+}
+
 TEST_F(PredictionTest, UnknownWordIsLearnedFromMultiTap) {
   type("995599");
   EXPECT_EQ(0, ed.matches().count);
@@ -112,6 +149,7 @@ TEST_F(PredictionTest, NeverExceedsTheLimit) {
   const char* keys = "43556043556*999*22*0123456789*2345678923456789*";
   for (int i = 0; i < 20; i++) {
     type(keys);
+    hold('2' + i % 8);
     ASSERT_LE(ed.length(), 10);
     ASSERT_EQ(ed.length(), strlen(ed.text()));
     if (i % 3 == 0) ed.moveCursor(-1);
@@ -135,7 +173,7 @@ TEST(T9Dictionary, EveryWordCanBeFound) {
     }
   }
   EXPECT_EQ(8000, words);
-  EXPECT_GT(reachable, words * 99 / 100);
+  EXPECT_EQ(words, reachable);
 }
 
 int main(int argc, char** argv) {

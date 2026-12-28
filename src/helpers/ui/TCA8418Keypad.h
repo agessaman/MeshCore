@@ -24,7 +24,7 @@ public:
 
   bool isReady() const { return _state == State::Ready; }
 
-  // Changes on every (re)start, so callers can drop a held key whose release was lost.
+  // Changes on every (re)start and event overflow, so callers can drop a held key whose release was lost.
   uint8_t generation() const { return _generation; }
 
   // Call every loop. Returns true when 'event' has been filled in.
@@ -57,6 +57,7 @@ public:
     }
 
     // The interrupt only shortens the wait: a missed one must not stall the keypad.
+    const bool was_draining = _draining;
     const bool signaled = _int_pin >= 0 && digitalRead(_int_pin) == LOW;
     if (!_draining && !signaled && now - _polled_at < POLL_MILLIS) return false;
     _polled_at = now;
@@ -65,7 +66,10 @@ public:
     if (!read(REG_KEY_EVENT_A, code)) return fail();
     _draining = code != 0;
     if (!_draining) {
-      if (signaled && !write(REG_INT_STAT, 0x1F)) return fail();
+      if (!was_draining && !signaled) return false;
+      uint8_t status;
+      if (!read(REG_INT_STAT, status) || !write(REG_INT_STAT, 0x1F)) return fail();
+      if (status & INT_OVERFLOW) _generation++;  // events were dropped, maybe a release
       return false;
     }
 
@@ -81,6 +85,7 @@ private:
 
   static constexpr uint8_t REG_CFG = 0x01;
   static constexpr uint8_t REG_INT_STAT = 0x02;
+  static constexpr uint8_t INT_OVERFLOW = 0x08;
   static constexpr uint8_t REG_KEY_EVENT_A = 0x04;
   static constexpr uint8_t REG_KP_GPIO1 = 0x1D;  // rows 0-7
   static constexpr uint8_t REG_KP_GPIO2 = 0x1E;  // columns 0-7

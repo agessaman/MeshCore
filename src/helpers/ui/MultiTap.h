@@ -49,7 +49,7 @@ public:
   bool isCycling(uint32_t now) const { return _key && (_held || now - _tapped_at < CYCLE_MILLIS); }
 
   static const char* charsFor(char key) {
-    static const char* const DIGITS[] = {" 0",    ".,?!'-:;/@()1", "abc2", "def3",  "ghi4",
+    static const char* const DIGITS[] = {" 0",    ".,?!'-:;/@()_<>1", "abc2", "def3",  "ghi4",
                                          "jkl5", "mno6",          "pqrs7", "tuv8", "wxyz9"};
     if (key >= '0' && key <= '9') return DIGITS[key - '0'];
     if (key == '*') return "*+#";

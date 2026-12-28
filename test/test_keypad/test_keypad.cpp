@@ -28,10 +28,19 @@ struct FakeChip : TwoWire {
   size_t write(uint8_t v) override { sent.push_back(v); return 1; }
   uint8_t endTransmission() override {
     if (!online) return 2;
-    if (sent.size() == 2) regs[sent[0]] = sent[1];
+    if (sent.size() == 2 && sent[0] == 0x02) regs[0x02] &= ~sent[1];  // write 1 to clear
+    else if (sent.size() == 2) regs[sent[0]] = sent[1];
+    updateInterrupt();
     return 0;
   }
   uint8_t requestFrom(uint8_t, uint8_t) override { return online ? 1 : 0; }
+  void updateInterrupt() { pins[INT_PIN] = regs[0x02] ? LOW : HIGH; }
+  void key(uint8_t code) {
+    if (fifo.size() < 10) fifo.push_back(code);
+    else regs[0x02] |= 0x08;
+    regs[0x02] |= 0x01;
+    updateInterrupt();
+  }
   int read() override {
     if (sent[0] != 0x04) return regs[sent[0]];
     if (fifo.empty()) return 0;
@@ -69,6 +78,27 @@ TEST_F(KeypadTest, ConfiguresMatrixAndDecodesKeysWithoutInterrupt) {
   EXPECT_FALSE(events[1].pressed);
   EXPECT_EQ(4, events[2].row);
   EXPECT_EQ(1, events[2].col);
+}
+
+TEST_F(KeypadTest, InterruptIsServedAtOnceAndCleared) {
+  run(50);
+  chip.key(0x80 | 1);
+  run(1);
+  EXPECT_EQ(1u, events.size());
+  run(2);
+  EXPECT_EQ(HIGH, pins[INT_PIN]);
+}
+
+TEST_F(KeypadTest, OverflowDropsTheHeldKey) {
+  run(50);
+  const uint8_t generation = keypad.generation();
+  for (int i = 0; i < 10; i++) chip.key(i % 2 ? 1 : 0x80 | 1);
+  run(50);
+  EXPECT_EQ(generation, keypad.generation());
+  for (int i = 0; i < 12; i++) chip.key(i % 2 ? 1 : 0x80 | 1);
+  run(50);
+  EXPECT_NE(generation, keypad.generation());
+  EXPECT_TRUE(keypad.isReady());
 }
 
 TEST_F(KeypadTest, IgnoresKeysOutsideTheMatrixButKeepsDraining) {

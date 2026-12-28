@@ -32,13 +32,21 @@ public:
       if (key == '0' || key == '1') learnWord();
       return TextEditor::press(key, now);
     }
-    if (key >= '2' && key <= '9') return addKey(key);
+    if (key >= '2' && key <= '9') {
+      if (addKey(key)) return true;
+      _held_key = 0;
+      return false;
+    }
     if (hasWord() && key == '*') {
       if (_matches.count == 0) return true;
       const uint8_t previous = _choice;
-      _choice = (_choice + 1) % _matches.count;
+      const bool was_chosen = _chosen;
+      // When only longer words fit, the first press completes the highlighted one.
+      if (_matches.exact > 0 || _chosen) _choice = (_choice + 1) % _matches.count;
+      _chosen = true;
       if (showWord()) return true;
       _choice = previous;
+      _chosen = was_chosen;
       return false;
     }
     if (hasWord() && key == '#') {
@@ -66,7 +74,7 @@ public:
         return;
       }
       if (_predict && key >= '2' && key <= '9' && hasWord()) {
-        backspace();
+        if (!replaceWord(_before_key, _before_len)) return;
         endWord();
         insertText(&key, 1);
         updateCase();
@@ -83,6 +91,7 @@ public:
     }
     _keys[--_num_keys] = 0;
     _choice = 0;
+    _chosen = false;
     if (_num_keys == 0) {
       replaceWord("", 0);
       _shown = 0;
@@ -119,15 +128,28 @@ private:
   }
 
   __attribute__((noinline)) bool addKey(char key) {
-    if (!hasWord() && !resumeWord(key)) startWord();
+    _tap.reset();
+    const bool new_word = !hasWord();
+    if (new_word && !resumeWord(key)) startWord();
     if (_num_keys >= T9Dictionary::MAX_WORD - 1) return false;
+    _before_len = _shown;
+    memcpy(_before_key, &_text[_start], _shown);
+    const uint8_t previous = _choice;
+    const bool was_chosen = _chosen;
     _keys[_num_keys++] = key;
     _keys[_num_keys] = 0;
     _choice = 0;
+    _chosen = false;
     find();
     if (showWord()) return true;
     _keys[--_num_keys] = 0;
-    if (_num_keys > 0) find();
+    if (new_word) {
+      _num_keys = _shown = 0;
+      return false;
+    }
+    _choice = previous;
+    _chosen = was_chosen;
+    find();
     return false;
   }
 
@@ -192,7 +214,7 @@ private:
     } else {
       const char* match = _matches.words[_choice];
       // Until it is chosen with '*', show only as much of a longer word as has been typed.
-      const bool partial = _matches.exact == 0 && _choice == 0;
+      const bool partial = _matches.exact == 0 && !_chosen;
       for (uint8_t letters = 0; match[len] && !(partial && letters == _num_keys); len++) {
         word[len] = match[len];
         if (T9Dictionary::keyFor(match[len])) letters++;
@@ -241,6 +263,9 @@ private:
   bool _predict = true, _prose_predict = true;
   char _keys[T9Dictionary::MAX_WORD + 1] = {0};
   uint8_t _num_keys = 0, _shown = 0, _choice = 0;
+  bool _chosen = false;  // the user picked the word with '*'
+  char _before_key[T9Dictionary::MAX_WORD];  // the word as it was before the last key
+  uint8_t _before_len = 0;
   uint16_t _start = 0;
   Case _word_case = Case::Lower, _held_case = Case::Lower;
   char _held_key = 0;
