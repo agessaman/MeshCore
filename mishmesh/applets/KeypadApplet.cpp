@@ -818,10 +818,6 @@ int KeypadApplet::drawTyping(Canvas& c) {
 void KeypadApplet::drawWords(Canvas& c, int y, int h) {
   const T9Dictionary::Matches& m = _field.matches();
   c.fillRect(0, y, c.width(), 1, DisplayDriver::LIGHT);
-  if (m.count == 0) {
-    c.drawText(fontCaption(), 2, y + 4, "no match - hold # to spell", DisplayDriver::LIGHT);
-    return;
-  }
   // Start far enough along that the chosen word is fully on screen.
   int first = 0;
   for (;; first++) {

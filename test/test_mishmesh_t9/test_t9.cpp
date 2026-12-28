@@ -202,6 +202,14 @@ TEST_F(T9, TwoSpacesMakeAPeriodInMessagesOnly) {
   EXPECT_STREQ("a  ", k.text());
 }
 
+TEST_F(T9, SpellsOnWhenNoWordFits) {
+  open();
+  type("773342*");
+  type("444", 100);
+  EXPECT_STREQ("Predicti", k.text());
+  d.shot("mish_spell");
+}
+
 TEST_F(T9, HoldingAKeyTypesItsDigit) {
   open("", false);
   keys.key('7'); step(40);

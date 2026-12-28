@@ -4,7 +4,8 @@
 #include "TextEditor.h"
 
 // TextEditor with one key press per letter. A space, punctuation or finish() takes
-// the highlighted word, completing it if need be. '*' tries the next word, '#' changes
+// the highlighted word, completing it if need be. Where no word fits, the rest of it is
+// typed by multi-tap. '*' tries the next word, '#' changes
 // case, and holding '#' switches between prediction and multi-tap.
 class PredictiveEditor : public TextEditor {
 public:
@@ -14,7 +15,7 @@ public:
     _prose = prose;
     _predict = prose && _prose_predict;
   }
-  bool isPredicting() const { return _predict; }
+  bool isPredicting() const { return _predict && !_spelling; }
   bool hasWord() const { return _num_keys > 0; }
   const T9Dictionary::Matches& matches() const { return _matches; }
   uint8_t choice() const { return _choice; }
@@ -22,6 +23,7 @@ public:
   Case letterCase() const { return hasWord() ? _word_case : _case; }
 
   void clear() {
+    _spelling = false;
     endWord();
     TextEditor::clear();
   }
@@ -33,8 +35,13 @@ public:
       if (key == '0' || key == '1') learnWord();
       return TextEditor::press(key, now);
     }
+    if (_spelling) {
+      if (key == '0' || key == '1') learnWord();
+      if (key < '2' && key != '#') _spelling = false;
+      return TextEditor::press(key, now);
+    }
     if (key >= '2' && key <= '9') {
-      if (addKey(key)) return true;
+      if (addKey(key, now)) return true;
       _held_key = 0;
       return false;
     }
@@ -74,6 +81,7 @@ public:
         updateCase();
         return;
       }
+      if (key >= '2') _spelling = false;
     }
     TextEditor::poll(now);
   }
@@ -81,8 +89,10 @@ public:
   __attribute__((noinline)) void backspace() {
     if (!hasWord()) {
       TextEditor::backspace();
+      _spelling = false;
       return;
     }
+    takeChosenWord();
     _keys[--_num_keys] = 0;
     _choice = 0;
     _chosen = false;
@@ -111,13 +121,15 @@ public:
 
   // Keeps just the letters typed so far, even if they spell no word.
   void moveCursor(int direction) {
+    _spelling = false;
     endWord();
     TextEditor::moveCursor(direction);
   }
 
   // Call before the text is used.
   void finish() {
-    if (!_predict) learnWord();
+    if (!_predict || _spelling) learnWord();
+    _spelling = false;
     completeWord();
     endWord();
   }
@@ -138,17 +150,22 @@ private:
     }
     endWord();
     _predict = !_predict;
+    _spelling = false;
     _tap.reset();
     if (_case == Case::Upper) _case = Case::Lower;
     updateCase();
   }
 
-  __attribute__((noinline)) bool addKey(char key) {
+  __attribute__((noinline)) bool addKey(char key, uint32_t now) {
     _tap.reset();
     _after_space = false;
     const bool new_word = !hasWord();
-    if (new_word && !resumeWord(key)) startWord();
-    if (_num_keys >= T9Dictionary::MAX_WORD - 1) return false;
+    if (new_word && !resumeWord(key)) {
+      if (_cursor > 0 && T9Dictionary::isWordChar(_text[_cursor - 1])) return spell(key, now);
+      startWord();
+    }
+    if (!new_word) takeChosenWord();
+    if (_num_keys >= T9Dictionary::MAX_WORD - 1) return spell(key, now);
     _before_len = _shown;
     memcpy(_before_key, &_text[_start], _shown);
     const uint8_t previous = _choice;
@@ -158,6 +175,7 @@ private:
     _choice = 0;
     _chosen = false;
     find();
+    if (_matches.count == 0) return spell(key, now);
     if (showWord()) return true;
     _keys[--_num_keys] = 0;
     if (new_word) {
@@ -168,6 +186,30 @@ private:
     _chosen = was_chosen;
     find();
     return false;
+  }
+
+  // No word goes on with this key, so leave the letters as they are and add to them.
+  bool spell(char key, uint32_t now) {
+    endWord();
+    _spelling = true;
+    return TextEditor::press(key, now);
+  }
+
+  // Once a completion is picked, its remaining letters count as typed.
+  void takeChosenWord() {
+    if (!_chosen) return;
+    char word[T9Dictionary::MAX_WORD];
+    strcpy(word, _matches.words[_choice]);
+    _num_keys = 0;
+    for (const char* p = word; *p; p++) {
+      if (T9Dictionary::keyFor(*p)) _keys[_num_keys++] = T9Dictionary::keyFor(*p);
+    }
+    _keys[_num_keys] = 0;
+    find();
+    _choice = 0;
+    for (uint8_t i = 0; i < _matches.exact; i++) {
+      if (strcmp(_matches.words[i], word) == 0) _choice = i;
+    }
   }
 
   void startWord() {
@@ -225,17 +267,12 @@ private:
   __attribute__((noinline)) bool showWord() {
     char word[T9Dictionary::MAX_WORD];
     uint8_t len = 0;
-    if (_matches.count == 0) {  // nothing fits: show the keys, so they can be corrected
-      len = _num_keys;
-      memcpy(word, _keys, len);
-    } else {
-      const char* match = _matches.words[_choice];
-      // Until it is chosen with '*', show only as much of a longer word as has been typed.
-      const bool partial = _matches.exact == 0 && !_chosen;
-      for (uint8_t letters = 0; match[len] && !(partial && letters == _num_keys); len++) {
-        word[len] = match[len];
-        if (T9Dictionary::keyFor(match[len])) letters++;
-      }
+    const char* match = _matches.words[_choice];
+    // Until it is chosen with '*', show only as much of a longer word as has been typed.
+    const bool partial = _matches.exact == 0 && !_chosen;
+    for (uint8_t letters = 0; match[len] && !(partial && letters == _num_keys); len++) {
+      word[len] = match[len];
+      if (T9Dictionary::keyFor(match[len])) letters++;
     }
     for (uint8_t i = 0; i < len; i++) {
       if ((_word_case == Case::Upper || (_word_case == Case::Once && i == 0)) && word[i] >= 'a' && word[i] <= 'z') {
@@ -280,6 +317,7 @@ private:
   bool _predict = true, _prose_predict = true;
   char _keys[T9Dictionary::MAX_WORD + 1] = {0};
   uint8_t _num_keys = 0, _shown = 0, _choice = 0;
+  bool _spelling = false;  // no word fits: multi-tap until this one ends
   bool _chosen = false;  // the user picked the word with '*'
   char _before_key[T9Dictionary::MAX_WORD];  // the word as it was before the last key
   uint8_t _before_len = 0;

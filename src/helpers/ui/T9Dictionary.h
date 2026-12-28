@@ -58,6 +58,12 @@ public:
       end = strchr(word, ' ');
       if (matches(word, end, keys, false)) insert(found, found.count, word, end - word);
     }
+    for (uint8_t i = 0; i < LEARNED; i++) {
+      const char* word = _learned[i];
+      if (word[0] && matches(word, word + strlen(word), keys, false)) {
+        insert(found, found.count > found.exact ? found.exact + 1 : found.exact, word, strlen(word));
+      }
+    }
   }
 
   // Remembers a word the dictionary lacks, until restart.

@@ -15,6 +15,15 @@ struct PredictionTest : ::testing::Test {
       now += 1000;
     }
   }
+  // A space is a pause long enough to end the cycle.
+  void multiTap(const char* keys) {
+    for (; *keys; keys++, now += 100) {
+      if (*keys == ' ') { now += 1000; continue; }
+      ed.press(*keys, now);
+      ed.release(now + 50);
+    }
+    now += 1000;
+  }
   void hold(char key) {
     ed.press(key, now);
     ed.poll(now + MultiTap::HOLD_MILLIS);
@@ -98,9 +107,10 @@ TEST_F(PredictionTest, HoldingARejectedKeyChangesNothing) {
   EXPECT_STREQ("The", ed.text());
   ed.setLimit(160);
   ed.clear();
-  type("999999999999999");
-  hold('2');
-  EXPECT_STREQ("999999999999999", ed.text());
+  type("843");
+  ed.setLimit(3);
+  hold('9');
+  EXPECT_STREQ("The", ed.text());
 }
 
 TEST_F(PredictionTest, QuickPunctuationIsNotCycledAcrossAWord) {
@@ -153,6 +163,57 @@ TEST_F(PredictionTest, TwoSpacesMakeAPeriodButAHeldZeroDoesNot) {
   EXPECT_EQ(std::string::npos, std::string(ed.text()).find(". ", 14));
 }
 
+TEST_F(PredictionTest, SpellsOnFromAnAcceptedWord) {
+  type("773342*");
+  EXPECT_STREQ("Predict", ed.text());
+  multiTap("444 888 33");
+  EXPECT_FALSE(ed.isPredicting());
+  EXPECT_STREQ("Predictive", ed.text());
+  type("0");
+  EXPECT_TRUE(ed.isPredicting());
+  type("843");
+  EXPECT_STREQ("Predictive the", ed.text());
+  ed.clear();                                  // and it is known from now on
+  type("773342*4");
+  EXPECT_STREQ("Predicti", ed.text());
+  type("*");
+  EXPECT_STREQ("Predictive", ed.text());
+}
+
+TEST_F(PredictionTest, NoMatchKeepsTheLetters) {
+  type("7733428");
+  EXPECT_STREQ("Predict", ed.text());
+  multiTap("999");
+  EXPECT_STREQ("Predicty", ed.text());
+  ed.backspace();
+  EXPECT_STREQ("Predict", ed.text());
+  type("0");
+  EXPECT_STREQ("Predict ", ed.text());
+  ed.clear();
+  type("7733428");
+  hold('9');
+  EXPECT_STREQ("Predict9", ed.text());
+  EXPECT_TRUE(ed.isPredicting());
+}
+
+TEST_F(PredictionTest, BackspaceTakesOneLetterOffAnAcceptedWord) {
+  type("773342*");
+  ed.backspace();
+  EXPECT_STREQ("Predic", ed.text());
+  type("8");
+  EXPECT_STREQ("Predict", ed.text());
+}
+
+TEST_F(PredictionTest, SpellingInCapitals) {
+  type("7733428##");
+  type("7733428");
+  ed.clear();
+  type("7733428#");
+  EXPECT_STREQ("PREDICT", ed.text());
+  multiTap("444 888");
+  EXPECT_STREQ("PREDICTIV", ed.text());
+}
+
 TEST_F(PredictionTest, UnfinishedWordStaysWithoutRoomOrWhenTheCursorMoves) {
   ed.setLimit(5);
   type("72335");
@@ -184,10 +245,6 @@ TEST_F(PredictionTest, ChoicesMoveBothWays) {
 }
 
 TEST_F(PredictionTest, UnknownWordIsLearnedFromMultiTap) {
-  type("995599");
-  EXPECT_EQ(0, ed.matches().count);
-  EXPECT_STREQ("995599", ed.text());
-  ed.clear();
   hold('#');
   EXPECT_FALSE(ed.isPredicting());
   type("99599");
