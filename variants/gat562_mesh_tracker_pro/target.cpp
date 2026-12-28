@@ -15,6 +15,12 @@ GAT562MeshTrackerProBoard board;
   MomentaryButton joystick_left(JOYSTICK_LEFT, 1000, true, false, false);
   MomentaryButton joystick_right(JOYSTICK_RIGHT, 1000, true, false, false);
   MomentaryButton back_btn(PIN_BACK_BTN, 1000, true, false, true);
+  #ifdef HAS_T9_KEYPAD
+    TCA8418Keypad t9_keypad(5, 3, PIN_T9_INT, PIN_T9_RESET);
+    MomentaryButton t9_del_btn(PIN_T9_DEL, 1000, true, true, false);
+    MomentaryButton joystick_up(PIN_BUTTON2, 1000, true, false, false);
+    MomentaryButton joystick_down(PIN_BUTTON3, 1000, true, false, false);
+  #endif
   UITask ui_task(&board, &display);
 #endif
 

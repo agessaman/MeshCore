@@ -84,6 +84,17 @@ class UITask : public AbstractUITask {
   UIScreen* home;
   UIScreen* msg_preview;
   UIScreen* curr;
+#ifdef HAS_T9_KEYPAD
+  UIScreen* composer;
+  bool _msg_waiting = false;    // a message arrived while composing
+  bool _from_preview = false;   // where to return to
+  struct PendingAck { uint32_t crc; uint32_t deadline; };
+  PendingAck _pending_acks[4] = {};   // crc 0 = unused
+  uint8_t _next_ack = 0;
+  const char* _ack_result = nullptr;  // waits here while the display is off
+
+  char checkKeypad(char c);
+#endif
 
   void userLedHandler();
 
@@ -98,6 +109,8 @@ class UITask : public AbstractUITask {
 #endif
 
   void setCurrScreen(UIScreen* c);
+  bool isComposing() const;
+  void showMsgPreview();
 
 public:
 
@@ -110,6 +123,12 @@ public:
              BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date);
 
   void gotoHomeScreen() { setCurrScreen(home); }
+#ifdef HAS_T9_KEYPAD
+  void closeComposer();
+  bool isMsgWaiting() const { return _msg_waiting; }
+  void awaitAck(uint32_t expected_ack, uint32_t timeout_millis);
+  void onACKRecv(uint32_t ack_crc) override;
+#endif
   void showAlert(const char* text, int duration_millis);
   int  getMsgCount() const { return _msgcount; }
   bool hasDisplay() const { return _display != NULL; }

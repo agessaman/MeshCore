@@ -860,6 +860,10 @@ public:
   }
 };
 
+#ifdef HAS_T9_KEYPAD
+  #include "ComposeScreen.h"
+#endif
+
 void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs, MultiSerialInterface* serial,
                    BaseChatMesh* mesh, uint32_t ble_pin, const char* ver, const char* build_date)
 {
@@ -903,6 +907,13 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   splash = new SplashScreen(this, ver, build_date);
   home = new HomeScreen(this, &rtc_clock, sensors, node_prefs);
   msg_preview = new MsgPreviewScreen(this, &rtc_clock);
+#ifdef HAS_T9_KEYPAD
+  t9_keypad.begin(Wire);
+  t9_del_btn.begin();
+  joystick_up.begin();
+  joystick_down.begin();
+  composer = new ComposeScreen(this, node_prefs);
+#endif
   setCurrScreen(splash);
 }
 
@@ -946,7 +957,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
-  setCurrScreen(msg_preview);
+  showMsgPreview();
 
   if (_display != NULL) {
     if (!_display->isOn() && !hasConnection()) {
@@ -969,7 +980,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_details, const char* text) {
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, channel_details.name, text);
-  setCurrScreen(msg_preview);
+  showMsgPreview();
 
   if (_display != NULL) {
     if (!_display->isOn() && !hasConnection()) {
@@ -989,7 +1000,10 @@ void UITask::onChannelMessageRecv(mesh::Packet *pkt, ChannelDetails& channel_det
 void UITask::onQueueSizeChanged(int msgcount) {
   _msgcount = msgcount;
   if (msgcount == 0) {
-    gotoHomeScreen();
+#ifdef HAS_T9_KEYPAD
+    _msg_waiting = _from_preview = false;
+#endif
+    if (!isComposing()) gotoHomeScreen();
   }
 }
 
@@ -1034,6 +1048,103 @@ void UITask::setCurrScreen(UIScreen* c) {
   curr = c;
   _next_refresh = 100;
 }
+
+bool UITask::isComposing() const {
+#ifdef HAS_T9_KEYPAD
+  return curr == composer;
+#else
+  return false;
+#endif
+}
+
+void UITask::showMsgPreview() {
+#ifdef HAS_T9_KEYPAD
+  if (isComposing()) {   // don't interrupt, show it when the composer closes
+    _msg_waiting = true;
+    return;
+  }
+#endif
+  setCurrScreen(msg_preview);
+}
+
+#ifdef HAS_T9_KEYPAD
+void UITask::closeComposer() {
+  setCurrScreen(_msg_waiting || _from_preview ? msg_preview : home);
+  _msg_waiting = _from_preview = false;
+}
+
+void UITask::awaitAck(uint32_t expected_ack, uint32_t timeout_millis) {
+  _pending_acks[_next_ack] = { expected_ack, (uint32_t)millis() + timeout_millis };
+  _next_ack = (_next_ack + 1) % 4;
+  showAlert("Sending...", 1000);
+}
+
+void UITask::onACKRecv(uint32_t ack_crc) {
+  for (PendingAck& pending : _pending_acks) {
+    if (pending.crc == 0 || pending.crc != ack_crc) continue;
+    pending.crc = 0;
+    _ack_result = "Delivered";
+  }
+}
+
+// returns the key to handle, which is 'c' if there's nothing from the keypad
+char UITask::checkKeypad(char c) {
+  static const char KEYS[5][4] = { "123", "456", "789", "", "*0#" };
+
+  for (PendingAck& pending : _pending_acks) {
+    if (pending.crc == 0 || (int32_t)(millis() - pending.deadline) < 0) continue;
+    pending.crc = 0;
+    _ack_result = "No ack received";
+  }
+  if (_ack_result && _display != NULL && _display->isOn()) {
+    showAlert(_ack_result, 2000);
+    _ack_result = nullptr;
+    _next_refresh = 0;
+  }
+
+  char key = 0;
+  static char held_key = 0;
+  static uint8_t keypad_generation = 0;
+  TCA8418Keypad::Event event;
+  if (t9_keypad.poll(event)) {
+    if (event.pressed) {
+      key = held_key = KEYS[event.row][event.col];
+    } else if (KEYS[event.row][event.col] == held_key) {   // not an earlier key let go late
+      held_key = 0;
+      ((ComposeScreen *) composer)->keyReleased();
+    }
+  }
+  if (keypad_generation != t9_keypad.generation()) {   // restarted, so a release may have been lost
+    keypad_generation = t9_keypad.generation();
+    held_key = 0;
+    ((ComposeScreen *) composer)->keyReleased();
+  }
+  int ev = t9_del_btn.check();
+  if (ev == BUTTON_EVENT_CLICK) key = '\b';
+  const bool exit = ev == BUTTON_EVENT_LONG_PRESS;
+  if (exit) key = KEY_CANCEL;
+  if (joystick_up.check() == BUTTON_EVENT_CLICK) key = KEY_UP;
+  if (joystick_down.check() == BUTTON_EVENT_CLICK) key = KEY_DOWN;
+  if (key == 0) return c;
+
+  if (_locked) {
+    handleLocked(BUTTON_EVENT_CLICK, key);
+    return c;
+  }
+  key = checkDisplayOn(key);
+  if (exit && key == KEY_CANCEL && isComposing()) {   // from the recipient list too
+    closeComposer();
+    return 0;
+  }
+  const bool types = (key >= '0' && key <= '9') || key == '*' || key == '#';
+  if (types && !isComposing() && curr != splash) {
+    _from_preview = curr == msg_preview;
+    ((ComposeScreen *) composer)->open();
+    setCurrScreen(composer);
+  }
+  return key;
+}
+#endif
 
 /*
   hardware-agnostic pre-shutdown activity should be done here
@@ -1110,7 +1221,14 @@ void UITask::loop() {
     lockButtons(true);
   } else if (ev == BUTTON_EVENT_TRIPLE_CLICK) {
     c = handleTripleClick(KEY_SELECT);
+#ifdef HAS_T9_KEYPAD
+  } else if (ev == BUTTON_EVENT_CLICK && isComposing()) {
+    c = checkDisplayOn(KEY_CANCEL);
+#endif
   }
+#ifdef HAS_T9_KEYPAD
+  c = checkKeypad(c);
+#endif
 #elif defined(PIN_USER_BTN)
   int ev = user_btn.check();
   #ifdef UI_HAS_NAV_INPUT
@@ -1306,6 +1424,7 @@ char UITask::handleLongPress(char c) {
     the_mesh->enterCLIRescue();
     c = 0;   // consume event
   }
+  if (isComposing()) c = checkDisplayOn(c);   // a press must not send with the display off
   return c;
 }
 

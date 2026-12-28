@@ -18,6 +18,13 @@
   extern MomentaryButton joystick_left;
   extern MomentaryButton joystick_right;
   extern MomentaryButton back_btn;
+  #ifdef HAS_T9_KEYPAD
+    #include <helpers/ui/TCA8418Keypad.h>
+    extern TCA8418Keypad t9_keypad;
+    extern MomentaryButton t9_del_btn;
+    extern MomentaryButton joystick_up;
+    extern MomentaryButton joystick_down;
+  #endif
 #endif
 
 extern GAT562MeshTrackerProBoard board;
