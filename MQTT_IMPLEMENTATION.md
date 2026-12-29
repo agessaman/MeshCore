@@ -145,7 +145,9 @@ The companion observer firmware is a companion radio and an MQTT observer in one
 the MeshCore app connects over WiFi (TCP port 5000) while heard packets go to the
 configured brokers. Builds: `heltec_v4_companion_observer_mqtt`,
 `heltec_v4_expansionkit_companion_observer_mqtt`, `Heltec_v3_companion_observer_mqtt`,
-`Xiao_S3_WIO_companion_observer_mqtt` and `Waveshare_S3_LR1121_companion_observer_mqtt`.
+`Xiao_S3_WIO_companion_observer_mqtt`, `Waveshare_S3_LR1121_companion_observer_mqtt` and
+`ThinkNode_M7_companion_observer_mqtt`. The M7 build prefers Ethernet and falls back to
+WiFi; the app uses port 5000 on either. That port has no login, so keep it on a trusted LAN.
 Status messages carry `"role": "companion"`.
 
 Beta releases also include `*_companion_observer_web` builds for the V4, V3, Xiao S3 WIO,

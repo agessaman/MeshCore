@@ -6,6 +6,7 @@
 #endif
 #ifdef WITH_MQTT_BRIDGE
 #include <helpers/CrashReport.h>
+#include <helpers/NetworkLink.h>
 #endif
 
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
@@ -487,12 +488,14 @@ void loop() {
 #ifdef ENABLE_COMPANION_WS
     const bool link_up = companion_web.linkUp();
 #else
-    const bool link_up = WiFi.status() == WL_CONNECTED;
+    // The selected link may be Ethernet, so WiFi.status() is not enough.
+    const bool link_up = activeNetworkLink().isConnected();
 #endif
     if (link_up && !link_was_connected) {
 #ifndef COMPANION_DISABLE_TCP
       wifi_interface.begin(TCP_PORT);
-      WIFI_DEBUG_PRINTLN("connected, listening on %s:%d", WiFi.localIP().toString().c_str(), TCP_PORT);
+      WIFI_DEBUG_PRINTLN("connected, listening on %s:%d",
+                         activeNetworkLink().localIP().toString().c_str(), TCP_PORT);
 #endif
 #ifdef HAS_ESP_MDNS
       // Start on the selected link and retry a failed start on the next link-up.
