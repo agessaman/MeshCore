@@ -438,7 +438,8 @@ Each application slot holds 3,342,336 bytes. SPIFFS has 1.5 MiB.
 2. Run `get link.status` for the selected interface and address. Open
    `http://<address>/` on a trusted LAN. The browser uses port 8765
    for its exclusive WebSocket. Port 5000 and the legacy Ethernet companion
-   transport are disabled. In **Settings → Local Console**, choose
+   transport are disabled; for the MeshCore app, flash
+   `ThinkNode_M7_companion_observer_mqtt` instead. In **Settings → Local Console**, choose
    **Network status** or run `get link.diag` to inspect fallback selection.
 3. Ethernet needs no Wi-Fi settings. For optional fallback, run `wifi.setup`
    for a temporary Wi-Fi-only setup boot, or use `set wifi.ssid <network>`,
