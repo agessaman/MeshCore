@@ -25,7 +25,7 @@ set tx 22
 ```bash
 set name MyObserver
 set mqtt.iata SEA
-set prv.key <64_hex_chars>    # optional: keep the identity of a node you are replacing
+set prv.key <128_hex_chars>   # optional: keep the identity of a node you are replacing
 ```
 
 **4. Set WiFi.** The value is the rest of the line; do not add quotes.
