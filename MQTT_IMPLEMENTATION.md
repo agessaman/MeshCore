@@ -108,7 +108,7 @@ that slot, see [Per-slot region codes](#per-slot-region-codes)).
 | `idahomesh` | `wss://mqtt.idahomesh.org:443/mqtt` | JWT | |
 | `ntxmesh` | `wss://ntxmesh.dhovin.me:8883` | JWT | |
 | `bsmesh` | `wss://mqtt.bsmesh.de:8885` | JWT | |
-| `marwoj` | `mqtts://mqtt.marwoj.net:8883` | user/pass (built in) | |
+| `marwoj` | `mqtts://mqtt.marwoj.net:8883` | JWT | |
 | `sacmesh` | `wss://mqtt.sacmesh.org:443/` | JWT | |
 | `upstatemesh` | `wss://mqtt.upst8me.sh:443/mqtt` | JWT | |
 | `comchan` | `wss://obs.comchan.net:443/` | JWT | |
