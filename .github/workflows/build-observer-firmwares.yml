@@ -224,6 +224,7 @@ jobs:
       - name: Publish to Rolling Release (tag pinned; assets replaced in place)
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ needs.enumerate.outputs.build_number }}
         run: |
           # Create the release + tag once, then never move the tag again. Moving a
           # rolling tag on every build causes "conflicting tag" errors in local
@@ -239,12 +240,26 @@ jobs:
           # not published as release assets (and they'd break the hash-based prune).
           gh release upload "$RELEASE_TAG" $(find out -maxdepth 1 -type f ! -name '*.partsig') --clobber
 
+          # Fixed-name index of this build for third-party flashers. Goes up after
+          # the binaries it lists and before the prune. Non-fatal: OTA does not use
+          # it, and the previous build it would still describe is retained.
+          VERSION="${FIRMWARE_VERSION}.${BUILD_NUMBER}"
+          if ! { python3 scripts/gen_release_manifest.py --bin-dir out --channel prod \
+                    --version "$VERSION" --commit "$(git rev-parse HEAD)" \
+                    --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" \
+                    --proxy-url "$STATIC_PATH" --out /tmp/manifest.json \
+                  && gh release upload "$RELEASE_TAG" /tmp/manifest.json --clobber; }; then
+            echo "::warning::manifest.json was not updated for $VERSION"
+          fi
+
           # Keep the release body in sync with the repo's notes source: the
           # /releases feed serves it as the flasher dropdown's changelog
           # (config.json no longer carries per-version notes). Non-fatal —
           # stale notes beat a red build whose binaries are already live.
+          # --latest is what makes /releases/latest resolve to production.
           gh release edit "$RELEASE_TAG" --notes-file firmware-notes.html \
-            || echo "WARNING: release notes sync failed" >&2
+            --title "MQTT Observer Firmwares $VERSION" --prerelease=false --latest \
+            || echo "WARNING: release details sync failed" >&2
 
           # Prune old assets, but RETAIN the most recent KEEP_BUILDS build hashes
           # (not just the current one). The flasher SPA reads config.json once at
@@ -266,6 +281,7 @@ jobs:
           echo "Retaining build hashes:"; echo "$keep_hashes"
           gh release view "$RELEASE_TAG" --json assets -q '.assets[].name' \
             | while read -r asset; do
+                if [ "$asset" = manifest.json ]; then continue; fi
                 # `|| true`: a non-firmware asset (no embedded hash) makes grep exit
                 # non-zero, which under `bash -e` would abort the step. Empty ah then
                 # falls through to delete-asset, cleaning up any stray non-.bin asset.
