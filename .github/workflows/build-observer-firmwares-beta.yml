@@ -241,6 +241,7 @@ jobs:
       - name: Publish to Beta Rolling Release
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ needs.enumerate.outputs.build_number }}
         run: |
           # Retry wrapper for GitHub API calls. This job runs AFTER ~15 minutes of
           # building across 14 runners, and every call below is an API write; with
@@ -276,6 +277,18 @@ jobs:
 
           gh_retry gh release upload "$RELEASE_TAG" $(find out -maxdepth 1 -type f ! -name '*.partsig') --clobber
 
+          # Fixed-name index of this build for third-party flashers. Goes up after
+          # the binaries it lists and before the prune. Non-fatal: OTA does not use
+          # it, and the previous build it would still describe is retained.
+          VERSION="${FIRMWARE_VERSION}.${BUILD_NUMBER}"
+          if ! { python3 scripts/gen_release_manifest.py --bin-dir out --channel dev \
+                    --version "$VERSION" --commit "$(git rev-parse HEAD)" \
+                    --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" \
+                    --proxy-url "$STATIC_PATH" --out /tmp/manifest.json \
+                  && gh_retry gh release upload "$RELEASE_TAG" /tmp/manifest.json --clobber; }; then
+            echo "::warning::manifest.json was not updated for $VERSION"
+          fi
+
           # Keep the release body in sync with the repo's notes source, with the
           # dev-channel warning prepended: the /releases feed serves the body as
           # this channel's dropdown changelog. Non-fatal — stale notes beat a
@@ -285,7 +298,8 @@ jobs:
             cat firmware-notes.html
           } > /tmp/beta-notes.html
           gh_retry gh release edit "$RELEASE_TAG" --notes-file /tmp/beta-notes.html \
-            || echo "WARNING: release notes sync failed" >&2
+            --title "MQTT Observer Firmwares (BETA) $VERSION" \
+            || echo "WARNING: release details sync failed" >&2
 
           # Pruning is housekeeping and runs AFTER the upload has succeeded. If the
           # API is flaky here, skip it rather than fail the job — old assets simply
@@ -308,6 +322,7 @@ jobs:
           # "<createdAt> <name>", so the name is field 2).
           printf '%s\n' "$asset_list" | awk '{print $2}' \
             | while read -r asset; do
+                if [ "$asset" = manifest.json ]; then continue; fi
                 ah=$(printf '%s' "$asset" | grep -oiE '[0-9a-f]{7,40}(-merged)?\.bin$' | grep -oiE '^[0-9a-f]{7,40}' || true)
                 if [ -n "$ah" ] && grep -qxF "$ah" <<<"$keep_hashes"; then
                   continue
